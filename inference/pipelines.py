@@ -581,6 +581,9 @@ class Registry:
     def has(self, variant_id: str) -> bool:
         return variant_id in self._by_id
 
+    def get(self, variant_id: str) -> Variant:
+        return self._by_id[variant_id]
+
     def run(self, params: GenerationParams, emit: Emit) -> GenerationResult:
         variant = self._by_id[params.variant_id]
         serving = self._serving[variant.id]
