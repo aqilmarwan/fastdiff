@@ -26,7 +26,7 @@ def _sse_events(resp) -> list[dict]:
         buf += chunk
         while "\n\n" in buf:
             frame, buf = buf.split("\n\n", 1)
-            data = "".join(l[5:].strip() for l in frame.splitlines() if l.startswith("data:"))
+            data = "".join(ln[5:].strip() for ln in frame.splitlines() if ln.startswith("data:"))
             if data:
                 events.append(json.loads(data))
     return events
