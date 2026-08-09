@@ -88,7 +88,9 @@ dedicated, always-warm card gives reproducible p95 instead of cold-start and
 run-to-run allocation variance.
 
 A web studio (studio + compare pages) streams generations over SSE and renders the
-metrics side by side; `serverless/bench_compare.py` produces the percentile tables.
+metrics side by side; `serverless/bench_compare.py` produces the percentile tables,
+and `serverless/bench_aiperf.py` corroborates them with NVIDIA AIPerf - an outside
+load generator that knows nothing about this project.
 
 [back to top](#readme-top)
 
@@ -132,12 +134,15 @@ flowchart TB
         direction TB
         web["Web studio (Vercel)"]
         bench["serverless/bench_compare.py"]
+        aiperf["NVIDIA AIPerf<br/>serverless/bench_aiperf.py"]
     end
 
     s3 --> sync
     web -->|"POST /generate (SSE)"| pod
     bench -->|"N requests @ conc=1"| pod
     pod -->|"p50 / p95 / p99 + $/gen"| bench
+    aiperf -->|"POST /v1/images/generations"| pod
+    pod -->|"independent latency distribution"| aiperf
 ```
 
 
@@ -177,11 +182,16 @@ stateDiagram-v2
 
 ### Serving
 
-`inference/` is a FastAPI service exposing three endpoints :- 
+`inference/` is a FastAPI service exposing four endpoints :- 
 
 - `GET /variants`
 - `POST /generate` (SSE)
 - `GET /healthz`
+- `POST /v1/images/generations` - the OpenAI Images shape, non-streaming. Same
+  backend, same engines; it exists so a standard harness (NVIDIA AIPerf, or any
+  OpenAI client) can drive the service without speaking fastdiff's SSE contract.
+  The variant is chosen with the OpenAI `model` field, and the server-measured
+  metrics ride back in a `fastdiff` block alongside the image.
 
 `TensorRTBackend` keeps an LRU set of  
 engine bundles hot in VRAM (`max_resident`), runs the denoise loop, and measures  
@@ -402,6 +412,68 @@ python3 -u serverless/bench_compare.py --url $URL --label modal \
 
 
 
+### NVIDIA AIPerf
+
+Self-reported numbers from a project's own benchmark client are worth what you
+paid for them. [**AIPerf**](https://github.com/ai-dynamo/aiperf) - NVIDIA's
+generative-AI load generator, part of [Dynamo](https://github.com/ai-dynamo) and
+the successor to `genai-perf` - is the independent second opinion: an outside
+tool, driving the same warm GPU through the OpenAI-compatible endpoint, with no
+knowledge of fastdiff at all.
+
+`serverless/bench_aiperf.py` wraps it: it writes the prompt file, invokes
+`aiperf profile` with the flags the endpoint needs, and reports the percentile +
+cost table in the same shape `bench_compare.py` prints.
+
+```bash
+pip install -r serverless/requirements-bench.txt
+
+python3 serverless/bench_aiperf.py --url $URL --label modal \
+  --variant fp16-base --n 20 --steps 30 --gpu L40S --price-per-hour 1.95
+```
+
+```
+===== modal :: aiperf :: fp16-base @ 30 steps, 1024x1024, N=20, conc=1 =====
+metric                       p50       p95       p99      mean       min       max
+----------------------------------------------------------------------------------
+request latency (s)         ...       ...       ...       ...       ...       ...
+throughput (img/s)          ...
+```
+
+The two clients answer different questions, so run both:
+
+| | `bench_compare.py` | `bench_aiperf.py` |
+| --- | --- | --- |
+| endpoint | `POST /generate` (SSE) | `POST /v1/images/generations` |
+| measures | wall time **and** the server-side cold-load / denoise / VAE split | client-observed request latency only |
+| concurrency | 1, by design | any (`--concurrency`) |
+| dependencies | stdlib only | `aiperf` |
+| answers | *where does the time go inside the container?* | *what does an outside load generator see?* |
+
+Anything the wrapper does not model is forwarded to `aiperf` verbatim after `--`:
+
+```bash
+python3 serverless/bench_aiperf.py --url $URL --concurrency 4 \
+  -- --header 'Authorization: Bearer sk-...' --benchmark-duration 120
+```
+
+> [!NOTE]
+> On the real plane the TensorRT execution context is single-threaded, so
+> `--concurrency > 1` **queues** on the GPU rather than overlapping on it. That is
+> still a real number - it is what a burst of users experiences - but read it as
+> queueing behaviour, not parallel throughput.
+
+> [!WARNING]
+> Known upstream flake in `aiperf` 0.12.0 (seen on macOS): roughly half of runs
+> complete every HTTP request and then stall inside AIPerf's own record pipeline
+> (`0 of N records processed` → `Dataset configuration not received after
+> 300.0s`). It reproduces against a trivial mock server, so it is not about this
+> service. The wrapper kills a stalled attempt - the whole process group, since
+> AIPerf forks a fleet of child services - and retries; tune with `--timeout` and
+> `--retries`.
+
+
+
 ### Modal vs RunPod - L40S, fp16-base, 30 steps, N=20, warm, concurrency 1
 
 <p align="center">
@@ -463,6 +535,7 @@ Distributed under the MIT License. See [LICENSE](https://github.com/aqilmarwan/f
 
 - [Stable Diffusion XL](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0) — Stability AI
 - [TensorRT](https://developer.nvidia.com/tensorrt) · [diffusers](https://github.com/huggingface/diffusers) · [FastAPI](https://fastapi.tiangolo.com/) · [Next.js](https://nextjs.org/)
+- [AIPerf](https://github.com/ai-dynamo/aiperf) - NVIDIA Dynamo's generative-AI benchmarking tool
 - [sdxl-vae-fp16-fix](https://huggingface.co/madebyollin/sdxl-vae-fp16-fix) · Cyberpunk SDXL LoRA — [issaccyj/lora-sdxl-cyberpunk](https://huggingface.co/issaccyj/lora-sdxl-cyberpunk)
 
 [back to top](#readme-top)
