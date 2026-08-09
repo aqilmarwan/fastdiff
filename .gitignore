@@ -5,11 +5,12 @@ __pycache__/
 .venv/
 venv/
 
-# Build/benchmark pipeline run artifacts (Metaflow / Ray / MLflow)
+# Build/benchmark pipeline run artifacts (Metaflow / Ray / MLflow / AIPerf)
 .metaflow/
 mlruns/
 mlflow.db
 pipelines/out/
+serverless/aiperf-artifacts/
 
 # LoRA training instance images (bring your own) -- but keep the format docs
 pipelines/data/*
