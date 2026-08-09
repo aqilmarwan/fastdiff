@@ -1,11 +1,14 @@
 """FastAPI entrypoint for the fastdiff inference service.
 
 Exposes exactly the two endpoints the frontend contract in `web/lib/types.ts`
-depends on, plus a health probe for Kubernetes:
+depends on, plus a health probe for Kubernetes and an OpenAI-compatible shim so
+standard benchmark harnesses can drive the service:
 
 * ``GET  /variants``  -- the precision x style catalog with registry metrics.
 * ``POST /generate``  -- a generation, streamed back as Server-Sent Events.
 * ``GET  /healthz``   -- liveness/readiness for the k8s deployment.
+* ``POST /v1/images/generations`` -- OpenAI Images shape, non-streaming; the
+  contract NVIDIA AIPerf speaks (``--endpoint-type image_generation``).
 
 All the heavy lifting lives in :class:`pipelines.Registry`, which picks the real
 CUDA backend or the CPU demo backend automatically. `Registry.run` is a blocking,
@@ -22,15 +25,24 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 
 import config
 from pipelines import Registry
-from schemas import GenerationParams, Variant
+from schemas import (
+    FastdiffExtension,
+    GenerationParams,
+    ImageData,
+    ImageGenerationRequest,
+    ImageGenerationResponse,
+    Variant,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -154,4 +166,90 @@ async def generate(params: GenerationParams) -> StreamingResponse:
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",  # disable proxy buffering so frames flush live
         },
+    )
+
+
+# --------------------------------------------------------------------------- #
+# OpenAI-compatible image generation
+#
+# `/generate` is an SSE stream shaped for the studio UI, which no standard
+# benchmark harness can read. This shim speaks the OpenAI Images contract --
+# request in, one JSON response out -- so NVIDIA AIPerf can drive the exact same
+# backend with `--endpoint-type image_generation`, and the numbers it reports are
+# of the same generations the UI would have run.
+#
+# Deliberately non-streaming: AIPerf's streaming path expects partial-image
+# frames we do not produce, and end-to-end request latency is the metric that
+# matters here anyway.
+# --------------------------------------------------------------------------- #
+
+
+def _parse_size(size: str) -> tuple[int, int]:
+    """``"1024x1024"`` -> ``(1024, 1024)``. 400 on anything else."""
+    parts = size.lower().split("x")
+    if len(parts) != 2 or not all(p.strip().isdigit() for p in parts):
+        raise HTTPException(400, f"invalid size {size!r}: expected WIDTHxHEIGHT, e.g. '1024x1024'")
+    return int(parts[0]), int(parts[1])
+
+
+def _resolve_variant(req: ImageGenerationRequest) -> str:
+    """Map the OpenAI ``model`` (or the ``variant_id`` extra) onto a variant id."""
+    wanted = req.variant_id or req.model
+    if wanted is None:
+        return registry.variants()[0].id
+    if not registry.has(wanted):
+        known = ", ".join(v.id for v in registry.variants())
+        raise HTTPException(404, f"unknown model/variant {wanted!r}; served variants: {known}")
+    return wanted
+
+
+@app.post("/v1/images/generations", response_model=ImageGenerationResponse)
+async def images_generations(req: ImageGenerationRequest) -> ImageGenerationResponse:
+    if req.stream:
+        raise HTTPException(400, "streaming is not supported here; use POST /generate for SSE")
+    if req.n != 1:
+        # One image per request keeps the latency distribution a per-image one,
+        # which is the whole point of the measurement.
+        raise HTTPException(400, f"n={req.n} is not supported: this service generates one image per request")
+
+    variant_id = _resolve_variant(req)
+    width, height = _parse_size(req.size)
+    variant = registry.get(variant_id)
+
+    try:
+        params = GenerationParams(
+            prompt=req.prompt,
+            negative_prompt=req.negative_prompt,
+            variant_id=variant_id,
+            steps=req.steps if req.steps is not None else variant.default_steps,
+            **({"guidance": req.guidance} if req.guidance is not None else {}),
+            seed=req.seed,
+            width=width,
+            height=height,
+        )
+    except ValidationError as exc:
+        raise HTTPException(400, f"invalid generation parameters: {exc}") from None
+
+    try:
+        result = await asyncio.to_thread(registry.run, _clamp(params), lambda event: None)
+    except Exception as exc:
+        log.exception("generation failed for variant %s", variant_id)
+        raise HTTPException(500, f"generation failed: {exc}") from None
+
+    # `image_url` is a data URL; b64_json wants the payload without the prefix.
+    _, _, b64 = result.image_url.partition("base64,")
+    image = (
+        ImageData(b64_json=b64 or result.image_url)
+        if req.response_format == "b64_json"
+        else ImageData(url=result.image_url)
+    )
+
+    return ImageGenerationResponse(
+        created=int(time.time()),
+        data=[image],
+        fastdiff=FastdiffExtension(
+            variant_id=variant_id,
+            plane=registry.plane,
+            metrics=result.metrics,
+        ),
     )
