@@ -1,0 +1,7 @@
+# Benchmark-client dependencies. Installed on the machine that *drives* the
+# benchmark, not in the serving image -- nothing here runs on the GPU.
+#
+# bench_compare.py deliberately has none (stdlib only), so it can run anywhere.
+# bench_aiperf.py needs NVIDIA AIPerf, the load generator it wraps:
+#   https://github.com/ai-dynamo/aiperf
+aiperf>=0.12,<1.0
