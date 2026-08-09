@@ -3,6 +3,11 @@
 Field names are emitted in **camelCase** to match the frontend contract in
 `web/lib/types.ts` exactly. A camelCase alias generator handles most fields; the
 ``*GB`` fields get explicit aliases because the frontend uppercases "GB".
+
+The one exception is the OpenAI-compatible image-generation pair at the bottom
+(:class:`ImageGenerationRequest` / :class:`ImageGenerationResponse`), which is
+snake_case because it implements somebody else's wire contract -- the one NVIDIA
+AIPerf speaks (``--endpoint-type image_generation``).
 """
 
 from __future__ import annotations
@@ -70,3 +75,63 @@ class GenerationResult(_Camel):
     variant_id: str
     params: GenerationParams
     metrics: Metrics
+
+
+# --------------------------------------------------------------------------- #
+# OpenAI-compatible image generation (POST /v1/images/generations)
+#
+# The shape NVIDIA AIPerf sends and parses for `--endpoint-type image_generation`
+# (and what any OpenAI Images client sends). snake_case on purpose: it is their
+# contract, not ours. fastdiff-only knobs ride along as extra top-level fields --
+# AIPerf passes those through verbatim with `--extra-inputs name:value`.
+# --------------------------------------------------------------------------- #
+
+
+class ImageGenerationRequest(BaseModel):
+    """``POST /v1/images/generations`` body.
+
+    Unknown keys are ignored so the rest of the OpenAI Images surface we do not
+    implement (``quality``, ``style``, ``background``, ``user``, ...) does not
+    turn a benchmark run into a wall of 422s.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    # --- OpenAI fields -----------------------------------------------------
+    prompt: str = Field(min_length=1)
+    model: Optional[str] = None          # the fastdiff variant id, e.g. "fp16-base"
+    n: int = Field(default=1, ge=1)
+    size: str = "1024x1024"              # "WIDTHxHEIGHT"
+    response_format: Literal["b64_json", "url"] = "b64_json"
+    stream: bool = False
+
+    # --- fastdiff extensions (--extra-inputs) ------------------------------
+    variant_id: Optional[str] = None     # explicit override, wins over `model`
+    negative_prompt: str = ""
+    steps: Optional[int] = None          # default: the variant's defaultSteps
+    guidance: Optional[float] = None
+    seed: int = 0
+
+
+class ImageData(BaseModel):
+    """One generated image. Exactly one of the two fields is set."""
+
+    b64_json: Optional[str] = None
+    url: Optional[str] = None
+
+
+class FastdiffExtension(_Camel):
+    """Non-OpenAI block carrying the server-measured numbers the shim would
+    otherwise throw away. AIPerf ignores it; `--export-level raw` keeps it."""
+
+    variant_id: str
+    plane: str
+    metrics: Metrics
+
+
+class ImageGenerationResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    created: int
+    data: list[ImageData]
+    fastdiff: FastdiffExtension
