@@ -9,3 +9,6 @@ torch>=2.4                 # numeric framework + device buffers (not HF)
 tensorrt==10.3.0           # engine runtime -- MUST match the build-time TRT major
                            # (engines aren't portable across versions); == NGC 24.08
 transformers>=4.44         # CLIPTokenizer only, local_files_only (no Hub, no token)
+nvidia-ml-py>=12.535       # NVML bindings behind GET /gpu/metrics (DCGM format for
+                           # AIPerf). Import name is `pynvml`; optional at runtime --
+                           # without it the endpoint 503s instead of failing to boot.
