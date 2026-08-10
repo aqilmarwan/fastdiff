@@ -30,10 +30,11 @@ from typing import AsyncGenerator
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import ValidationError
 
 import config
+import gpu_metrics
 from pipelines import Registry
 from schemas import (
     FastdiffExtension,
@@ -67,6 +68,17 @@ app.add_middleware(
 registry = Registry()
 log.info("Serving %d variants on the %r plane", len(registry.variants()), registry.plane)
 
+# One generation at a time, process-wide. The TRT execution context is
+# single-threaded and the backend keeps engines in a shared LRU, so overlapping
+# generations would interleave on one GPU and smear the latency distribution the
+# whole project exists to measure.
+#
+# This is also what lets the container accept more than one concurrent input (see
+# `max_inputs` in serverless/modal_app.py): a GPU telemetry scrape can be served
+# while a generation is in flight, without the scrape being able to start a
+# second generation.
+_generating = asyncio.Lock()
+
 
 # --------------------------------------------------------------------------- #
 # Meta / health
@@ -82,6 +94,28 @@ def root() -> dict:
 def healthz() -> dict:
     """Liveness + readiness. Cheap and dependency-free so probes stay honest."""
     return {"status": "ok", "plane": registry.plane, "variants": len(registry.variants())}
+
+
+@app.get("/gpu/metrics", response_class=PlainTextResponse)
+async def gpu_telemetry() -> PlainTextResponse:
+    """GPU telemetry in DCGM exposition format, for AIPerf to scrape.
+
+    Deliberately **not** mounted at `/metrics`: AIPerf separately auto-probes that
+    path for inference-server metrics, a different feature with a different
+    schema, and it would try to parse this as one.
+
+    503 when there is no GPU (the demo plane, or a box without NVML) rather than a
+    page of zeros -- a scraper should see "nothing here", not fabricated telemetry.
+    """
+    try:
+        samples = await asyncio.to_thread(gpu_metrics.collect)
+    except RuntimeError as exc:
+        return PlainTextResponse(f"# no GPU telemetry: {exc}\n", status_code=503,
+                                 media_type=gpu_metrics.CONTENT_TYPE)
+    if not samples:
+        return PlainTextResponse("# no GPU telemetry: NVML reported no devices\n",
+                                 status_code=503, media_type=gpu_metrics.CONTENT_TYPE)
+    return PlainTextResponse(gpu_metrics.render(samples), media_type=gpu_metrics.CONTENT_TYPE)
 
 
 # --------------------------------------------------------------------------- #
@@ -145,15 +179,18 @@ async def _stream(params: GenerationParams) -> AsyncGenerator[str, None]:
         finally:
             loop.call_soon_threadsafe(queue.put_nowait, sentinel)
 
-    task = loop.run_in_executor(None, worker)
-    try:
-        while True:
-            event = await queue.get()
-            if event is sentinel:
-                break
-            yield _sse(event)
-    finally:
-        await task
+    # Held for the whole generation, released even if the client disconnects
+    # mid-stream (closing the generator unwinds this `async with`).
+    async with _generating:
+        task = loop.run_in_executor(None, worker)
+        try:
+            while True:
+                event = await queue.get()
+                if event is sentinel:
+                    break
+                yield _sse(event)
+        finally:
+            await task
 
 
 @app.post("/generate")
@@ -231,7 +268,8 @@ async def images_generations(req: ImageGenerationRequest) -> ImageGenerationResp
         raise HTTPException(400, f"invalid generation parameters: {exc}") from None
 
     try:
-        result = await asyncio.to_thread(registry.run, _clamp(params), lambda event: None)
+        async with _generating:
+            result = await asyncio.to_thread(registry.run, _clamp(params), lambda event: None)
     except Exception as exc:
         log.exception("generation failed for variant %s", variant_id)
         raise HTTPException(500, f"generation failed: {exc}") from None
