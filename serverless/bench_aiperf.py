@@ -18,6 +18,14 @@ cost table in the same shape `bench_compare.py` prints. `--out` writes a JSON
 `plot_bench.py` can consume (the denoise / VAE panels come out blank -- AIPerf is
 a client, it cannot see inside the container; use `bench_compare.py` for those).
 
+`--gpu-telemetry` adds power / utilization / VRAM / temperature to the run. AIPerf
+collects those from a DCGM exporter, and its default is to probe localhost, which
+finds nothing when the GPU is in someone else's cloud -- so the serving container
+publishes the same format itself at `GET /gpu/metrics` (inference/gpu_metrics.py)
+and the bare flag points AIPerf back at the endpoint it is already benchmarking:
+
+    python3 serverless/bench_aiperf.py --url $URL --gpu-telemetry
+
 Unrecognised flags are forwarded to `aiperf profile` verbatim, so anything this
 wrapper does not model -- `--header 'Authorization: Bearer ...'`, `--api-key`,
 `--benchmark-duration`, `--request-rate` -- still works:
@@ -58,6 +66,17 @@ DEFAULT_RATES = {"L40S": 1.95, "A100": 2.50, "A100-80GB": 3.95, "H100": 4.90, "L
 # Same prompt bench_compare.py uses, so the two runs are comparable.
 PROMPT = "a lighthouse at dusk, dramatic sky"
 
+# Sentinel for a bare `--gpu-telemetry` (derive the URL from --url).
+AUTO = "__auto__"
+
+# GPU telemetry AIPerf reports, as (label, key in its per-GPU metrics block, unit).
+TELEMETRY_ROWS = [
+    ("GPU utilization", "nvidia_gpu_utilization", "%"),
+    ("power draw", "nvidia_power_usage", "W"),
+    ("memory used", "nvidia_memory_used", "GB"),
+    ("temperature", "nvidia_temperature", "C"),
+]
+
 
 def _write_prompts(path: Path, prompt: str, count: int) -> Path:
     """AIPerf `single_turn` dataset: one JSON object per line, sequential."""
@@ -88,7 +107,24 @@ def _build_command(args: argparse.Namespace, prompts: Path, passthrough: list[st
     ]
     if args.warmup:
         cmd += ["--warmup-request-count", str(args.warmup)]
+    if args.gpu_telemetry:
+        cmd += ["--gpu-telemetry", args.gpu_telemetry]
     return cmd + passthrough
+
+
+def _telemetry_url(url: str, flag: str | None) -> str | None:
+    """Resolve --gpu-telemetry: absent, bare (derive), or an explicit URL.
+
+    AIPerf's default is to probe localhost:9400/9401 for a DCGM exporter, which
+    finds nothing when the GPU is in someone else's cloud. The serving container
+    publishes the same format at /gpu/metrics, so the default derivation just
+    points AIPerf back at the endpoint it is already benchmarking.
+    """
+    if flag is None:
+        return None
+    if flag == AUTO:
+        return url.rstrip("/") + "/gpu/metrics"
+    return flag
 
 
 def _kill_group(pgid: int, sig: int) -> None:
@@ -168,6 +204,38 @@ def _stat(export: dict, metric: str, field: str) -> float:
     return float(value) if isinstance(value, (int, float)) else float("nan")
 
 
+def _gpus(export: dict) -> list[dict]:
+    """Flatten AIPerf's telemetry_data into a list of per-GPU blocks.
+
+    Shape is `telemetry_data.endpoints.<host>.gpus.<gpu_N>` -- see
+    docs/reference/json-export-schema.md upstream. Empty when no DCGM endpoint
+    was reachable, which is the normal case without --gpu-telemetry.
+    """
+    endpoints = ((export.get("telemetry_data") or {}).get("endpoints") or {})
+    return [gpu for ep in endpoints.values() for gpu in (ep.get("gpus") or {}).values()]
+
+
+def _print_telemetry(export: dict) -> list[dict]:
+    """Print the GPU telemetry AIPerf scraped, if any. Returns the raw blocks."""
+    gpus = _gpus(export)
+    if not gpus:
+        return []
+    print("\n----- GPU telemetry (scraped from the serving container) -----")
+    for gpu in gpus:
+        name = gpu.get("gpu_name") or "GPU"
+        print(f"  gpu {gpu.get('gpu_index', '?')} :: {name}")
+        metrics = gpu.get("metrics") or {}
+        for label, key, unit in TELEMETRY_ROWS:
+            block = metrics.get(key)
+            if not block:
+                continue
+            avg, peak = block.get("avg"), block.get("max")
+            peak_txt = f"   (peak {peak:.1f} {unit})" if isinstance(peak, (int, float)) else ""
+            if isinstance(avg, (int, float)):
+                print(f"    {label:<18} avg {avg:>8.1f} {unit}{peak_txt}")
+    return gpus
+
+
 def _print_report(args: argparse.Namespace, export: dict, rate_hr: float) -> dict:
     latency_s = {f: _stat(export, "request_latency", f) / 1000.0
                  for f in ("p50", "p95", "p99", "avg", "min", "max")}
@@ -197,6 +265,12 @@ def _print_report(args: argparse.Namespace, export: dict, rate_hr: float) -> dic
     print(f"  $ / 1000 generations : ${per_image * 1000:.2f}")
     print(f"  images / GPU-hour    : {throughput * 3600:.0f}")
     print(f"  keep-warm idle cost  : ${rate_hr:.2f}/hr = ${rate_hr * 24:.2f}/day per warm container")
+
+    gpus = _print_telemetry(export)
+    if not gpus and args.gpu_telemetry:
+        print(f"\n  note: no GPU telemetry came back from {args.gpu_telemetry}")
+        print("  (a 503 there means the endpoint is on the demo plane or has no NVML)")
+
     print("\n  note: AIPerf measures from the client, so these include network RTT to the")
     print("  endpoint. Run bench_compare.py for the server-measured denoise / VAE split.")
 
@@ -223,6 +297,7 @@ def _print_report(args: argparse.Namespace, export: dict, rate_hr: float) -> dic
             "images_per_hour_p50": throughput * 3600,
             "warm_per_day": rate_hr * 24,
         },
+        "gpu_telemetry": gpus,
         "aiperf": export,
     }
 
@@ -245,6 +320,11 @@ def main() -> None:
     ap.add_argument("--artifact-dir", type=Path, default=HERE / "aiperf-artifacts",
                     help="where AIPerf writes its raw artifacts")
     ap.add_argument("--out", help="write the summary to this JSON (for plot_bench.py)")
+    ap.add_argument("--gpu-telemetry", nargs="?", const=AUTO, default=None, metavar="URL",
+                    help="scrape GPU telemetry during the run. Bare: derive "
+                         "<url>/gpu/metrics from --url. Or pass an explicit DCGM "
+                         "exporter URL. Omitted: no telemetry (AIPerf's localhost "
+                         "default finds nothing against a remote GPU)")
     ap.add_argument("--timeout", type=float, default=900.0,
                     help="seconds before an attempt is treated as stalled and killed; "
                          "raise it for large runs (default: 900)")
@@ -255,6 +335,7 @@ def main() -> None:
     # `-- --header ...` is the documented way to forward flags; argparse hands the
     # bare `--` back as an unknown arg, and aiperf would choke on it.
     passthrough = [arg for arg in passthrough if arg != "--"]
+    args.gpu_telemetry = _telemetry_url(args.url, args.gpu_telemetry)
 
     if not args.dry_run and shutil.which("aiperf") is None:
         sys.exit("aiperf is not on PATH -- install it with:  pip install -r serverless/requirements-bench.txt")
