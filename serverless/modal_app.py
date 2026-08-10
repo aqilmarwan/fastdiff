@@ -51,6 +51,7 @@ serve_image = (
         "pillow>=10.3",
         "numpy>=1.26,<2.3",
         "httpx>=0.27",  # for the in-container warm-up via TestClient
+        "nvidia-ml-py>=12.535",  # NVML behind GET /gpu/metrics (AIPerf scrapes it)
     )
     .env(
         {
@@ -109,7 +110,13 @@ def sync_engines(engine: str = "fp16-base") -> None:
     scaledown_window=300,
     timeout=600,
 )
-@modal.concurrent(max_inputs=1)  # one gen at a time (the TRT context is single-threaded)
+# 2, not 1: a GPU telemetry scrape (GET /gpu/metrics, which AIPerf polls during a
+# run) is a separate input, and at max_inputs=1 it would queue behind an in-flight
+# generation -- delaying every telemetry sample by up to a full generation and
+# adding the scrape to the measured latency. Generations themselves stay strictly
+# serialized by the `_generating` lock in inference/main.py, which is what the
+# single-threaded TRT context actually requires.
+@modal.concurrent(max_inputs=2)
 class Inference:
     @modal.enter()
     def warm(self) -> None:
