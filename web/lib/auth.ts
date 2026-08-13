@@ -18,11 +18,15 @@ import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import NextAuth from "next-auth";
 import GitHub from "next-auth/providers/github";
 
-import { db } from "./db";
+import { getDb } from "./db";
 import { accounts, sessions, users, verificationTokens } from "./db/schema";
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
-  adapter: DrizzleAdapter(db, {
+// Config is a function, not an object, so the adapter is built per request. It
+// inspects the handle to detect the dialect, which means it needs the real
+// Drizzle instance rather than our lazy proxy -- and resolving that at import
+// time would make a database a prerequisite for `next build`.
+export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
+  adapter: DrizzleAdapter(getDb(), {
     usersTable: users,
     accountsTable: accounts,
     sessionsTable: sessions,
@@ -38,4 +42,4 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       return session;
     },
   },
-});
+}));

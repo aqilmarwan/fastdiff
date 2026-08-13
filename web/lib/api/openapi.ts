@@ -1,0 +1,304 @@
+/**
+ * OpenAPI 3.1 document.
+ *
+ * Every schema in `components` is generated from the Zod schemas in
+ * lib/api/schemas.ts -- the same objects the server validates with -- so the
+ * published contract cannot drift from what the API actually accepts. Change a
+ * bound in schemas.ts and the docs change with it.
+ *
+ * Operation prose (summaries, descriptions, which errors an endpoint can raise)
+ * is authored here. That part is documentation, not contract, and there is
+ * nothing to derive it from.
+ *
+ * Generated with `io: "input"`, which reports fields carrying a `.default()` as
+ * optional. That is what a client needs to know: it may omit them. No response
+ * schema has defaults, so they are unaffected.
+ */
+
+import { z } from "zod";
+
+import "./schemas";
+import { limits } from "./ratelimit";
+
+type Json = Record<string, unknown>;
+
+const ref = (id: string) => ({ $ref: `#/components/schemas/${id}` });
+
+function components(): Json {
+  const { schemas } = z.toJSONSchema(z.globalRegistry, {
+    target: "draft-2020-12",
+    io: "input",
+    uri: (id) => `#/components/schemas/${id}`,
+  }) as { schemas: Record<string, Json> };
+
+  // `$schema` and `$id` are meaningful in standalone JSON Schema documents and
+  // noise inside an OpenAPI components block.
+  return Object.fromEntries(
+    Object.entries(schemas).map(([id, schema]) => {
+      const { $schema: _s, $id: _i, ...rest } = schema;
+      return [id, rest];
+    }),
+  );
+}
+
+const errorResponse = (description: string) => ({
+  description,
+  content: { "application/json": { schema: ref("Error") } },
+});
+
+/** Errors every authenticated endpoint can return. */
+const commonErrors = {
+  "401": errorResponse("Missing, malformed, or revoked credentials."),
+  "429": errorResponse("Rate limit or monthly quota exceeded."),
+  "500": errorResponse("Unexpected server error. The requestId identifies the request."),
+};
+
+const jsonBody = (id: string) => ({
+  required: true,
+  content: { "application/json": { schema: ref(id) } },
+});
+
+const jsonResponse = (description: string, id: string) => ({
+  description,
+  content: { "application/json": { schema: ref(id) } },
+});
+
+function queryParams(properties: Record<string, Json>) {
+  return Object.entries(properties).map(([name, schema]) => ({
+    name,
+    in: "query",
+    required: false,
+    schema,
+    description: (schema as { description?: string }).description,
+  }));
+}
+
+export function openApiDocument(origin: string): Json {
+  const schemas = components();
+  const propertiesOf = (id: string): Record<string, Json> =>
+    ((schemas[id] as { properties?: Record<string, Json> } | undefined)?.properties ?? {});
+
+  const listQuery = propertiesOf("ListGenerationsQuery");
+  const usageParams = propertiesOf("UsageQuery");
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "fastdiff API",
+      version: "1.0.0",
+      summary: "Quantised SDXL image generation with honest, server-measured metrics.",
+      description: [
+        "Generate images from prompts using SDXL served as prebuilt TensorRT",
+        "engines, and get back the measurements that matter: cold-load, denoise",
+        "and VAE latency, throughput, and peak VRAM, taken server-side around the",
+        "real work.",
+        "",
+        "Generation is asynchronous. `POST /v1/generations` returns `202` with a",
+        "`queued` job; poll `GET /v1/generations/{id}` until `status` is",
+        "`succeeded` or `failed`. Generations are serialized on a single warm GPU,",
+        "so a job may sit queued while another finishes.",
+        "",
+        `Rate limit: ${limits.perMinute()} requests per minute per key.`,
+        `Monthly quota: ${limits.monthlyQuota()} generations per account.`,
+      ].join("\n"),
+      license: { name: "MIT" },
+    },
+    servers: [{ url: origin, description: "This deployment" }],
+    security: [{ apiKey: [] }],
+    tags: [
+      { name: "Generations", description: "Create and inspect image generation jobs." },
+      { name: "Variants", description: "The precision x style engines available." },
+      { name: "API keys", description: "Mint and revoke credentials." },
+      { name: "Usage", description: "Request volume and quota headroom." },
+      { name: "System", description: "Liveness." },
+    ],
+    paths: {
+      "/v1/generations": {
+        post: {
+          tags: ["Generations"],
+          operationId: "createGeneration",
+          summary: "Queue a generation",
+          description: [
+            "Accepts the job and returns immediately with `status: \"queued\"`.",
+            "Poll the returned id, or the `Location` header, until it settles.",
+            "",
+            "Counts against your monthly generation quota at submission time, not",
+            "on success.",
+          ].join("\n"),
+          requestBody: jsonBody("CreateGenerationRequest"),
+          responses: {
+            "202": jsonResponse("Job accepted and queued.", "Generation"),
+            "400": errorResponse("Body failed validation. `details` lists the fields."),
+            ...commonErrors,
+          },
+        },
+        get: {
+          tags: ["Generations"],
+          operationId: "listGenerations",
+          summary: "List generations",
+          description:
+            "Your generations, newest first. Filter by `status` or `variantId`, page with `limit` and `offset`.",
+          parameters: queryParams(listQuery),
+          responses: {
+            "200": jsonResponse("A page of generations.", "GenerationList"),
+            "400": errorResponse("Invalid query parameters."),
+            ...commonErrors,
+          },
+        },
+      },
+      "/v1/generations/{id}": {
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string" } },
+        ],
+        get: {
+          tags: ["Generations"],
+          operationId: "getGeneration",
+          summary: "Fetch a generation",
+          description:
+            "Poll this until `status` is `succeeded` or `failed`. On success, `imageUrl` holds a base64 data URL and `metrics` the server-measured timings.",
+          responses: {
+            "200": jsonResponse("The generation.", "Generation"),
+            "404": errorResponse("No such generation, or it belongs to another account."),
+            ...commonErrors,
+          },
+        },
+        delete: {
+          tags: ["Generations"],
+          operationId: "cancelGeneration",
+          summary: "Cancel a generation",
+          description: "Only while `queued` or `running`. Finished jobs return 409.",
+          responses: {
+            "200": jsonResponse("The canceled generation.", "Generation"),
+            "404": errorResponse("No such generation, or it belongs to another account."),
+            "409": errorResponse("Already finished, so it cannot be canceled."),
+            ...commonErrors,
+          },
+        },
+      },
+      "/v1/variants": {
+        get: {
+          tags: ["Variants"],
+          operationId: "listVariants",
+          summary: "List variants",
+          description:
+            "The engines you can pass as `variantId`, with their registered size, VRAM, throughput and quality.",
+          responses: {
+            "200": {
+              description: "Available variants.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: { data: { type: "array", items: ref("Variant") } },
+                    required: ["data"],
+                  },
+                },
+              },
+            },
+            "502": errorResponse("The inference backend is unreachable."),
+            ...commonErrors,
+          },
+        },
+      },
+      "/v1/keys": {
+        get: {
+          tags: ["API keys"],
+          operationId: "listApiKeys",
+          summary: "List API keys",
+          description: "Metadata only. Secrets are not recoverable after creation.",
+          responses: {
+            "200": {
+              description: "Your keys.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: { data: { type: "array", items: ref("ApiKey") } },
+                    required: ["data"],
+                  },
+                },
+              },
+            },
+            ...commonErrors,
+          },
+        },
+        post: {
+          tags: ["API keys"],
+          operationId: "createApiKey",
+          summary: "Create an API key",
+          description: [
+            "Requires a signed-in console session; a key cannot mint another key.",
+            "",
+            "The `key` field in the response is the only time the secret is shown.",
+            "Store it before closing the response.",
+          ].join("\n"),
+          requestBody: jsonBody("CreateApiKeyRequest"),
+          responses: {
+            "201": jsonResponse("Key created. `key` appears only here.", "CreatedApiKey"),
+            "400": errorResponse("Body failed validation."),
+            "403": errorResponse("Requires a console session, not an API key."),
+            ...commonErrors,
+          },
+        },
+      },
+      "/v1/keys/{id}": {
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string" } },
+        ],
+        delete: {
+          tags: ["API keys"],
+          operationId: "revokeApiKey",
+          summary: "Revoke an API key",
+          description: "Takes effect immediately. History the key produced is kept.",
+          responses: {
+            "200": jsonResponse("The revoked key.", "ApiKey"),
+            "403": errorResponse("Requires a console session, not an API key."),
+            "404": errorResponse("No such key, or it belongs to another account."),
+            "409": errorResponse("Already revoked."),
+            ...commonErrors,
+          },
+        },
+      },
+      "/v1/usage": {
+        get: {
+          tags: ["Usage"],
+          operationId: "getUsage",
+          summary: "Usage and quota",
+          description:
+            "Request counts and error rate over a window, plus generations used against this month's quota.",
+          parameters: queryParams(usageParams),
+          responses: {
+            "200": jsonResponse("Usage summary.", "Usage"),
+            "400": errorResponse("Invalid query parameters."),
+            ...commonErrors,
+          },
+        },
+      },
+      "/health": {
+        get: {
+          tags: ["System"],
+          operationId: "health",
+          summary: "Liveness",
+          description:
+            "Unauthenticated. Stays 200 when only the inference backend is down, since reads and queueing still work. 503 means the database is unreachable.",
+          security: [],
+          responses: {
+            "200": { description: "Healthy." },
+            "503": { description: "Database unreachable." },
+          },
+        },
+      },
+    },
+    components: {
+      schemas,
+      securitySchemes: {
+        apiKey: {
+          type: "http",
+          scheme: "bearer",
+          description:
+            "Send your key as `Authorization: Bearer fd_live_...`. Create one in the console; it is shown only at creation.",
+        },
+      },
+    },
+  };
+}
