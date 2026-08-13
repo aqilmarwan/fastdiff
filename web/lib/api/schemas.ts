@@ -1,0 +1,208 @@
+/**
+ * Request and response schemas.
+ *
+ * These are the single source of truth twice over: they validate at runtime and
+ * they generate the OpenAPI document (lib/api/openapi.ts). Nothing about the
+ * published contract is hand-written, so it cannot drift from what the server
+ * actually accepts.
+ *
+ * Bounds mirror `inference/schemas.py::GenerationParams`. Keep them in step; a
+ * value this layer accepts and the backend rejects becomes a 502 instead of a
+ * clean 400.
+ */
+
+import { z } from "zod";
+
+export const GENERATION_STATUSES = [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "canceled",
+] as const;
+
+/* ------------------------------------------------------------- requests -- */
+
+export const createGenerationBody = z
+  .object({
+    prompt: z.string().min(1).max(2000).meta({
+      description: "Text prompt to render.",
+      example: "a lighthouse at dusk, dramatic sky",
+    }),
+    variantId: z.string().min(1).meta({
+      description: "Which precision x style engine to run. See GET /v1/variants.",
+      example: "fp16-base",
+    }),
+    negativePrompt: z.string().max(2000).default(""),
+    steps: z.int().min(1).max(60).default(30),
+    guidance: z.number().min(0).max(20).default(6.5),
+    seed: z.int().min(0).max(2_147_483_647).default(0).meta({
+      description: "Fixed seed for reproducible output. 0 means pick one.",
+    }),
+    width: z.int().min(256).max(1024).default(1024),
+    height: z.int().min(256).max(1024).default(1024),
+  })
+  .meta({ id: "CreateGenerationRequest" });
+
+export const listGenerationsQuery = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    offset: z.coerce.number().int().min(0).default(0),
+    status: z.enum(GENERATION_STATUSES).optional(),
+    variantId: z.string().min(1).optional(),
+    sort: z.literal("created_at").default("created_at"),
+    order: z.enum(["asc", "desc"]).default("desc"),
+  })
+  .meta({ id: "ListGenerationsQuery" });
+
+export const createKeyBody = z
+  .object({
+    name: z.string().min(1).max(64).meta({
+      description: "Label shown in the console, so you can tell keys apart.",
+      example: "production",
+    }),
+  })
+  .meta({ id: "CreateApiKeyRequest" });
+
+export const usageQuery = z
+  .object({
+    days: z.coerce.number().int().min(1).max(90).default(30),
+  })
+  .meta({ id: "UsageQuery" });
+
+/* ------------------------------------------------------------ responses -- */
+
+export const metricsSchema = z
+  .object({
+    cold: z.boolean().meta({ description: "Engine had to be loaded for this run." }),
+    latencyMs: z.object({
+      coldLoad: z.number(),
+      denoise: z.number(),
+      vaeDecode: z.number(),
+      total: z.number(),
+    }),
+    throughputStepsPerSec: z.number(),
+    vramPeakGB: z.number(),
+  })
+  .meta({ id: "GenerationMetrics" });
+
+export const generationSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum(GENERATION_STATUSES),
+    variantId: z.string(),
+    prompt: z.string(),
+    negativePrompt: z.string(),
+    steps: z.int(),
+    guidance: z.number(),
+    seed: z.int(),
+    width: z.int(),
+    height: z.int(),
+    imageUrl: z.string().nullable().meta({
+      description: "Base64 data URL of the image. Null until the job succeeds.",
+    }),
+    metrics: metricsSchema.nullable(),
+    error: z.string().nullable(),
+    createdAt: z.string(),
+    startedAt: z.string().nullable(),
+    completedAt: z.string().nullable(),
+  })
+  .meta({ id: "Generation" });
+
+export const variantSchema = z
+  .object({
+    id: z.string(),
+    label: z.string(),
+    precision: z.enum(["FP16", "INT8", "FP8"]),
+    style: z.enum(["Base", "LoRA"]),
+    base: z.string(),
+    loraName: z.string().nullish(),
+    sizeGB: z.number(),
+    vramGB: z.number(),
+    stepsPerSec: z.number(),
+    quality: z.number(),
+    defaultSteps: z.int(),
+    blurb: z.string(),
+    licence: z.string(),
+  })
+  .meta({ id: "Variant" });
+
+export const apiKeySchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    prefix: z.string().meta({ description: "First characters, to identify the key." }),
+    createdAt: z.string(),
+    lastUsedAt: z.string().nullable(),
+    revokedAt: z.string().nullable(),
+  })
+  .meta({ id: "ApiKey" });
+
+export const createdApiKeySchema = apiKeySchema
+  .extend({
+    key: z.string().meta({
+      description:
+        "The secret, returned exactly once. It is not recoverable afterwards.",
+      example: "fd_live_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    }),
+  })
+  .meta({ id: "CreatedApiKey" });
+
+export const usageSchema = z
+  .object({
+    windowDays: z.int(),
+    totalRequests: z.int(),
+    errorRequests: z.int(),
+    generationsThisMonth: z.int(),
+    monthlyQuota: z.int(),
+    byDay: z.array(
+      z.object({ day: z.string(), requests: z.int(), errors: z.int() }),
+    ),
+    recent: z.array(
+      z.object({
+        route: z.string(),
+        method: z.string(),
+        status: z.int(),
+        durationMs: z.int(),
+        createdAt: z.string(),
+      }),
+    ),
+  })
+  .meta({ id: "Usage" });
+
+export const errorSchema = z
+  .object({
+    error: z.object({
+      code: z.enum([
+        "invalid_request",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "conflict",
+        "rate_limited",
+        "quota_exceeded",
+        "upstream_error",
+        "internal_error",
+      ]),
+      message: z.string(),
+      details: z.unknown().optional(),
+      requestId: z.string(),
+    }),
+  })
+  .meta({ id: "Error" });
+
+export function paginated<T extends z.ZodType>(item: T, id: string) {
+  return z
+    .object({
+      data: z.array(item),
+      pagination: z.object({
+        total: z.int(),
+        limit: z.int(),
+        offset: z.int(),
+        hasMore: z.boolean(),
+      }),
+    })
+    .meta({ id });
+}
+
+export const generationListSchema = paginated(generationSchema, "GenerationList");

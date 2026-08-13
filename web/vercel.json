@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/cron/reconcile",
+      "schedule": "*/5 * * * *"
+    }
+  ],
+  "functions": {
+    "app/api/v1/generations/route.ts": {
+      "maxDuration": 300
+    }
+  }
+}
