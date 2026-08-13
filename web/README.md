@@ -39,8 +39,9 @@ levels.
 
 ## Local setup
 
-Requires Node 20+, pnpm, and a Postgres database. [Neon](https://neon.tech)'s
-free tier is what this is built against.
+Requires Node 20+, pnpm, and a Postgres database. Neon is what this deploys
+against, but any Postgres works locally -- the driver is chosen from the
+connection string, so `postgres://localhost/fastdiff` needs no cloud account.
 
 ```bash
 pnpm install
