@@ -9,6 +9,17 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: fileURLToPath(new URL(".", import.meta.url)),
   },
+  // Handlers live under app/api/** by convention, but the published API is
+  // versioned at the root: /v1/generations, not /api/v1/generations. Rewrites
+  // keep the file layout conventional and the URLs clean, and they are what the
+  // OpenAPI document and every docs snippet describe.
+  async rewrites() {
+    return [
+      { source: "/v1/:path*", destination: "/api/v1/:path*" },
+      { source: "/health", destination: "/api/health" },
+      { source: "/openapi.json", destination: "/api/openapi" },
+    ];
+  },
 };
 
 export default nextConfig;
