@@ -35,7 +35,9 @@ function components(): Json {
   // noise inside an OpenAPI components block.
   return Object.fromEntries(
     Object.entries(schemas).map(([id, schema]) => {
-      const { $schema: _s, $id: _i, ...rest } = schema;
+      const rest = { ...schema };
+      delete rest.$schema;
+      delete rest.$id;
       return [id, rest];
     }),
   );
