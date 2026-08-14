@@ -1,0 +1,41 @@
+name: CI · inference
+
+# The FastAPI inference service. Runs on Modal serverless (deployed manually with
+# `modal deploy serverless/modal_app.py`), so this is tests only -- no cloud
+# credentials here.
+#
+# Path-filtered: a change to the web app has nothing to say about whether these
+# tests pass, and running them anyway is noise on every frontend commit.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "inference/**"
+      - ".github/workflows/ci-inference.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "inference/**"
+      - ".github/workflows/ci-inference.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: inference/requirements.txt
+      - name: Install dependencies
+        run: pip install -r inference/requirements.txt pytest httpx   # httpx: FastAPI TestClient
+      - name: Run tests (demo plane)
+        run: pytest inference -q
+        env:
+          STUDIO_DEMO: "true"
+          STUDIO_CORS_ORIGINS: "http://localhost:3000,http://localhost:3100"
+          STUDIO_MAX_STEPS: "100"
+          STUDIO_MAX_DIM: "1024"
