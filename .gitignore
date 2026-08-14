@@ -19,3 +19,6 @@ pipelines/data/*
 # Built TensorRT engine bundles (staged locally before S3 publish) + engine cache
 pipelines/engines_out/
 inference/engines/
+
+# macOS
+.DS_Store
