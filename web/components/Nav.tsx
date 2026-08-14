@@ -9,16 +9,9 @@ import { cn } from "@/lib/utils";
 const TABS = [
   { href: "/docs", label: "Docs" },
   { href: "/docs/getting-started", label: "Quickstart" },
-  { href: "/studio", label: "Playground" },
 ];
 
-/**
- * Marketing nav for the public site.
- *
- * The live/demo API badge that used to sit here belonged to the studio, where
- * "am I talking to a real GPU?" is the question you actually have. It moved to
- * the studio page; on a landing page it was answering a question nobody asked.
- */
+/** Marketing nav for the public site. */
 export function Nav() {
   const pathname = usePathname();
 

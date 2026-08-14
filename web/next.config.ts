@@ -20,11 +20,14 @@ const nextConfig: NextConfig = {
       { source: "/openapi.json", destination: "/api/openapi" },
     ];
   },
-  // The studio used to be the whole site. `/` is now the API landing page and
-  // the studio lives under /studio, so anything already linking to /compare
-  // keeps working instead of 404ing.
+  // The studio used to be the whole site. It is now a signed-in playground that
+  // runs through /v1, so the old public URLs point there rather than 404ing.
   async redirects() {
-    return [{ source: "/compare", destination: "/studio/compare", permanent: true }];
+    return [
+      { source: "/studio", destination: "/console/playground", permanent: true },
+      { source: "/studio/compare", destination: "/console/playground", permanent: true },
+      { source: "/compare", destination: "/console/playground", permanent: true },
+    ];
   },
 };
 

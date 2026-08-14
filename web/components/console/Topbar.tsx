@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound, LayoutGrid, Images, Activity } from "lucide-react";
+import { Activity, Images, KeyRound, LayoutGrid, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -8,6 +8,7 @@ import { UserMenu } from "./UserMenu";
 
 const TABS = [
   { href: "/console", label: "Overview", icon: LayoutGrid },
+  { href: "/console/playground", label: "Playground", icon: Wand2 },
   { href: "/console/generations", label: "Generations", icon: Images },
   { href: "/console/keys", label: "API keys", icon: KeyRound },
   { href: "/console/usage", label: "Usage", icon: Activity },
