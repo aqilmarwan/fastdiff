@@ -77,7 +77,7 @@ export function Studio() {
 
   const sendToCompare = () => {
     writeHandoff({ prompt: prompt.trim(), negativePrompt: negative.trim(), steps, guidance, seed, variantId: variant.id });
-    router.push("/compare");
+    router.push("/studio/compare");
   };
 
   return (

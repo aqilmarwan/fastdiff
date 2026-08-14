@@ -11,7 +11,9 @@ usually running on Modal, and never bundles model code.
 | Getting started | `/docs/getting-started` | none |
 | OpenAPI 3.1 document | `/openapi.json` | none |
 | Liveness | `/health` | none |
-| Studio / Compare | `/`, `/compare` | none |
+| Landing | `/` | none |
+| Console | `/console/*` | session (GitHub) |
+| Playground | `/studio`, `/studio/compare` | none |
 
 Handlers live under `app/api/**` by convention; rewrites in `next.config.ts`
 publish them at `/v1/*` so the URLs match the spec.
@@ -127,8 +129,9 @@ app/
   api/v1/…            route handlers (published at /v1/* via rewrites)
   api/auth/…          Auth.js
   api/cron/reconcile  sweeps stranded jobs
-  docs/               Scalar reference + getting-started guide
-  page.tsx            studio · compare/  comparison view
+  (site)/             public: landing, docs, playground
+  (console)/          signed-in console
+  signin/             GitHub sign-in
 lib/
   api/                handler pipeline, errors, schemas, OpenAPI, CORS, limits
   repo/               data access — the authorization boundary
@@ -151,3 +154,7 @@ drizzle/              generated migrations
   confirm the row exists.
 - **Keys cannot mint or revoke keys.** Those need a console session, otherwise
   one leaked key becomes permanent access that survives rotating it.
+- **The playground is not the API.** `/studio` talks to the inference service
+  directly over SSE and needs no key, which is why it can fall back to an
+  in-browser mock. It is a demo surface; `/v1` is the product. `/compare`
+  permanently redirects to `/studio/compare`.
