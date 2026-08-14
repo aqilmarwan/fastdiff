@@ -103,10 +103,10 @@ export default async function LandingPage() {
             Read the docs
           </Link>
           <Link
-            href="/studio"
+            href="/console/playground"
             className="inline-flex items-center rounded-lg px-5 py-2.5 text-sm font-medium text-muted transition hover:text-fg"
           >
-            Try the playground
+            Try it in the console
           </Link>
         </div>
       </section>

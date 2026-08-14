@@ -1,0 +1,58 @@
+name: CI · web
+
+# The public API and console (Next.js), deployed to Vercel. Vercel does its own
+# build on push; this catches lint, types, and the API tests before that.
+#
+# Path-filtered: `web/` imports nothing outside itself, so a change to the Python
+# pipelines cannot affect this job's result.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/ci-web.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/ci-web.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: latest
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Test
+        # PGlite runs Postgres in-process, so there is no service container and
+        # no database to provision.
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          # Build-time placeholders. The database is connected lazily and no page
+          # is prerendered against it, so these are never dialled.
+          DATABASE_URL: "postgresql://user:pass@localhost:5432/placeholder"
+          AUTH_SECRET: "ci-placeholder-secret-value-000000000000"
+          AUTH_GITHUB_ID: "placeholder"
+          AUTH_GITHUB_SECRET: "placeholder"
+          INFERENCE_URL: "http://localhost:8000"
