@@ -45,6 +45,7 @@ image = (
         "pillow>=10.3",
         "numpy>=1.26,<2.3",
         "httpx>=0.27",  # in-container warm-up via TestClient
+        "nvidia-ml-py>=12.535",  # NVML behind GET /gpu/metrics (AIPerf scrapes it)
         extra_index_url="https://download.pytorch.org/whl/cu124",
     )
     .env(
@@ -71,7 +72,9 @@ image = (
     scaledown_window=300,
     timeout=1200,          # first cold start downloads SDXL (~7 GB)
 )
-@modal.concurrent(max_inputs=1)  # one gen at a time
+# 2, so an AIPerf GPU telemetry scrape (GET /gpu/metrics) is not stuck behind an
+# in-flight generation. Generations stay serialized by main.py's `_generating` lock.
+@modal.concurrent(max_inputs=2)
 class Diffusers:
     @modal.enter()
     def warm(self) -> None:
