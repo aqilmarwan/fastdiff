@@ -75,8 +75,19 @@ class TRTEngine:
 
         stream = torch.cuda.current_stream().cuda_stream
 
+        # Keep every bound input tensor alive until AFTER execute. `.contiguous()` may
+        # return a fresh tensor; if only its .data_ptr() is bound and the Python object
+        # is not referenced, it can be freed before execute_async_v3 runs -- TRT then
+        # reads freed VRAM and the output is intermittently NaN (an occasional black
+        # image). Holding the references pins the memory for the launch.
+        pinned = []
         for name in self.inputs:
-            t = feeds[name].contiguous()
+            # Cast each input to the binding's expected dtype before binding (defensive:
+            # a wrong-dtype tensor makes TRT reinterpret raw bytes -> garbage). Cheap
+            # no-op when the dtype already matches.
+            want = _torch_dtype(self.engine.get_tensor_dtype(name), torch)
+            t = feeds[name].to(want).contiguous()
+            pinned.append(t)
             self.context.set_input_shape(name, tuple(t.shape))
             self.context.set_tensor_address(name, t.data_ptr())
 
