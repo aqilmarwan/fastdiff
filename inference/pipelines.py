@@ -24,7 +24,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Protocol
 
 import yaml
 
@@ -62,6 +62,31 @@ class GenOutput:
     total_ms: int
     vram_peak_gb: float
     throughput: float
+
+
+class Backend(Protocol):
+    """What `Registry` requires of a serving backend.
+
+    DemoBackend, TensorRTBackend, and DiffusersBackend are interchangeable behind
+    `Registry.backend` and always have been, but the contract lived only in this
+    module's docstring -- so a backend could drop a method or drift a signature
+    and nothing would say so until a request hit that plane in production.
+
+    Structural, so the three keep their independent hierarchies and no runtime
+    behaviour changes; this is a statement of the existing shape, not a new one.
+    """
+
+    #: Reported by GET /healthz and GET /, and stamped into every result.
+    plane: str
+
+    def is_resident(self, variant_id: str) -> bool:
+        """Whether this variant is loaded, i.e. whether the next run is warm."""
+        ...
+
+    def generate(self, variant: Variant, serving: Serving, params: GenerationParams,
+                 emit: Emit) -> GenOutput:
+        """Run one generation, reporting progress through `emit`."""
+        ...
 
 
 def _log_tensor_stats(label: str, tensor) -> None:
@@ -571,6 +596,7 @@ class Registry:
         base_model = doc.get("base_model", "stabilityai/stable-diffusion-xl-base-1.0")
         use_gpu = not config.FORCE_DEMO and cuda_available()
         want_diffusers = config.BACKEND == "diffusers"
+        self.backend: Backend
         if use_gpu and want_diffusers and _diffusers_available():
             log.info("Diffusers backend (PyTorch baseline, attention=%s)", config.ATTENTION)
             self.backend = DiffusersBackend(base_model, attention=config.ATTENTION)
