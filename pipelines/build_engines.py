@@ -135,7 +135,8 @@ def _export_text_encoder(model, onnx_dir: Path, name: str, pooled: bool) -> Path
 
     class _Wrap(torch.nn.Module):
         def __init__(self, m):
-            super().__init__(); self.m = m
+            super().__init__()
+            self.m = m
         def forward(self, input_ids):
             out = self.m(input_ids, output_hidden_states=True)
             hs = out.hidden_states[-2]                 # SDXL uses the penultimate layer
@@ -166,7 +167,8 @@ def _export_unet(unet, onnx_dir: Path) -> Path:
 
     class _Wrap(torch.nn.Module):
         def __init__(self, m):
-            super().__init__(); self.m = m
+            super().__init__()
+            self.m = m
         def forward(self, sample, timestep, encoder_hidden_states, text_embeds, time_ids):
             return self.m(sample, timestep, encoder_hidden_states,
                           added_cond_kwargs={"text_embeds": text_embeds, "time_ids": time_ids}).sample
@@ -193,7 +195,8 @@ def _export_vae_decoder(vae, onnx_dir: Path) -> Path:
 
     class _Wrap(torch.nn.Module):
         def __init__(self, m):
-            super().__init__(); self.m = m
+            super().__init__()
+            self.m = m
         def forward(self, latent):
             return self.m.decode(latent).sample
 
