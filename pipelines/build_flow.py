@@ -67,7 +67,7 @@ def _cuda_available() -> bool:
 
 
 def _build_and_benchmark(base_model: str, variant: dict, trials: int, demo: bool,
-                         seed: int, engine_out: str, s3_uri: Optional[str]) -> dict:
+                         seed: int, engine_out: str, s3_uri: str | None) -> dict:
     """Return the measured ``registry`` block for one variant.
 
     Demo mode simulates from the catalog baseline. Real mode builds the variant's
