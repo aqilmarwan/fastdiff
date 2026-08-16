@@ -63,3 +63,14 @@ def test_summarize_empty_is_all_nan():
     out = bench_compare.summarize([])
     assert set(out) == {"p50", "p95", "p99", "mean", "min", "max"}
     assert all(math.isnan(v) for v in out.values())
+
+
+def test_aiperf_shares_the_rate_table_and_prompt():
+    """bench_aiperf drives the same GPU as bench_compare and its output is read
+    beside it, so the prompt and the $/hr table have to be one definition, not
+    two that agree by copy-paste."""
+    import bench_aiperf
+
+    assert bench_aiperf.DEFAULT_RATES is bench_compare.DEFAULT_RATES
+    assert bench_aiperf.PROMPT is bench_compare.PROMPT
+    assert bench_compare._payload("fp16-base", 30, 1)["prompt"] == bench_compare.PROMPT
