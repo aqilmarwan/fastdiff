@@ -121,7 +121,7 @@ def _build_and_benchmark(base_model: str, variant: dict, trials: int, demo: bool
     }
 
 
-def _benchmark_bundle(engine_out: str, variant: dict, serving: dict,
+def _benchmark_bundle(engine_out: Path, variant: dict, serving: dict,
                       trials: int, seed: int, steps: int) -> dict:
     """Time the freshly built engines through the serving TensorRTBackend.
 
@@ -137,7 +137,7 @@ def _benchmark_bundle(engine_out: str, variant: dict, serving: dict,
     import schemas  # the SAME module serving_mod imported (sys.modules cache)
     from metrics import peak_vram_gb, reset_peak_vram
 
-    backend = serving_mod.TensorRTBackend(Path(engine_out), max_resident=1)
+    backend = serving_mod.TensorRTBackend(engine_out, max_resident=1)
     v = schemas.Variant(
         id=variant["id"], label=variant["label"], precision=variant["precision"],
         style=variant["style"], base="SDXL 1.0", size_gb=0, vram_gb=0,
