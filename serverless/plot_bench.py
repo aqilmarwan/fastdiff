@@ -17,83 +17,22 @@ import json
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.image as mpimg
 import matplotlib.pyplot as plt
-from matplotlib.offsetbox import AnnotationBbox, OffsetImage
+
+from plotstyle import (FAINT, INK, MUTED, apply_rcparams, label_bars, load_logo,
+                       place_logo, style, xbrand)
 
 # Brand palette (CVD-validated on the light surface: ΔE 30.6 deutan, contrast pass).
+# Unrecognised labels cycle FALLBACK, so an arbitrary third run still gets a
+# distinct color -- plot_three_way.py deliberately does not do this.
 BRAND = {"modal": "#16a34a", "runpod": "#7c3aed"}
 FALLBACK = ["#0891b2", "#dc2626", "#ca8a04", "#4f46e5"]
-INK = "#111827"
-MUTED = "#6b7280"
-FAINT = "#9ca3af"
-GRID = "#edeff2"
 
-# Logos (RunPod's is icon+wordmark; crop to the cube for a consistent chip).
-LOGOS = {"modal": "public/modal-logo-icon.png", "runpod": "public/runpod-logo.png"}
-LOGO_CROP = {"runpod": 1280}  # keep the first N px columns (the cube)
-
-plt.rcParams.update({
-    "font.family": "sans-serif",
-    "font.sans-serif": ["Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"],
-    "figure.dpi": 150,
-})
+apply_rcparams()
 
 
 def brand(label: str, i: int) -> str:
     return BRAND.get(label.lower(), FALLBACK[i % len(FALLBACK)])
-
-
-def load_logo(label: str):
-    path = LOGOS.get(label.lower())
-    if not path:
-        return None
-    try:
-        img = mpimg.imread(path)
-    except FileNotFoundError:
-        return None
-    crop = LOGO_CROP.get(label.lower())
-    return img[:, :crop] if crop else img
-
-
-def place_logo(fig, img, x, y, target_in):
-    """Place an image centered at figure-fraction (x, y), target_in inches tall."""
-    if img is None:
-        return
-    zoom = (target_in * fig.dpi) / img.shape[0]
-    fig.add_artist(AnnotationBbox(
-        OffsetImage(img, zoom=zoom), (x, y), xycoords="figure fraction",
-        frameon=False, box_alignment=(0.5, 0.5),
-    ))
-
-
-def label_bars(ax, bars, fmt="{:.2f}"):
-    for b in bars:
-        h = b.get_height()
-        if h == h:
-            ax.annotate(fmt.format(h), (b.get_x() + b.get_width() / 2, h),
-                        xytext=(0, 4), textcoords="offset points", ha="center", va="bottom",
-                        fontsize=10, color=INK, fontweight="bold")
-
-
-def style(ax, title, ylabel):
-    ax.set_title(title, fontsize=12, color=INK, fontweight="bold", pad=14, loc="left")
-    ax.set_ylabel(ylabel, fontsize=9, color=MUTED)
-    ax.tick_params(colors=MUTED, labelsize=10, length=0)
-    ax.set_axisbelow(True)
-    ax.yaxis.grid(True, color=GRID, linewidth=1.2)
-    ax.xaxis.grid(False)
-    for s in ("top", "right", "left"):
-        ax.spines[s].set_visible(False)
-    ax.spines["bottom"].set_color(GRID)
-
-
-def xtick_brand(ax, labels, colors, n):
-    ax.set_xticks(range(len(labels)))
-    ax.set_xticklabels([lb.capitalize() for lb in labels], fontsize=11.5, fontweight="bold")
-    for tick, c in zip(ax.get_xticklabels(), colors):
-        tick.set_color(c)
-    ax.set_xlim(-0.7, n - 0.3)
 
 
 def main() -> None:
@@ -169,7 +108,7 @@ def main() -> None:
                         ha="center", va="bottom", fontsize=8.5, color=MUTED)
             ax.annotate(f"{d + v:.2f}s", (i, d + v), xytext=(0, 16), textcoords="offset points",
                         ha="center", va="bottom", fontsize=10, color=INK, fontweight="bold")
-    xtick_brand(ax, labels, colors, n)
+    xbrand(ax, labels, colors, n)
     style(ax, "Where the time goes  ·  p50", "seconds / image")
     ax.margins(y=0.28)
 
@@ -177,7 +116,7 @@ def main() -> None:
     ax = fig.add_subplot(gs[1, 0])
     tput = [r["summary"].get("throughput", {}).get("mean", float("nan")) for r in runs]
     label_bars(ax, ax.bar(xs, tput, 0.46, color=colors, edgecolor="white", linewidth=1.5, zorder=3), "{:.1f}")
-    xtick_brand(ax, labels, colors, n)
+    xbrand(ax, labels, colors, n)
     style(ax, "Throughput  ·  mean", "denoise steps / sec")
     ax.margins(y=0.20)
     delta(ax, tput, False, "higher")
@@ -189,7 +128,7 @@ def main() -> None:
     for i, r in enumerate(runs):
         ax.text(i, -max(cost) * 0.14, f"keep-warm  ${r['cost']['warm_per_day']:.0f}/day\n@ ${r['rate_hr']:.2f}/hr",
                 ha="center", va="top", fontsize=8.5, color=MUTED)
-    xtick_brand(ax, labels, colors, n)
+    xbrand(ax, labels, colors, n)
     style(ax, "Cost per 1000 images  ·  p50", "USD / 1000 images")
     ax.margins(y=0.22)
     delta(ax, cost, True, "cheaper")

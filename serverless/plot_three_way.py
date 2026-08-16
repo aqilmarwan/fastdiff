@@ -20,59 +20,21 @@ import json
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.image as mpimg
 import matplotlib.pyplot as plt
-from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 
+from plotstyle import (FAINT, INK, MUTED, apply_rcparams, label_bars, load_logo,
+                       place_logo, style, xbrand)
+
+# Fixed three-way palette. Unlike plot_bench.py there is no fallback cycle: this
+# figure compares these three named platforms and nothing else.
 BRAND = {"modal": "#16a34a", "runpod": "#7c3aed", "prodia": "#ea580c"}
-LOGOS = {"modal": "public/modal-logo-icon.png", "runpod": "public/runpod-logo.png"}
-LOGO_CROP = {"runpod": 1280}
-INK, MUTED, FAINT, GRID = "#111827", "#6b7280", "#9ca3af", "#edeff2"
 
-plt.rcParams.update({"font.family": "sans-serif",
-                     "font.sans-serif": ["Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"],
-                     "figure.dpi": 150})
+# This figure's axes carry slightly larger tick labels and tighter bar padding
+# than plot_bench.py's denser 2x2 grid.
+TICK_SIZE = 10.5
+XPAD = 0.1
 
-
-def load_logo(label):
-    p = LOGOS.get(label.lower())
-    if not p:
-        return None
-    try:
-        img = mpimg.imread(p)
-    except FileNotFoundError:
-        return None
-    c = LOGO_CROP.get(label.lower())
-    return img[:, :c] if c else img
-
-
-def label_bars(ax, bars, fmt):
-    for b in bars:
-        h = b.get_height()
-        if h == h:
-            ax.annotate(fmt.format(h), (b.get_x() + b.get_width() / 2, h), xytext=(0, 4),
-                        textcoords="offset points", ha="center", va="bottom",
-                        fontsize=10, color=INK, fontweight="bold")
-
-
-def style(ax, title, ylabel):
-    ax.set_title(title, fontsize=12, color=INK, fontweight="bold", pad=14, loc="left")
-    ax.set_ylabel(ylabel, fontsize=9, color=MUTED)
-    ax.tick_params(colors=MUTED, labelsize=10.5, length=0)
-    ax.set_axisbelow(True)
-    ax.yaxis.grid(True, color=GRID, linewidth=1.2)
-    ax.xaxis.grid(False)
-    for s in ("top", "right", "left"):
-        ax.spines[s].set_visible(False)
-    ax.spines["bottom"].set_color(GRID)
-
-
-def xbrand(ax, labels, colors, n):
-    ax.set_xticks(range(n))
-    ax.set_xticklabels([lb.capitalize() for lb in labels], fontsize=11.5, fontweight="bold")
-    for t, c in zip(ax.get_xticklabels(), colors):
-        t.set_color(c)
-    ax.set_xlim(-0.6, n - 0.4)
+apply_rcparams()
 
 
 def main():
@@ -98,15 +60,12 @@ def main():
     lx = 0.60
     for i, r in enumerate(runs):
         img = load_logo(r["label"])
-        if img is not None:
-            zoom = (0.26 * fig.dpi) / img.shape[0]
-            fig.add_artist(AnnotationBbox(OffsetImage(img, zoom=zoom), (lx, 0.935),
-                           xycoords="figure fraction", frameon=False, box_alignment=(0.5, 0.5)))
-            fig.text(lx + 0.022, 0.935, r["label"].capitalize(), fontsize=12.5, fontweight="bold",
-                     color=colors[i], va="center", ha="left")
-        else:
-            fig.text(lx, 0.935, r["label"].capitalize(), fontsize=12.5, fontweight="bold",
-                     color=colors[i], va="center", ha="left")
+        # With a logo the wordmark sits beside it; without one (Prodia) the text
+        # takes the logo's slot so the legend stays evenly spaced.
+        place_logo(fig, img, lx, 0.935, target_in=0.26)
+        fig.text(lx + (0.022 if img is not None else 0.0), 0.935,
+                 r["label"].capitalize(), fontsize=12.5, fontweight="bold",
+                 color=colors[i], va="center", ha="left")
         lx += 0.13
 
     gs = fig.add_gridspec(1, 3, left=0.045, right=0.985, top=0.80, bottom=0.16, wspace=0.22)
@@ -122,22 +81,22 @@ def main():
                               color=colors[i], edgecolor="white", linewidth=1.5, zorder=3), "{:.1f}")
     ax.set_xticks(range(len(pcts)))
     ax.set_xticklabels([p.upper() for p in pcts], fontsize=11, color=MUTED)
-    style(ax, "End-to-end latency", "seconds / image")
+    style(ax, "End-to-end latency", "seconds / image", labelsize=TICK_SIZE)
 
     # -- Panel 2: cost per 1000 images ----------------------------------------
     ax = fig.add_subplot(gs[0, 1])
     cost = [r["cost"].get("per_1000_p50", float("nan")) for r in runs]
     label_bars(ax, ax.bar(xs, cost, 0.5, color=colors, edgecolor="white", linewidth=1.5, zorder=3), "${:.2f}")
-    xbrand(ax, labels, colors, n)
-    style(ax, "Cost per 1000 images", "USD / 1000 images")
+    xbrand(ax, labels, colors, n, pad=XPAD)
+    style(ax, "Cost per 1000 images", "USD / 1000 images", labelsize=TICK_SIZE)
     ax.margins(y=0.20)
 
     # -- Panel 3: reliability (success rate) ----------------------------------
     ax = fig.add_subplot(gs[0, 2])
     rate = [r.get("success_rate", 1.0) * 100 for r in runs]
     label_bars(ax, ax.bar(xs, rate, 0.5, color=colors, edgecolor="white", linewidth=1.5, zorder=3), "{:.0f}%")
-    xbrand(ax, labels, colors, n)
-    style(ax, "Reliability  ·  success rate", "% of requests succeeded")
+    xbrand(ax, labels, colors, n, pad=XPAD)
+    style(ax, "Reliability  ·  success rate", "% of requests succeeded", labelsize=TICK_SIZE)
     ax.set_ylim(0, 108)
 
     fig.text(0.045, 0.045,
