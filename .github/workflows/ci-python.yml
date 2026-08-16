@@ -1,4 +1,4 @@
-name: CI · python lint
+name: CI · python
 
 # Ruff across every Python tree: the service (inference/), the offline build and
 # benchmark pipeline (pipelines/), the deploy wrappers and benchmark clients
@@ -47,3 +47,19 @@ jobs:
         run: pip install ruff==0.9.6
       - name: Ruff
         run: ruff check .
+
+  # serverless/tests only. pipelines/tests needs torch + diffusers (a multi-GB
+  # install for a handful of CPU assertions) and inference/ has its own workflow;
+  # these are stdlib-only and run in well under a second.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pytest
+        run: pip install pytest
+      - name: Run benchmark-helper tests
+        run: pytest serverless/tests -q
