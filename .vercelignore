@@ -1,0 +1,19 @@
+# Vercel builds from Root Directory `web`, but the CLI uploads its whole context
+# from the repo root. Everything below is the GPU and build side of the project,
+# which the web app never imports.
+#
+# Not just wasted bandwidth: inference/loras holds a 355 MB LoRA, and Vercel
+# rejects any file over 100 MB, so an unfiltered upload fails the deploy outright.
+
+/inference
+/pipelines
+/serverless
+/scripts
+/docs
+/public
+/flux.jpg
+
+# Installed on Vercel from the lockfile; the local copy carries a 116 MB
+# platform-specific SWC binary that would trip the same limit.
+/web/node_modules
+/web/.next
