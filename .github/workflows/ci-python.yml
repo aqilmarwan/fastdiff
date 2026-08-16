@@ -1,0 +1,49 @@
+name: CI · python lint
+
+# Ruff across every Python tree: the service (inference/), the offline build and
+# benchmark pipeline (pipelines/), the deploy wrappers and benchmark clients
+# (serverless/), and the endpoint scripts (scripts/).
+#
+# Deliberately its own workflow rather than a step in ci-inference.yml, because
+# that job is path-filtered to `inference/**` and would never fire on a change to
+# pipelines/ or serverless/ -- which is exactly where the lint errors this job was
+# added to catch had been accumulating unseen.
+#
+# Ruff is pinned: an unpinned release can add rules and turn a green branch red
+# with no change of ours, and CI should only fail on what the author actually did.
+# Bump it deliberately, and run `ruff check .` locally after you do.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "inference/**"
+      - "pipelines/**"
+      - "serverless/**"
+      - "scripts/**"
+      - ".github/workflows/ci-python.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "inference/**"
+      - "pipelines/**"
+      - "serverless/**"
+      - "scripts/**"
+      - ".github/workflows/ci-python.yml"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # No config file in the repo, so this is ruff's default rule set (E4/E7/E9
+      # + F). Nothing here imports torch/tensorrt/modal, so no project deps are
+      # installed: ruff is a static check and needs none of them.
+      - name: Install ruff
+        run: pip install ruff==0.9.6
+      - name: Ruff
+        run: ruff check .
