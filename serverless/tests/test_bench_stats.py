@@ -74,3 +74,55 @@ def test_aiperf_shares_the_rate_table_and_prompt():
     assert bench_aiperf.DEFAULT_RATES is bench_compare.DEFAULT_RATES
     assert bench_aiperf.PROMPT is bench_compare.PROMPT
     assert bench_compare._payload("fp16-base", 30, 1)["prompt"] == bench_compare.PROMPT
+
+
+# --------------------------------------------------------------------------- #
+# SSE frame reader
+# --------------------------------------------------------------------------- #
+
+
+def _frames(*events):
+    """Encode events the way inference/main.py's `_sse()` writes them: one JSON
+    object per `data:` line, frames separated by a blank line."""
+    import json as _json
+
+    blob = "".join(f"data: {_json.dumps(e)}\n\n" for e in events)
+    return [(ln + "\n").encode() for ln in blob.split("\n")[:-1]]
+
+
+def test_iter_sse_events_reads_the_servers_own_frames():
+    events = [
+        {"type": "status", "stage": "load", "message": "Cold-loading...", "cold": True},
+        {"type": "progress", "step": 1, "totalSteps": 2},
+        {"type": "done", "result": {"metrics": {"latencyMs": {"total": 1234}}}},
+    ]
+    assert list(bench_compare.iter_sse_events(_frames(*events))) == events
+
+
+def test_iter_sse_events_skips_blank_separators_and_comments():
+    lines = [b": keep-alive\n", b"\n", b"data: {\"type\": \"ping\"}\n", b"\n",
+             b"event: message\n", b"data:\n"]
+    assert list(bench_compare.iter_sse_events(lines)) == [{"type": "ping"}]
+
+
+def test_iter_sse_events_is_lazy():
+    """A benchmark reads progress frames as they arrive; buffering the whole
+    stream first would hide the very latency it is measuring."""
+    import json as _json
+
+    consumed = []
+
+    def source():
+        for i in range(3):
+            consumed.append(i)
+            yield (f"data: {_json.dumps({'step': i})}\n").encode()
+
+    stream = bench_compare.iter_sse_events(source())
+    assert next(stream) == {"step": 0}
+    assert consumed == [0]  # nothing read ahead
+
+
+def test_iter_sse_events_tolerates_a_space_after_the_colon():
+    # main.py writes "data: {...}"; the strip() is what makes both spellings work.
+    assert list(bench_compare.iter_sse_events([b'data:{"a": 1}\n'])) == [{"a": 1}]
+    assert list(bench_compare.iter_sse_events([b'data: {"a": 1}\n'])) == [{"a": 1}]

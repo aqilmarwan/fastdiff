@@ -19,11 +19,18 @@ a quiet single-stream best case.
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+# The SSE frame reader lives with bench_compare.py, the canonical benchmark
+# client, so the three tools that read /generate share one parser. Still stdlib
+# only -- this is a sibling module in the same checkout, not a dependency.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "serverless"))
+from bench_compare import iter_sse_events  # noqa: E402 - needs the sys.path insert above
 
 
 def _generate(base: str, variant: str, steps: int, w: int, h: int, seed: int) -> dict:
@@ -37,14 +44,7 @@ def _generate(base: str, variant: str, steps: int, w: int, h: int, seed: int) ->
     t0 = time.perf_counter()
     metrics = None
     with urllib.request.urlopen(req, timeout=300) as resp:
-        for raw in resp:
-            line = raw.decode("utf-8")
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if not data:
-                continue
-            evt = json.loads(data)
+        for evt in iter_sse_events(resp):
             if evt.get("type") == "done":
                 metrics = evt["result"]["metrics"]
             elif evt.get("type") == "error":
