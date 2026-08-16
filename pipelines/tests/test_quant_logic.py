@@ -82,7 +82,6 @@ def test_filter_matches_intended_layers():
 def test_layernorm_patch_faithful():
     """The export patch computes layer norm in fp32 with fp32 weights; verify it matches
     nn.LayerNorm to fp16 tolerance and stays finite on a large-magnitude input."""
-    import types
     import torch.nn.functional as F
 
     def _ln_forward(self, x):
