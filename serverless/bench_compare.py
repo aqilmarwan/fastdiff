@@ -64,10 +64,14 @@ DEFAULT_RATES = {"L40S": 1.95, "A100": 2.50, "A100-80GB": 3.95, "H100": 4.90, "L
 # user-agent as a bot. Present a browser-like UA so requests get through.
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) fastdiff-bench/1.0"
 
+# The benchmark prompt. Named rather than inlined because bench_aiperf.py drives
+# the same GPU with it: the two runs are only comparable while it is one string.
+PROMPT = "a lighthouse at dusk, dramatic sky"
+
 
 def _payload(variant: str, steps: int, seed: int) -> dict:
     return {
-        "prompt": "a lighthouse at dusk, dramatic sky",
+        "prompt": PROMPT,
         "variantId": variant,
         "steps": steps,
         "seed": seed,

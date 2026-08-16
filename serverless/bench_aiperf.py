@@ -59,12 +59,13 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # import sibling bench_compare
 
-# Same default rates as bench_compare.py; override with --price-per-hour.
-DEFAULT_RATES = {"L40S": 1.95, "A100": 2.50, "A100-80GB": 3.95, "H100": 4.90, "L4": 0.80}
-
-# Same prompt bench_compare.py uses, so the two runs are comparable.
-PROMPT = "a lighthouse at dusk, dramatic sky"
+# The GPU rate table and the benchmark prompt come from bench_compare.py rather
+# than being restated here. Both scripts drive the same GPU and their outputs are
+# read side by side, so a prompt or a rate that agreed only by copy-paste would
+# quietly make the two runs incomparable -- and `--price-per-hour` still overrides.
+from bench_compare import DEFAULT_RATES, PROMPT  # noqa: E402 - needs the sys.path insert above
 
 # Sentinel for a bare `--gpu-telemetry` (derive the URL from --url).
 AUTO = "__auto__"

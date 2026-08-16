@@ -73,3 +73,14 @@ def test_prodia_reuses_bench_compare_summarize():
     import bench_prodia
 
     assert bench_prodia.summarize is bench_compare.summarize
+
+
+def test_aiperf_shares_the_rate_table_and_prompt():
+    """bench_aiperf drives the same GPU as bench_compare and its output is read
+    beside it, so the prompt and the $/hr table have to be one definition, not
+    two that agree by copy-paste."""
+    import bench_aiperf
+
+    assert bench_aiperf.DEFAULT_RATES is bench_compare.DEFAULT_RATES
+    assert bench_aiperf.PROMPT is bench_compare.PROMPT
+    assert bench_compare._payload("fp16-base", 30, 1)["prompt"] == bench_compare.PROMPT
