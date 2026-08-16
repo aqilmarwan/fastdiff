@@ -80,6 +80,28 @@ def _payload(variant: str, steps: int, seed: int) -> dict:
     }
 
 
+def iter_sse_events(resp):
+    """Yield each decoded event dict from an open ``/generate`` response.
+
+    One ``data:`` line is one whole event. That is narrower than the SSE spec,
+    which lets a single event span several ``data:`` lines, but it is exactly
+    what the server emits (``_sse()`` in inference/main.py writes one JSON object
+    per frame), and reading it this way keeps the parse a single pass with no
+    buffering. Non-``data:`` lines and the blank frame separators are skipped.
+
+    Callers handle the events themselves: what counts as terminal or fatal
+    differs between a benchmark, a one-shot generate, and a progress display.
+    """
+    for raw in resp:
+        line = raw.decode("utf-8")
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data:
+            continue
+        yield json.loads(data)
+
+
 def one_generation_sse(url: str, variant: str, steps: int, seed: int) -> tuple[float, dict]:
     """Modal / any SSE endpoint: stream /generate, return (wall_s, metrics)."""
     body = json.dumps(_payload(variant, steps, seed)).encode()
@@ -90,14 +112,7 @@ def one_generation_sse(url: str, variant: str, steps: int, seed: int) -> tuple[f
     t0 = time.time()
     metrics: dict = {}
     with _open(req, timeout=600) as resp:
-        for raw in resp:
-            line = raw.decode("utf-8")
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if not data:
-                continue
-            evt = json.loads(data)
+        for evt in iter_sse_events(resp):
             if evt.get("type") == "error":
                 raise RuntimeError(f"server error: {evt.get('message')}")
             if evt.get("type") == "done":

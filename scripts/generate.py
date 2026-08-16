@@ -15,10 +15,16 @@ polling health sidesteps a hang on the first request during that window.
 
 import base64
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.request
+
+# Shared with bench_compare.py so all three /generate readers parse frames the
+# same way. Still stdlib only: a sibling module, not a dependency.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "serverless"))
+from bench_compare import iter_sse_events  # noqa: E402 - needs the sys.path insert above
 
 base = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else sys.exit("usage: generate.py <base-url> [prompt] [variant]")
 prompt = sys.argv[2] if len(sys.argv) > 2 else "spongebob with friends"
@@ -52,14 +58,7 @@ req = urllib.request.Request(base + "/generate", data=body, headers={"Content-Ty
 result = None
 print(f"POST /generate  variant={variant!r}  prompt={prompt!r}")
 with urllib.request.urlopen(req, timeout=300) as resp:      # first gen deserializes the engine (slow)
-    for raw in resp:
-        line = raw.decode("utf-8")
-        if not line.startswith("data:"):
-            continue
-        data = line[5:].strip()
-        if not data:
-            continue
-        evt = json.loads(data)
+    for evt in iter_sse_events(resp):
         kind = evt.get("type")
         if kind == "status":
             print(f"  {evt['stage']}: {evt['message']}")
