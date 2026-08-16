@@ -64,6 +64,29 @@ class GenOutput:
     throughput: float
 
 
+def _log_tensor_stats(label: str, tensor) -> None:
+    """Log a tensor's range and finiteness. Localises a black image to the denoise
+    loop (scheduler/UNet) vs the decode (VAE) -- the probe the INT8 bring-up needed.
+
+    Guarded, and at DEBUG rather than INFO, because each call is four full GPU
+    reductions and a sync. Python evaluates log arguments eagerly, so a bare
+    ``log.debug(..., float(t.min()), ...)`` would still pay for all of them on
+    every generation regardless of level; only the explicit ``isEnabledFor``
+    check actually skips the work.
+
+    Turn it back on with::
+
+        logging.getLogger("studio.pipelines").setLevel(logging.DEBUG)
+    """
+    if not log.isEnabledFor(logging.DEBUG):
+        return
+    import torch
+
+    log.debug("%s: min=%.3f max=%.3f mean=%.3f finite=%s", label,
+              float(tensor.min()), float(tensor.max()), float(tensor.mean()),
+              bool(torch.isfinite(tensor).all()))
+
+
 def _img_to_data_url(image) -> str:
     buf = io.BytesIO()
     image.save(buf, format="PNG")
@@ -306,10 +329,7 @@ class TensorRTBackend:
         cuda_sync()
         denoise_ms = (time.perf_counter() - denoise_start) * 1000.0
 
-        # Diagnostics: localise a black image to latents (scheduler/UNet) vs decode (VAE).
-        log.info("latents: min=%.3f max=%.3f mean=%.3f finite=%s",
-                 float(latents.min()), float(latents.max()), float(latents.mean()),
-                 bool(torch.isfinite(latents).all()))
+        _log_tensor_stats("latents", latents)
 
         # --- VAE decode -----------------------------------------------------
         emit({"type": "status", "stage": "decode", "message": "VAE decoding latents...", "cold": cold})
@@ -317,9 +337,7 @@ class TensorRTBackend:
         image_t = bundle.vae.infer({"latent": latents / VAE_SCALE})["images"]
         cuda_sync()
         vae_ms = (time.perf_counter() - vae_start) * 1000.0
-        log.info("vae out: min=%.3f max=%.3f mean=%.3f finite=%s",
-                 float(image_t.min()), float(image_t.max()), float(image_t.mean()),
-                 bool(torch.isfinite(image_t).all()))
+        _log_tensor_stats("vae out", image_t)
 
         image = _tensor_to_image(image_t)
         throughput = params.steps / (denoise_ms / 1000.0) if denoise_ms > 0 else 0.0
