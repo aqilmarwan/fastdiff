@@ -43,6 +43,7 @@ from schemas import (
     ImageGenerationRequest,
     ImageGenerationResponse,
     Variant,
+    clamp_to_limits,
 )
 
 logging.basicConfig(
@@ -139,17 +140,6 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
-def _clamp(params: GenerationParams) -> GenerationParams:
-    """Enforce server-side guard-rails on top of the per-field schema limits."""
-    return params.model_copy(
-        update={
-            "steps": min(params.steps, config.MAX_STEPS),
-            "width": min(params.width, config.MAX_DIM),
-            "height": min(params.height, config.MAX_DIM),
-        }
-    )
-
-
 async def _stream(params: GenerationParams) -> AsyncGenerator[str, None]:
     """Run the (blocking) generation in a worker thread, yielding SSE frames.
 
@@ -196,7 +186,7 @@ async def _stream(params: GenerationParams) -> AsyncGenerator[str, None]:
 @app.post("/generate")
 async def generate(params: GenerationParams) -> StreamingResponse:
     return StreamingResponse(
-        _stream(_clamp(params)),
+        _stream(clamp_to_limits(params)),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -269,7 +259,7 @@ async def images_generations(req: ImageGenerationRequest) -> ImageGenerationResp
 
     try:
         async with _generating:
-            result = await asyncio.to_thread(registry.run, _clamp(params), lambda event: None)
+            result = await asyncio.to_thread(registry.run, clamp_to_limits(params), lambda event: None)
     except Exception as exc:
         log.exception("generation failed for variant %s", variant_id)
         raise HTTPException(500, f"generation failed: {exc}") from None

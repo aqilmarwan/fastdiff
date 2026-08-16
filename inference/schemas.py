@@ -17,6 +17,8 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+import config
+
 Precision = Literal["FP16", "INT8", "FP8"]
 Style = Literal["Base", "LoRA"]
 
@@ -54,6 +56,27 @@ class GenerationParams(_Camel):
     seed: int = 0
     width: int = Field(default=1024, ge=256, le=1024)
     height: int = Field(default=1024, ge=256, le=1024)
+
+
+def clamp_to_limits(params: GenerationParams) -> GenerationParams:
+    """Enforce the server-side guard-rails on top of the per-field schema limits.
+
+    Lives here, beside the model it clamps, because every serving front end has
+    to apply it: the FastAPI app (both /generate and the OpenAI shim) and the
+    RunPod handler, which cannot import main.py -- doing so would build the
+    FastAPI app and a Registry at import time, and that worker deliberately
+    defers all failable work to the first job.
+
+    Reads `config` at call time, not import time, so the limits stay
+    monkeypatchable in tests.
+    """
+    return params.model_copy(
+        update={
+            "steps": min(params.steps, config.MAX_STEPS),
+            "width": min(params.width, config.MAX_DIM),
+            "height": min(params.height, config.MAX_DIM),
+        }
+    )
 
 
 class LatencyBreakdown(_Camel):

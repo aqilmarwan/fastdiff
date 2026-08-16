@@ -76,8 +76,7 @@ def handler(job: dict):
     # Lazy init - surface any setup failure as a job error, not a worker crash.
     try:
         registry = _get_registry()
-        import config
-        from schemas import GenerationParams
+        from schemas import GenerationParams, clamp_to_limits
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
         yield {"type": "error", "message": f"worker init failed: {type(exc).__name__}: {exc}"}
@@ -85,14 +84,7 @@ def handler(job: dict):
 
     inp = job.get("input") or {}
     try:
-        params = GenerationParams.model_validate(inp)
-        params = params.model_copy(
-            update={
-                "steps": min(params.steps, config.MAX_STEPS),
-                "width": min(params.width, config.MAX_DIM),
-                "height": min(params.height, config.MAX_DIM),
-            }
-        )
+        params = clamp_to_limits(GenerationParams.model_validate(inp))
     except Exception as exc:  # noqa: BLE001
         yield {"type": "error", "message": f"bad input: {exc}"}
         return
