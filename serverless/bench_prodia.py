@@ -35,6 +35,11 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # import sibling bench_compare
 
+# bench_compare.py is the canonical benchmark client and owns the percentile
+# maths, so its numbers and this script's are the same numbers by construction.
+# (It stays stdlib-only and standalone; the dependency runs one way, this way.)
+from bench_compare import summarize  # noqa: E402 - needs the sys.path insert above
+
 ENDPOINT = "https://inference.prodia.com/v2/job"
 RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
@@ -87,22 +92,6 @@ def generate(key: str, steps: int, seed: int, timeout: float, retries: int) -> d
         time.sleep(backoff)
         total += backoff
     return {"ok": False, "tries": retries + 1, "wall": 0.0, "total": total, "detail": "exhausted"}
-
-
-def pct(v: list[float], p: float) -> float:
-    if not v:
-        return float("nan")
-    v = sorted(v)
-    k = (len(v) - 1) * p
-    lo, hi = int(k), min(int(k) + 1, len(v) - 1)
-    return v[lo] + (v[hi] - v[lo]) * (k - lo)
-
-
-def summarize(v: list[float]) -> dict:
-    if not v:
-        return {k: float("nan") for k in ("p50", "p95", "p99", "mean", "min", "max")}
-    return {"p50": pct(v, .5), "p95": pct(v, .95), "p99": pct(v, .99),
-            "mean": statistics.mean(v), "min": min(v), "max": max(v)}
 
 
 def main() -> None:

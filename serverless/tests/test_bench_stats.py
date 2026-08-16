@@ -66,26 +66,10 @@ def test_summarize_empty_is_all_nan():
     assert all(math.isnan(v) for v in out.values())
 
 
-def test_prodia_agrees_with_bench_compare():
-    """bench_prodia reports the same percentiles for the same samples. It carried
-    its own copy of these two functions; this pins the agreement that copy was
-    silently relying on."""
+def test_prodia_reuses_bench_compare_summarize():
+    """bench_prodia used to carry a byte-for-byte copy of these. It now imports
+    bench_compare's, so the two report the same percentiles by construction
+    rather than by two copies happening to stay in sync."""
     import bench_prodia
 
-    cases = [
-        [],
-        [42.0],
-        [1.0, 2.0, 3.0, 4.0, 5.0],
-        [3.0, 5.0, 1.0, 4.0, 2.0],
-        [0.5, 0.5, 0.5],
-        [6.4, 7.1, 5.9, 9.3, 6.6, 7.4, 6.5, 8.8, 6.4, 7.2],
-    ]
-    for values in cases:
-        for p in (0.0, 0.5, 0.95, 0.99, 1.0):
-            a, b = bench_compare.pct(values, p), bench_prodia.pct(values, p)
-            assert (math.isnan(a) and math.isnan(b)) or a == b, (values, p, a, b)
-
-        got, want = bench_prodia.summarize(values), bench_compare.summarize(values)
-        assert set(got) == set(want)
-        for key in want:
-            assert (math.isnan(got[key]) and math.isnan(want[key])) or got[key] == want[key], key
+    assert bench_prodia.summarize is bench_compare.summarize
