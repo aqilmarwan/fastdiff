@@ -78,7 +78,7 @@ export default async function LandingPage() {
         <p className="font-mono text-xs uppercase tracking-widest text-accent">
           Image generation API
         </p>
-        <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-[1.1] tracking-tight text-fg sm:text-5xl">
+        <h1 className="mt-4 max-w-3xl text-4xl font-medium text-fg sm:text-5xl">
           SDXL on prebuilt TensorRT engines, with the{" "}
           <span className="text-grad">numbers to prove it</span>
         </h1>
@@ -153,7 +153,7 @@ export default async function LandingPage() {
       {/* --------------------------------------------------------- variants -- */}
       {catalog && catalog.length > 0 ? (
         <section className="mt-20">
-          <h2 className="text-lg font-medium tracking-tight text-fg">Available engines</h2>
+          <h2 className="text-lg font-medium text-fg">Available engines</h2>
           <p className="mt-1 text-sm text-muted">
             Live from the serving catalog. Pass the id as{" "}
             <code className="font-mono text-xs">variantId</code>.
@@ -195,7 +195,7 @@ export default async function LandingPage() {
       {/* ------------------------------------------------------------- cta -- */}
       <section className="card mt-20 flex flex-wrap items-center justify-between gap-6 p-8">
         <div>
-          <h2 className="text-lg font-medium tracking-tight text-fg">
+          <h2 className="text-lg font-medium text-fg">
             Start with a key and one request
           </h2>
           <p className="mt-1 text-sm text-muted">

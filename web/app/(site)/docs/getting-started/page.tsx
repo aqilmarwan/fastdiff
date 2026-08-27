@@ -134,7 +134,7 @@ export default function GettingStartedPage() {
       <p className="font-mono text-xs uppercase tracking-widest text-accent">
         fastdiff API
       </p>
-      <h1 className="mt-3 text-3xl font-semibold tracking-tight text-fg">
+      <h1 className="mt-3 text-3xl font-medium text-fg">
         Getting started
       </h1>
       <p className="mt-4 text-base leading-relaxed text-muted">

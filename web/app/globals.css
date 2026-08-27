@@ -34,8 +34,28 @@
   --color-warn: #fbbf24;
   --color-bad: #f87171;
 
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  /* Typography, after fal.ai's docs.
+     Sans is Public Sans (open, SIL OFL) -- see app/layout.tsx for why not Focal.
+     Mono is their stack verbatim: system-first, no webfont, so code renders in
+     SF Mono on macOS. `ui-monospace, monospace` is appended as the tail they
+     omit, so Windows and Linux still land somewhere sensible. */
+  --font-sans: var(--font-public-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "SF Mono", "Monaco", "Inconsolata", "Fira Code", ui-monospace, monospace;
+
+  /* fal tracks everything at a consistent -0.02em: their 56px hero is -1.12px,
+     the 20px subtitle -0.4px, 16px body -0.32px, 14px UI -0.28px. One ratio,
+     so it is a token rather than a per-size value. */
+  --tracking-text: -0.02em;
+  /* The exception: uppercase mono eyebrows/badges open up instead. */
+  --tracking-label: 0.08em;
+
+  --leading-body: 1.6;   /* prose */
+  --leading-ui: 1.4;     /* dense UI rows */
+  --leading-display: 1.05;
+
+  /* Headings sit at 500, not 700. This is the single biggest reason their type
+     reads calm rather than shouty, and it only works with a real 500 weight. */
+  --font-weight-heading: 500;
 }
 
 @layer base {
@@ -46,8 +66,24 @@
     background: var(--color-ink);
     color: var(--color-fg);
     font-family: var(--font-sans);
+    line-height: var(--leading-body);
+    letter-spacing: var(--tracking-text);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  /* 500, with the tracking tightening as size grows -- the fal heading recipe.
+     Tailwind's font-* and tracking-* utilities still override per element. */
+  h1, h2, h3, h4, h5, h6 {
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--tracking-text);
+    line-height: var(--leading-display);
+  }
+
+  /* Negative tracking is a proportional-text fix. Monospace is already spaced
+     on a fixed advance, and tightening it makes code columns drift. */
+  code, kbd, pre, samp {
+    letter-spacing: normal;
   }
   ::selection {
     background: color-mix(in oklab, var(--color-accent) 40%, transparent);
@@ -138,6 +174,18 @@
   .tabular {
     font-variant-numeric: tabular-nums;
     font-family: var(--font-mono);
+    letter-spacing: normal;
+  }
+
+  /* fal's eyebrow: small uppercase mono, opened up to 0.08em. At this size
+     uppercase letterforms collide without the extra tracking. */
+  .label-mono {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: var(--tracking-label);
+    line-height: var(--leading-ui);
   }
 }
 

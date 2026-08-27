@@ -1,10 +1,23 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Public_Sans } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+/**
+ * Public Sans, the open (SIL OFL) grotesque fal.ai loads from Google Fonts
+ * alongside its own Focal. Focal itself is a licensed typeface they self-host,
+ * so it is not something this repo can serve; Public Sans is the part of that
+ * pairing that is actually ours to use, and carries the same neutral,
+ * slightly-tight grotesque texture.
+ *
+ * Variable, so 400/500/600/700 all come from one file -- the type system leans
+ * on 500 for headings rather than bold, which needs the middle weights present.
+ */
+const publicSans = Public_Sans({
+  variable: "--font-public-sans",
+  subsets: ["latin"],
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "fastdiff — SDXL inference, honestly measured",
@@ -19,7 +32,7 @@ export const metadata: Metadata = {
  */
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html lang="en" className={`${publicSans.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
         {children}
         <Analytics />
