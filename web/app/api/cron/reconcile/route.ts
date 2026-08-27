@@ -8,6 +8,14 @@
  * left alive to finish it, so it is safe to fail.
  *
  * Schedule in vercel.json. Guarded by CRON_SECRET.
+ *
+ * That file lists this one path 24 times, at `0 0` through `0 23`, which looks
+ * redundant but is the Hobby plan's shape: a single cron may only run once per
+ * day, so an every-five-minutes expression fails the deploy outright, while a
+ * project may have 100 cron jobs and Vercel supports several sharing one path.
+ * 24 daily jobs is therefore hourly cover. Scheduling is only accurate to the
+ * hour on Hobby (plus or minus 59 min, UTC), so more than one entry per hour
+ * would not buy a tighter gap.
  */
 
 import { log } from "@/lib/api/logger";
