@@ -23,6 +23,14 @@ export const metadata: Metadata = {
   title: "fastdiff — SDXL inference, honestly measured",
   description:
     "A production-inference image studio: pick a precision × style variant, generate on a real GPU, and watch latency, throughput and VRAM change. Compare quantised variants on one seed.",
+  // Only the SVG is declared here: app/favicon.ico is picked up by Next's file
+  // convention and already emits its own <link>, so repeating it would just
+  // duplicate the tag. /docs is a route handler, never renders through this
+  // layout, and wires the same icons up itself.
+  icons: {
+    icon: { url: "/favicon.svg", type: "image/svg+xml" },
+    apple: { url: "/favicon.svg", type: "image/svg+xml" },
+  },
 };
 
 /**

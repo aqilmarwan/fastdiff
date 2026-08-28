@@ -65,14 +65,43 @@ const customCss = `
 }
 `;
 
-export const GET = ApiReference({
+/** Same icons app/layout.tsx sets, which this page cannot inherit. */
+const ICONS = [
+  '<link rel="icon" href="/favicon.svg" type="image/svg+xml" />',
+  '<link rel="icon" href="/favicon.ico" sizes="any" />',
+  '<link rel="apple-touch-icon" href="/favicon.svg" />',
+].join("");
+
+const renderReference = ApiReference({
   url: "/openapi.json",
   theme: "none",
   darkMode: true,
   hideDarkModeToggle: true,
   customCss,
+  // `pageTitle`, not `metaData.title`: this Scalar version reads the former, and
+  // was rendering the tab as the default "Scalar API Reference".
+  pageTitle: "fastdiff API reference",
   metaData: {
     title: "fastdiff API reference",
     description: "Quantised SDXL image generation with server-measured metrics.",
   },
 });
+
+/**
+ * Scalar emits no `<link rel="icon">` and its config has no favicon option, so
+ * the reference tab fell back to whatever the origin served at /favicon.ico.
+ * The tags are injected into the single `</head>` it renders, which keeps the
+ * tab identity the same here as everywhere else.
+ */
+export async function GET(): Promise<Response> {
+  const rendered = await renderReference();
+  const html = await rendered.text();
+
+  const headers = new Headers(rendered.headers);
+  headers.delete("content-length"); // stale once the tags are spliced in
+
+  return new Response(html.replace("</head>", `${ICONS}</head>`), {
+    status: rendered.status,
+    headers,
+  });
+}
