@@ -1,6 +1,6 @@
 import { Nav } from "@/components/Nav";
 
-/** Studio and docs: the existing marketing nav and ambient backdrop. */
+/** Public site: landing and docs, with the marketing nav and ambient backdrop. */
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
   return (
     <>

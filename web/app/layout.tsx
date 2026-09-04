@@ -22,7 +22,7 @@ const publicSans = Public_Sans({
 export const metadata: Metadata = {
   title: "fastdiff — SDXL inference, honestly measured",
   description:
-    "A production-inference image studio: pick a precision × style variant, generate on a real GPU, and watch latency, throughput and VRAM change. Compare quantised variants on one seed.",
+    "An image generation API for SDXL served as prebuilt TensorRT engines. Every response carries the server-measured latency breakdown, throughput and peak VRAM behind it.",
   // Only the SVG is declared here: app/favicon.ico is picked up by Next's file
   // convention and already emits its own <link>, so repeating it would just
   // duplicate the tag. /docs is a route handler, never renders through this
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
 
 /**
  * Root layout holds only the document shell. Chrome differs by area -- the
- * studio keeps its marketing nav, the console has its own topbar -- so each
+ * public site keeps its marketing nav, the console has its own topbar -- so each
  * route group supplies its own.
  */
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
