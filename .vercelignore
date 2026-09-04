@@ -1,0 +1,20 @@
+# Vercel builds from Root Directory `web`, but the CLI uploads its whole context
+# from the repo root. Everything below is the GPU and build side of the project,
+# which the web app never imports.
+#
+# Not merely wasted bandwidth: Vercel rejects any file over 100 MB, and three
+# here exceed it -- a 355 MB LoRA, the local Turbopack dev cache, and the
+# platform-specific SWC binary. Without this the deploy fails outright.
+
+/inference
+/pipelines
+/serverless
+/scripts
+/docs
+/public
+/flux.jpg
+
+# Installed on Vercel from the lockfile; the local tree also carries build
+# caches that have no business in a deployment.
+/web/node_modules
+/web/.next

@@ -1,8 +1,9 @@
 "use client";
 
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { LogOut, Settings, User } from "lucide-react";
+import { Home, Loader2, LogOut, Settings } from "lucide-react";
 import Link from "next/link";
+import { useTransition } from "react";
 
 import { signOutAction } from "@/app/(console)/actions";
 
@@ -16,6 +17,7 @@ type Props = {
  * to get subtly wrong and tedious to test.
  */
 export function UserMenu({ user }: Props) {
+  const [signingOut, startSignOut] = useTransition();
   const label = user.name ?? user.email ?? "Account";
   const initial = (user.name ?? user.email ?? "?").charAt(0).toUpperCase();
 
@@ -64,23 +66,36 @@ export function UserMenu({ user }: Props) {
               href="/"
               className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted outline-none data-highlighted:bg-panel-2 data-highlighted:text-fg"
             >
-              <User size={14} aria-hidden />
-              Back to studio
+              <Home size={14} aria-hidden />
+              fastdiff home
             </Link>
           </DropdownMenu.Item>
 
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
 
-          <DropdownMenu.Item asChild>
-            <form action={signOutAction}>
-              <button
-                type="submit"
-                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted outline-none data-highlighted:bg-panel-2 data-highlighted:text-fg"
-              >
-                <LogOut size={14} aria-hidden />
-                Sign out
-              </button>
-            </form>
+          {/*
+            Not a <form action={...}> wrapped in `asChild`, which is the obvious
+            shape and silently does nothing: selecting an Item closes the menu,
+            unmounting the form before the submit event can fire. Calling the
+            server action from onSelect, with the default prevented so the menu
+            stays mounted for the duration, is what actually works.
+          */}
+          <DropdownMenu.Item
+            disabled={signingOut}
+            onSelect={(event) => {
+              event.preventDefault();
+              startSignOut(() => {
+                void signOutAction();
+              });
+            }}
+            className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted outline-none data-disabled:opacity-50 data-highlighted:bg-panel-2 data-highlighted:text-fg"
+          >
+            {signingOut ? (
+              <Loader2 size={14} className="animate-spin" aria-hidden />
+            ) : (
+              <LogOut size={14} aria-hidden />
+            )}
+            {signingOut ? "Signing out…" : "Sign out"}
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

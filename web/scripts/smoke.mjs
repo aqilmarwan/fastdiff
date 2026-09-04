@@ -1,0 +1,166 @@
+/**
+ * Walks every user-facing flow against a running server and asserts what a user
+ * would actually see.
+ *
+ * The unit tests cover route handlers in isolation; this covers the things that
+ * only break once assembled -- a redirect that drops its callback, a page that
+ * renders but with an empty state where data should be, a signed-out visitor
+ * reaching something they should not. The sign-out bug lived exactly there: the
+ * endpoint worked perfectly in isolation and the button did nothing.
+ *
+ *   node scripts/smoke.mjs                       # localhost:3000
+ *   BASE=https://fastdiff.vercel.app node scripts/smoke.mjs
+ *   SESSION=<authjs.session-token> node scripts/smoke.mjs   # include signed-in flows
+ */
+
+const BASE = process.env.BASE ?? "http://localhost:3000";
+const SESSION = process.env.SESSION ?? "";
+
+let passed = 0;
+let failed = 0;
+const failures = [];
+
+function check(name, ok, detail = "") {
+  if (ok) {
+    passed += 1;
+    console.log(`  \x1b[32mpass\x1b[0m  ${name}`);
+  } else {
+    failed += 1;
+    failures.push(`${name}${detail ? ` -- ${detail}` : ""}`);
+    console.log(`  \x1b[31mFAIL\x1b[0m  ${name}${detail ? ` -- ${detail}` : ""}`);
+  }
+}
+
+async function get(path, { session = false, redirect = "manual" } = {}) {
+  const response = await fetch(BASE + path, {
+    redirect,
+    headers: session && SESSION ? { cookie: `authjs.session-token=${SESSION}` } : {},
+  });
+  const body = response.status < 400 || response.status >= 500 ? await response.text() : "";
+  return { status: response.status, location: response.headers.get("location"), body };
+}
+
+/** Strip tags so assertions read against what a user sees, not the markup. */
+const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+async function section(title, fn) {
+  console.log(`\n${title}`);
+  try {
+    await fn();
+  } catch (error) {
+    check(`${title} (threw)`, false, error.message);
+  }
+}
+
+await section("public pages", async () => {
+  for (const [path, needle] of [
+    ["/", "Image generation API"],
+    ["/docs/getting-started", "Getting started"],
+    ["/signin", "Sign in to the console"],
+  ]) {
+    const r = await get(path);
+    check(`${path} renders`, r.status === 200, `status ${r.status}`);
+    check(`${path} has its content`, text(r.body).includes(needle));
+  }
+
+  const docs = await get("/docs");
+  check("/docs renders the reference", docs.status === 200, `status ${docs.status}`);
+
+  const spec = await get("/openapi.json");
+  check("/openapi.json is valid 3.1", spec.status === 200 && JSON.parse(spec.body).openapi === "3.1.0");
+
+  const health = await get("/health");
+  const parsed = health.status < 500 ? JSON.parse(health.body) : {};
+  check("/health answers", [200, 503].includes(health.status), `status ${health.status}`);
+  check("/health reports the database", parsed.checks?.database === "ok", `database: ${parsed.checks?.database}`);
+});
+
+await section("sign-in surface", async () => {
+  const r = await get("/signin");
+  check("offers GitHub", r.body.includes('value="github"'));
+  check("offers Google", r.body.includes('value="google"'));
+
+  const withError = await get("/signin?error=OAuthAccountNotLinked");
+  check(
+    "explains a cross-provider collision",
+    text(withError.body).includes("An account already exists"),
+  );
+
+  const generic = await get("/signin?error=Unmapped");
+  check("falls back for unknown errors", text(generic.body).includes("Sign-in failed"));
+
+  const evil = await get("/signin?callbackUrl=//evil.example");
+  // Assert on the form value, not the raw body: Next echoes the original search
+  // params into its RSC payload, which is inert and not what gets submitted.
+  const targets = [...evil.body.matchAll(/name="callbackUrl" value="([^"]*)"/g)].map((m) => m[1]);
+  check(
+    "refuses an off-site callback",
+    targets.length > 0 && targets.every((t) => t === "/console"),
+    `form targets: ${JSON.stringify(targets)}`,
+  );
+});
+
+await section("signed-out console is closed", async () => {
+  for (const path of ["/console", "/console/keys", "/console/generations", "/console/usage", "/console/settings"]) {
+    const r = await get(path);
+    check(`${path} redirects out`, r.status === 307 || r.status === 302, `status ${r.status}`);
+  }
+
+  const deep = await get("/console/keys");
+  check(
+    "keeps where you were going",
+    (deep.location ?? "").includes("callbackUrl=%2Fconsole%2Fkeys"),
+    deep.location ?? "no location",
+  );
+});
+
+await section("api rejects the unauthenticated", async () => {
+  for (const path of ["/v1/generations", "/v1/keys", "/v1/usage", "/v1/variants"]) {
+    const r = await fetch(BASE + path);
+    const body = await r.json().catch(() => ({}));
+    check(`${path} is 401`, r.status === 401, `status ${r.status}`);
+    check(`${path} uses the error envelope`, body.error?.code === "unauthorized");
+  }
+});
+
+await section("old URLs still resolve", async () => {
+  for (const path of ["/studio", "/studio/compare", "/compare"]) {
+    const r = await get(path);
+    check(`${path} redirects`, r.status === 308, `status ${r.status}`);
+  }
+});
+
+if (SESSION) {
+  await section("signed-in console", async () => {
+    for (const [path, needle] of [
+      ["/console", "Overview"],
+      ["/console/playground", "Playground"],
+      ["/console/generations", "Generations"],
+      ["/console/keys", "API keys"],
+      ["/console/usage", "Usage"],
+      ["/console/settings", "Sign-in methods"],
+    ]) {
+      const r = await get(path, { session: true });
+      check(`${path} renders`, r.status === 200, `status ${r.status}`);
+      check(`${path} shows its heading`, text(r.body).includes(needle));
+    }
+
+    const settings = await get("/console/settings", { session: true });
+    check(
+      "settings distinguishes connected from connectable",
+      text(settings.body).includes("Connected") && settings.body.includes('name="provider"'),
+    );
+
+    const signin = await get("/signin", { session: true });
+    check("signed-in visitors skip the sign-in page", signin.status === 307, `status ${signin.status}`);
+  });
+} else {
+  console.log("\nsigned-in console\n  \x1b[33mskipped\x1b[0m  set SESSION=<token> to include these");
+}
+
+console.log(`\n${passed} passed, ${failed} failed`);
+if (failed) {
+  console.log("\nfailures:");
+  for (const f of failures) console.log(`  - ${f}`);
+  process.exit(1);
+}
