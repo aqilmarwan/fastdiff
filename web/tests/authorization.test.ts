@@ -17,6 +17,7 @@ import {
   getGeneration as repoGet,
   listGenerations,
 } from "@/lib/repo/generations";
+import { listConnections } from "@/lib/repo/accounts";
 import { getKey, listKeys, revokeKey } from "@/lib/repo/keys";
 import { record, summarize } from "@/lib/repo/usage";
 import { json, makeUser, params, request, type TestUser } from "./helpers";
@@ -88,6 +89,16 @@ describe("repository scoping", () => {
   it("refuses to revoke another user's API key", async () => {
     expect(await revokeKey(bob.actor, alice.keyId)).toBeNull();
     expect((await getKey(alice.sessionActor, alice.keyId))?.revokedAt).toBeNull();
+  });
+
+  it("hides another user's linked sign-in providers", async () => {
+    const linked = await makeUser("linked", { providers: ["github", "google"] });
+
+    const theirs = await listConnections(linked.sessionActor);
+    expect(theirs.map((c) => c.provider).sort()).toEqual(["github", "google"]);
+
+    // Bob has none of his own, and must not inherit anyone else's.
+    expect(await listConnections(bob.sessionActor)).toEqual([]);
   });
 
   it("scopes usage aggregates to the caller", async () => {
