@@ -1,22 +1,41 @@
 /**
- * Console authentication: GitHub OAuth via Auth.js, with database sessions.
+ * Console authentication: GitHub and Google OAuth via Auth.js, database sessions.
  *
- * GitHub rather than email/password because this is a developer tool whose
- * audience already has an account, and because it means we never store a
+ * OAuth rather than email/password because this is a developer tool whose
+ * audience already has both accounts, and because it means we never store a
  * password, never build a reset flow, and have no credential database worth
  * breaching.
  *
- * Database sessions rather than JWTs so that revoking access is immediate:
- * deleting the row logs the user out everywhere, which a signed token can't do
- * until it expires.
+ * Database sessions rather than JWTs so revoking access is immediate: deleting
+ * the row signs the user out everywhere, which a signed token cannot do until it
+ * expires.
  *
- * This governs the *console* only. API consumers authenticate with API keys --
- * see lib/api/keys.ts.
+ * ## One account per email address
+ *
+ * `allowDangerousEmailAccountLinking` is deliberately NOT set, and should not be
+ * added without re-reading this. With it, someone signing in via provider B
+ * silently inherits the existing account for the same email address. Two things
+ * make that worse than it sounds, both verified in @auth/core 0.41.3:
+ *
+ *   * the linking branch (handle-login.js) checks only the flag -- it never
+ *     consults `email_verified`, whatever the docs imply; and
+ *   * the GitHub provider picks `emails.find((e) => e.primary) ?? emails[0]`,
+ *     ignoring each address's `verified` field entirely.
+ *
+ * A console session can mint API keys, so a silent link is a silent account
+ * takeover with key-minting rights -- and a Google Workspace admin controls every
+ * mailbox in their domain. So a second provider on an existing address is
+ * refused, and users link providers deliberately from Settings while signed in,
+ * where Auth.js attaches the account to the session it already trusts.
+ *
+ * This governs the *console* only. API consumers authenticate with API keys; see
+ * lib/api/keys.ts.
  */
 
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import NextAuth from "next-auth";
 import GitHub from "next-auth/providers/github";
+import Google from "next-auth/providers/google";
 
 import { getDb } from "./db";
 import { accounts, sessions, users, verificationTokens } from "./db/schema";
@@ -32,10 +51,25 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
     sessionsTable: sessions,
     verificationTokensTable: verificationTokens,
   }),
-  providers: [GitHub],
+  // Passed bare: Auth.js derives AUTH_GITHUB_ID / AUTH_GOOGLE_ID and their
+  // secrets from each provider's id, so there is nothing to wire by hand.
+  providers: [GitHub, Google],
   session: { strategy: "database" },
   pages: { signIn: "/signin", error: "/signin" },
   callbacks: {
+    /**
+     * Refuse an unverified Google identity outright. Without this, someone could
+     * create a user row squatting an address they do not control, which would
+     * then block the real owner from signing up with it.
+     *
+     * Runs before any row is written. Returning false surfaces as
+     * `error=AccessDenied`; a distinct code is not available, because Auth.js
+     * collapses anything outside its client-safe set to `Configuration`.
+     */
+    signIn({ account, profile }) {
+      if (account?.provider !== "google") return true;
+      return profile?.email_verified === true;
+    },
     session({ session, user }) {
       // Surface the database id; downstream authorization keys off it.
       session.user.id = user.id;
