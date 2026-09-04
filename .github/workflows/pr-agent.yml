@@ -1,0 +1,63 @@
+name: PR Agent
+
+# Qodo PR-Agent, run as an Action rather than installed as a GitHub App.
+#
+# That distinction is the point: this repo is private and holds auth, key
+# hashing and session code. Running in our own runner with our own API key means
+# no vendor is granted read access to it. The cost is Actions minutes and API
+# tokens instead of a subscription.
+#
+# Reviews every PR, and responds to commands in PR comments:
+#   /review     re-run the review
+#   /describe   rewrite the PR description
+#   /improve    suggest concrete code changes
+#   /ask <q>    ask about the diff
+#
+# Requires one repo secret: ANTHROPIC_API_KEY.
+# Skips itself when absent, so a fork or an unconfigured clone does not fail CI.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  pull-requests: write
+  contents: read
+
+jobs:
+  agent:
+    # Only on PRs, and only on comments that are actually commands -- otherwise
+    # every "lgtm" spends tokens.
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.issue.pull_request != null &&
+       startsWith(github.event.comment.body, '/'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Review
+        uses: qodo-ai/pr-agent@v0.44.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC.KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CONFIG.MODEL: "anthropic/claude-sonnet-4-5"
+          CONFIG.PUBLISH_OUTPUT_PROGRESS: "false"
+          # Review and describe on open; /improve stays on demand, since its
+          # suggestions are long and most PRs here do not need them.
+          GITHUB_ACTION_CONFIG.AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG.AUTO_DESCRIBE: "true"
+          GITHUB_ACTION_CONFIG.AUTO_IMPROVE: "false"
+          PR_REVIEWER.EXTRA_INSTRUCTIONS: >-
+            This repo has deliberate decisions that read as bugs. Do not flag
+            them: API keys are SHA-256 not argon2 (256-bit CSPRNG tokens have
+            nothing to brute force); other users' resources return 404 not 403
+            (a 403 confirms the row exists); allowDangerousEmailAccountLinking is
+            intentionally off; the 24 identical cron entries are a Vercel Hobby
+            workaround since a single cron may only run daily; Tailwind v4 is
+            configured CSS-first with no tailwind.config.ts; TensorRT .plan
+            engines are device- and version-pinned on purpose. Do concentrate on
+            whether lib/repo/* functions are scoped by actor.userId, whether new
+            API routes use the standard error envelope, and whether data views
+            have loading, empty and error states.
