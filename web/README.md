@@ -12,7 +12,7 @@ usually running on Modal, and never bundles model code.
 | OpenAPI 3.1 document | `/openapi.json` | none |
 | Liveness | `/health` | none |
 | Landing | `/` | none |
-| Console | `/console/*` | session (GitHub) |
+| Console | `/console/*` | session (GitHub or Google) |
 | Playground | `/studio`, `/studio/compare` | none |
 
 Handlers live under `app/api/**` by convention; rewrites in `next.config.ts`
@@ -70,6 +70,7 @@ Full annotated list in [`.env.example`](.env.example).
 | `DATABASE_URL` | yes | Neon Postgres connection string |
 | `AUTH_SECRET` | yes | Session signing. `openssl rand -base64 32` |
 | `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` | yes | GitHub OAuth app for console sign-in |
+| `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | yes | Google OAuth client for console sign-in |
 | `AUTH_URL` | prod | Public origin, so OAuth callbacks resolve |
 | `INFERENCE_URL` | yes | FastAPI service. **Server-side only** — it has no auth of its own |
 | `INFERENCE_TOKEN` | no | Shared secret, if you put one in front of the backend |
@@ -78,9 +79,10 @@ Full annotated list in [`.env.example`](.env.example).
 | `CRON_SECRET` | prod | Bearer token guarding the reconcile cron |
 | `API_CORS_ORIGINS` | no | Comma-separated browser origins. Empty = same-origin only |
 
-The GitHub OAuth app needs callback URL
-`http://localhost:3000/api/auth/callback/github` locally, and the same path on
-your deployed origin in production.
+Each OAuth app needs a callback URL per origin, `/api/auth/callback/github` and
+`/api/auth/callback/google` respectively, on both `http://localhost:3000` and
+your deployed origin. Google accepts no wildcards, so list each literally, and
+publish the consent screen or only your listed test users can sign in.
 
 ## Tests
 
@@ -89,7 +91,7 @@ pnpm test          # once
 pnpm test:watch
 ```
 
-46 tests over three areas the brief calls out: authentication, validation
+67 tests over three areas the brief calls out: authentication, validation
 failures, and authorization boundaries.
 
 They run against **PGlite** — Postgres compiled to WASM, in process — using the
@@ -107,13 +109,16 @@ tests never dial a GPU.
 Vercel, with the project root set to `web/`.
 
 1. **Database.** Create a Neon project, then `pnpm db:migrate` against it.
-2. **GitHub OAuth app.** Callback `https://<your-domain>/api/auth/callback/github`.
+2. **OAuth apps.** GitHub and Google, callbacks
+   `https://<your-domain>/api/auth/callback/{github,google}`. Google's consent
+   screen must be Published.
 3. **Environment.** Set every variable from the table above in the Vercel
    project. `AUTH_URL` must be the real origin.
 4. **Deploy.** `vercel --prod`, or push to the connected branch.
 
-`vercel.json` registers the reconcile cron on a five-minute schedule and raises
-`maxDuration` on the generation route, which waits on the GPU.
+`vercel.json` registers the reconcile cron and raises `maxDuration` on the
+generation route, which waits on the GPU. Pin `AUTH_URL` to the production
+origin: preview deployments get generated URLs that Google will reject.
 
 Verify with:
 
@@ -131,7 +136,8 @@ app/
   api/cron/reconcile  sweeps stranded jobs
   (site)/             public: landing, docs, playground
   (console)/          signed-in console
-  signin/             GitHub sign-in
+  signin/             OAuth sign-in
+  proxy.ts            preserves the requested URL through sign-in
 lib/
   api/                handler pipeline, errors, schemas, OpenAPI, CORS, limits
   repo/               data access — the authorization boundary
@@ -154,6 +160,11 @@ drizzle/              generated migrations
   confirm the row exists.
 - **Keys cannot mint or revoke keys.** Those need a console session, otherwise
   one leaked key becomes permanent access that survives rotating it.
+- **One account per email address.** A second provider on an address that
+  already has an account is refused, not silently linked: Auth.js's
+  `allowDangerousEmailAccountLinking` checks only the flag, never
+  `email_verified`, and a console session can mint API keys. Users connect the
+  second provider deliberately from Settings while signed in.
 - **The playground is not the API.** `/studio` talks to the inference service
   directly over SSE and needs no key, which is why it can fall back to an
   in-browser mock. It is a demo surface; `/v1` is the product. `/compare`
