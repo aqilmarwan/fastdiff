@@ -1,0 +1,47 @@
+name: Semgrep
+
+# Static security analysis over both halves of the repo.
+#
+# Worth having now that this is more than a benchmark rig: it handles session
+# auth, hashes API keys, builds SQL fragments in the usage queries, and takes a
+# redirect target from a query string. Those are the patterns a human reviewer
+# reads straight past.
+#
+# Runs the official container and pulls rulesets from the public registry, so no
+# account and no SEMGREP_APP_TOKEN is needed. `semgrep/semgrep-action` is
+# archived and must not be used.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    # Rulesets gain new checks; a weekly run catches ones added since the last PR.
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scan
+        run: >-
+          semgrep scan
+          --config p/default
+          --config p/python
+          --config p/typescript
+          --config p/react
+          --config p/secrets
+          --config p/sql-injection
+          --error
+          --metrics off
+          --exclude web/drizzle
+          --exclude '**/node_modules'
+          --exclude '**/.next'
