@@ -3,7 +3,12 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { signInAction } from "@/app/(console)/actions";
+import { ProviderIcon } from "@/components/console/ProviderIcon";
+import { buttonStyles } from "@/components/console/ui";
 import { auth } from "@/lib/auth";
+import { safeCallbackUrl } from "@/lib/auth/callback-url";
+import { signInErrorMessage } from "@/lib/auth/errors";
+import { PROVIDERS, PROVIDER_LABELS } from "@/lib/auth/providers";
 
 export const metadata: Metadata = {
   title: "Sign in · fastdiff",
@@ -13,12 +18,21 @@ export const metadata: Metadata = {
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; callbackUrl?: string }>;
 }) {
+  const { error, callbackUrl } = await searchParams;
   const session = await auth();
-  if (session?.user) redirect("/console");
 
-  const { error } = await searchParams;
+  if (session?.user) {
+    // A signed-in visitor is normally just done. The exception is a failed
+    // provider link: Auth.js routes that error to `pages.signIn`, so bouncing
+    // unconditionally to /console would swallow it and the Settings page would
+    // look like nothing happened.
+    redirect(error ? `/console/settings?error=${encodeURIComponent(error)}` : "/console");
+  }
+
+  const message = signInErrorMessage(error);
+  const target = safeCallbackUrl(callbackUrl);
 
   return (
     <div className="flex min-h-full flex-1 items-center justify-center px-4 py-16">
@@ -41,30 +55,32 @@ export default async function SignInPage({
             Manage API keys, browse generations, and track usage.
           </p>
 
-          {error ? (
+          {message ? (
             <p
               role="alert"
               className="mt-4 rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-sm text-bad"
             >
-              Sign-in failed. Please try again.
+              {message}
             </p>
           ) : null}
 
-          <form action={signInAction} className="mt-6">
-            <button
-              type="submit"
-              className="flex w-full items-center justify-center gap-2.5 rounded-lg bg-fg px-4 py-2.5 text-sm font-medium text-ink transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              <svg viewBox="0 0 16 16" className="size-4" aria-hidden fill="currentColor">
-                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
-              </svg>
-              Continue with GitHub
-            </button>
-          </form>
+          <div className="mt-6 space-y-2">
+            {PROVIDERS.map((provider) => (
+              <form key={provider} action={signInAction}>
+                <input type="hidden" name="provider" value={provider} />
+                <input type="hidden" name="callbackUrl" value={target} />
+                <button type="submit" className={`${buttonStyles.secondary} w-full`}>
+                  <ProviderIcon provider={provider} />
+                  Continue with {PROVIDER_LABELS[provider]}
+                </button>
+              </form>
+            ))}
+          </div>
 
           <p className="mt-5 text-xs leading-relaxed text-faint">
-            We use GitHub so there is no password to store, reset, or lose. We read your
-            public profile and email address, nothing else.
+            No password to store, reset, or lose. We read your name, email address and
+            avatar, nothing else. One account per email address: if you already signed up
+            with one provider, use that one and connect the other from Settings.
           </p>
         </div>
 
