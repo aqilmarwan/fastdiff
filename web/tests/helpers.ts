@@ -7,7 +7,7 @@
  */
 
 import { db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
+import { accounts, users } from "@/lib/db/schema";
 import { createKey } from "@/lib/repo/keys";
 import type { Actor } from "@/lib/repo/actor";
 
@@ -21,13 +21,34 @@ export type TestUser = {
 
 let counter = 0;
 
-/** A user with one live API key, plus actors for both auth paths. */
-export async function makeUser(name = "user"): Promise<TestUser> {
+/**
+ * A user with one live API key, plus actors for both auth paths.
+ *
+ * `providers` inserts `account` rows directly. Unlike the rest of this file that
+ * is a fixture rather than a production path: linking really happens through the
+ * Auth.js adapter during an OAuth callback, which these tests never run. They are
+ * here so the read side (listConnections) has something to read.
+ */
+export async function makeUser(
+  name = "user",
+  { providers = [] as string[] } = {},
+): Promise<TestUser> {
   counter += 1;
   const [row] = await db
     .insert(users)
     .values({ name, email: `${name}-${counter}@example.test` })
     .returning({ id: users.id });
+
+  if (providers.length > 0) {
+    await db.insert(accounts).values(
+      providers.map((provider) => ({
+        userId: row.id,
+        type: "oidc" as const,
+        provider,
+        providerAccountId: `${provider}-${counter}`,
+      })),
+    );
+  }
 
   const sessionActor: Actor = { userId: row.id, apiKeyId: null, via: "session" };
   const { key, plaintext } = await createKey(sessionActor, "test key");
