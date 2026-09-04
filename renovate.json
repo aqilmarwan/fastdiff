@@ -1,0 +1,47 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":dependencyDashboard"],
+  "timezone": "Asia/Kuala_Lumpur",
+  "schedule": ["before 9am on monday"],
+  "prConcurrentLimit": 3,
+  "labels": ["dependencies"],
+  "packageRules": [
+    {
+      "description": "TensorRT must match the version the .plan engines were built with. Engines are not portable across major versions, so an automatic bump silently breaks serving on the next deploy rather than failing the build.",
+      "matchPackageNames": ["tensorrt"],
+      "enabled": false
+    },
+    {
+      "description": "Torch and the CUDA stack are pinned to what the NGC base image ships. Bumping them here without rebuilding the image produces a mismatch that only shows up on the GPU.",
+      "matchPackageNames": ["torch", "nvidia-ml-py", "onnx", "onnx_graphsurgeon"],
+      "matchFileNames": ["inference/requirements-gpu.txt", "pipelines/requirements.txt"],
+      "enabled": false
+    },
+    {
+      "description": "next-auth is a beta holding the entire auth surface, so its updates deserve their own PR rather than being grouped and skimmed.",
+      "matchPackageNames": ["next-auth", "@auth/drizzle-adapter"],
+      "groupName": null,
+      "addLabels": ["auth"]
+    },
+    {
+      "description": "Everything else in the web app can travel together; individual PRs for lockfile churn are noise on a solo project.",
+      "matchFileNames": ["web/package.json"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "web dependencies"
+    },
+    {
+      "description": "Pin GitHub Actions to a tag so a moving reference cannot change what CI runs without a commit.",
+      "matchManagers": ["github-actions"],
+      "groupName": "github actions"
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "labels": ["security"],
+    "schedule": null,
+    "prCreation": "immediate"
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 9am on the first day of the month"]
+  }
+}
