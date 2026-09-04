@@ -1,0 +1,83 @@
+# CodeRabbit review configuration.
+# https://docs.coderabbit.ai/guides/configure-coderabbit
+#
+# The instructions below exist because this repo is full of decisions that look
+# like mistakes to a reviewer seeing them for the first time. Without them, every
+# PR gets the same handful of confidently wrong suggestions.
+
+language: en-GB
+early_access: false
+
+reviews:
+  profile: chill # assertive flags too much style noise on a solo project
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: false
+  collapse_walkthrough: true
+
+  # Generated, vendored, or measured artefacts. Reviewing them is noise.
+  path_filters:
+    - "!web/drizzle/**"
+    - "!web/pnpm-lock.yaml"
+    - "!**/*.json"
+    - "!public/**"
+    - "!**/*.png"
+    - "!**/*.jpg"
+
+  path_instructions:
+    - path: "web/lib/repo/**"
+      instructions: >-
+        This is the authorization boundary. Every function must take an Actor as
+        its first argument and scope its query by actor.userId. Flag any query
+        here that can be built without that scoping, and any delete or update
+        whose predicate omits ownerId even when the primary key would match --
+        the account table's PK is (provider, providerAccountId), so a delete on
+        those alone is a cross-user write.
+
+    - path: "web/lib/auth*/**"
+      instructions: >-
+        allowDangerousEmailAccountLinking is deliberately unset. Do not suggest
+        enabling it: the Auth.js linking branch checks only that flag and never
+        consults email_verified, and the GitHub provider ignores each address's
+        verified field. Linking is done explicitly from Settings while signed in.
+        Also: API keys are hashed with SHA-256, not argon2, because a 256-bit
+        CSPRNG token has nothing to brute force and a slow KDF would tax every
+        authenticated request. Do not suggest bcrypt or argon2 for them.
+
+    - path: "web/app/api/**"
+      instructions: >-
+        Errors must use the { error: { code, message, details } } envelope from
+        lib/api/errors.ts. Unknown and other-users' resources both return 404 by
+        design -- a distinguishable 403 would confirm the row exists, so do not
+        suggest "correcting" it. Route handlers must not reimplement scoping that
+        lib/repo already enforces.
+
+    - path: "web/**/*.tsx"
+      instructions: >-
+        Tailwind v4, configured CSS-first: design tokens live in the @theme block
+        in app/globals.css and there is no tailwind.config.ts. Do not suggest
+        creating one. Every data view needs real loading, empty and error states;
+        flag a bare spinner or an unhandled empty array.
+
+    - path: "inference/**"
+      instructions: >-
+        Serving code. TensorRT .plan engines are device-specific and pinned to
+        TRT 10.3 to match the build; do not suggest version bumps. Generations
+        are serialized by a process-wide lock because the TRT execution context
+        is single-threaded -- removing it is a correctness bug, not a perf win.
+
+    - path: "pipelines/**"
+      instructions: >-
+        Offline build pipeline, GPU-only, heavy imports are lazy on purpose. Only
+        the UNet is quantised; the VAE and text encoders stay FP16 deliberately,
+        and quantising the convs, embeddings or norms renders solid black rather
+        than failing loudly.
+
+    - path: ".github/workflows/**"
+      instructions: >-
+        Workflows are path-filtered so a Python change does not run the Next.js
+        build. Preserve that when editing.
+
+chat:
+  auto_reply: true
