@@ -52,7 +52,14 @@ export function Nav() {
           <LinkButton href="/console" variant="ghost" size="sm">
             Console
           </LinkButton>
-          <LinkButton href="/signin" variant="primary" size="sm">
+          {/* /signin is now a page of this site, so the nav should say when you
+              are on it. Hiding the CTA instead would shift the whole bar. */}
+          <LinkButton
+            href="/signin"
+            variant="primary"
+            size="sm"
+            aria-current={pathname === "/signin" ? "page" : undefined}
+          >
             Get an API key
           </LinkButton>
         </div>

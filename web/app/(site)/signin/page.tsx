@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { signInAction } from "@/app/(console)/actions";
 import { ProviderIcon } from "@/components/console/ProviderIcon";
-import { Alert, Surface, buttonClass } from "@/components/ui";
+import { Alert, Button, Surface } from "@/components/ui";
 import { auth } from "@/lib/auth";
 import { safeCallbackUrl } from "@/lib/auth/callback-url";
 import { signInErrorMessage } from "@/lib/auth/errors";
@@ -34,19 +33,22 @@ export default async function SignInPage({
   const message = signInErrorMessage(error);
   const target = safeCallbackUrl(callbackUrl);
 
+  /*
+   * `grid place-items-center`, not `flex min-h-full flex-1`. This page used to
+   * sit outside both route groups and so was a direct child of the flex-column
+   * <body>, where flex-1 meant something. Inside (site) the layout's <main> is
+   * that child instead, and flex-1 here quietly stops centring anything -- the
+   * card just rides to the top of the viewport. Nothing errors; it only looks
+   * wrong. The grid does not depend on what its parent happens to be.
+   *
+   * Surface stays, deliberately. The marketing site is borderless because it
+   * separates prose by whitespace, but this is a form and the doorway to the
+   * console, so the frame carries meaning here and previews where you are
+   * about to end up. It is the one framed thing on the public site.
+   */
   return (
-    <div className="flex min-h-full flex-1 items-center justify-center px-4 py-16">
+    <div className="grid min-h-[70vh] place-items-center px-4 py-16">
       <div className="w-full max-w-sm">
-        <Link href="/" className="mb-8 flex items-center justify-center gap-2">
-          <span
-            aria-hidden
-            className="grid size-7 place-items-center rounded-md bg-accent font-mono text-sm font-medium text-ink"
-          >
-            f
-          </span>
-          <span className="text-base tracking-tight text-fg">fastdiff</span>
-        </Link>
-
         <Surface className="p-6">
           <h1 className="text-lg tracking-tight text-fg">
             Sign in to the console
@@ -64,10 +66,10 @@ export default async function SignInPage({
               <form key={provider} action={signInAction}>
                 <input type="hidden" name="provider" value={provider} />
                 <input type="hidden" name="callbackUrl" value={target} />
-                <button type="submit" className={buttonClass({ block: true })}>
+                <Button type="submit" block>
                   <ProviderIcon provider={provider} />
                   Continue with {PROVIDER_LABELS[provider]}
-                </button>
+                </Button>
               </form>
             ))}
           </div>
@@ -78,13 +80,6 @@ export default async function SignInPage({
             with one provider, use that one and connect the other from Settings.
           </p>
         </Surface>
-
-        <p className="mt-6 text-center text-sm text-muted">
-          Just looking?{" "}
-          <Link href="/docs" className="text-accent underline underline-offset-4 hover:text-fg">
-            Read the API docs
-          </Link>
-        </p>
       </div>
     </div>
   );
