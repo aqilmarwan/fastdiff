@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { ErrorState, StatusBadge, Surface } from "@/components/ui";
+import { ErrorState, LinkButton, StatusBadge, Surface } from "@/components/ui";
 import { requireActor } from "@/lib/console/session";
 import { getGeneration } from "@/lib/repo/generations";
 
@@ -37,13 +36,15 @@ export default async function GenerationDetailPage({
 
   return (
     <>
-      <Link
+      <LinkButton
         href="/console/generations"
-        className="mb-6 inline-flex items-center gap-2 text-sm text-muted transition hover:text-fg"
+        variant="ghost"
+        size="sm"
+        className="mb-6 -ml-3"
       >
         <ArrowLeft size={15} aria-hidden />
         Generations
-      </Link>
+      </LinkButton>
 
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">

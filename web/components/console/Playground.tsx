@@ -1,7 +1,6 @@
 "use client";
 
 import { ImageIcon, Loader2, Play } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -12,6 +11,7 @@ import {
   Select,
   StatusBadge,
   Surface,
+  TextLink,
   Textarea,
   buttonClass,
 } from "@/components/ui";
@@ -218,9 +218,7 @@ export function Playground() {
         <p className="text-xs leading-relaxed text-faint">
           This runs through the same <code className="font-mono">/v1</code> endpoints your
           API key would. Jobs appear in{" "}
-          <Link href="/console/generations" className="text-accent underline underline-offset-4">
-            Generations
-          </Link>{" "}
+          <TextLink href="/console/generations">Generations</TextLink>{" "}
           and count against your monthly quota.
         </p>
       </form>
