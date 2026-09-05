@@ -3,6 +3,8 @@
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 
+import { IconButton } from "@/components/ui";
+
 /**
  * Copyable code block.
  *
@@ -32,15 +34,15 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
         </div>
       ) : null}
 
-      <button
+      <IconButton
         type="button"
         onClick={copy}
-        className="absolute right-2 top-2 z-10 rounded-md border border-line bg-panel p-2 text-muted opacity-0 transition hover:text-fg focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent group-hover:opacity-100"
+        className="absolute right-2 top-2 z-10 bg-panel opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
         style={label ? { top: "2.75rem" } : undefined}
-        aria-label={copied ? "Copied to clipboard" : "Copy code to clipboard"}
+        label={copied ? "Copied to clipboard" : "Copy code to clipboard"}
       >
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
-      </button>
+      </IconButton>
 
       <pre className="overflow-x-auto p-4 text-sm leading-relaxed">
         <code className="font-mono text-fg">{code}</code>

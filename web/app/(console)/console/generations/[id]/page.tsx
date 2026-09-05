@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { ErrorState, StatusBadge, Surface } from "@/components/console/ui";
+import { ErrorState, StatusBadge, Surface } from "@/components/ui";
 import { requireActor } from "@/lib/console/session";
 import { getGeneration } from "@/lib/repo/generations";
 

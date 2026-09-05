@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
+import { LinkButton, TextLink } from "@/components/ui";
 
 export const metadata: Metadata = {
   title: "Getting started · fastdiff API",
@@ -147,12 +147,7 @@ export default function GettingStartedPage() {
         <Step n={1} title="Create an API key">
           <p>
             Keys are created from the console at{" "}
-            <Link
-              href="/console/keys"
-              className="text-accent underline underline-offset-4 hover:text-fg"
-            >
-              /console/keys
-            </Link>
+            <TextLink href="/console/keys">/console/keys</TextLink>
             . The secret is shown <strong className="text-fg">once</strong>, at creation,
             and is not recoverable afterwards. Store it somewhere your code can read, then
             keep it out of version control.
@@ -178,12 +173,7 @@ export default function GettingStartedPage() {
           <CodeBlock label="curl" code={CURL} />
           <p>
             Call{" "}
-            <Link
-              href="/docs"
-              className="text-accent underline underline-offset-4 hover:text-fg"
-            >
-              GET /v1/variants
-            </Link>{" "}
+            <TextLink href="/docs">GET /v1/variants</TextLink>{" "}
             for the engines you can pass as <code className="font-mono text-xs">variantId</code>
             , along with their size, VRAM, throughput, and quality.
           </p>
@@ -238,18 +228,12 @@ export default function GettingStartedPage() {
       </div>
 
       <div className="mt-16 flex flex-wrap gap-3 border-t border-line pt-8">
-        <Link
-          href="/docs"
-          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-ink transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
+        <LinkButton href="/docs" variant="primary">
           Full API reference
-        </Link>
-        <Link
-          href="/console"
-          className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-fg transition hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
+        </LinkButton>
+        <TextLink href="/console" className="self-center">
           Open the console
-        </Link>
+        </TextLink>
       </div>
     </main>
   );

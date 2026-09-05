@@ -10,8 +10,8 @@ import {
   PageHeader,
   StatusBadge,
   Surface,
-  buttonStyles,
-} from "@/components/console/ui";
+  buttonClass,
+} from "@/components/ui";
 import { GENERATION_STATUSES } from "@/lib/api/schemas";
 import { requireActor } from "@/lib/console/session";
 import { listGenerations } from "@/lib/repo/generations";
@@ -133,7 +133,7 @@ export default async function GenerationsPage({
         <Link
           href="/console/generations"
           aria-current={active ? undefined : "true"}
-          className={active ? buttonStyles.secondary : buttonStyles.primary}
+          className={buttonClass({ variant: active ? "secondary" : "primary" })}
         >
           All
         </Link>
@@ -142,7 +142,7 @@ export default async function GenerationsPage({
             key={status}
             href={`/console/generations?status=${status}`}
             aria-current={active === status ? "true" : undefined}
-            className={active === status ? buttonStyles.primary : buttonStyles.secondary}
+            className={buttonClass({ variant: active === status ? "primary" : "secondary" })}
           >
             {status}
           </Link>

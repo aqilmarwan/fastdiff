@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Cpu } from "lucide-react";
 
+import { LinkButton } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
 const TABS = [
@@ -32,33 +33,27 @@ export function Nav() {
             const active =
               href === "/docs" ? pathname === href : pathname.startsWith(href);
             return (
-              <Link
+              <LinkButton
                 key={href}
                 href={href}
-                className={cn(
-                  "rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors",
-                  active ? "bg-white/10 text-fg" : "text-muted hover:text-fg",
-                )}
+                variant="ghost"
+                size="sm"
+                aria-current={active ? "page" : undefined}
+                className={cn(active && "text-fg")}
               >
                 {label}
-              </Link>
+              </LinkButton>
             );
           })}
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
-          <Link
-            href="/console"
-            className="rounded-full px-3.5 py-1.5 text-[13px] font-medium text-muted transition-colors hover:text-fg"
-          >
+          <LinkButton href="/console" variant="ghost" size="sm">
             Console
-          </Link>
-          <Link
-            href="/signin"
-            className="rounded-full btn-glow px-3.5 py-1.5 text-[13px] font-medium text-ink"
-          >
+          </LinkButton>
+          <LinkButton href="/signin" variant="primary" size="sm">
             Get an API key
-          </Link>
+          </LinkButton>
         </div>
       </div>
     </header>

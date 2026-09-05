@@ -4,6 +4,8 @@ import { Activity, Images, KeyRound, LayoutGrid, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { LinkButton } from "@/components/ui";
+
 import { UserMenu } from "./UserMenu";
 
 const TABS = [
@@ -45,12 +47,9 @@ export function Topbar({ user }: { user: { name?: string | null; email?: string 
         <span className="hidden text-sm text-muted sm:inline">Console</span>
 
         <div className="ml-auto flex items-center gap-2">
-          <Link
-            href="/docs"
-            className="rounded-lg px-3 py-1.5 text-sm text-muted transition hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
+          <LinkButton href="/docs" variant="ghost" size="sm">
             Docs
-          </Link>
+          </LinkButton>
           <UserMenu user={user} />
         </div>
       </div>

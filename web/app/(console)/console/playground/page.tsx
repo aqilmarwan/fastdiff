@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { Playground } from "@/components/console/Playground";
-import { PageHeader } from "@/components/console/ui";
+import { PageHeader } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Playground · fastdiff console" };
 

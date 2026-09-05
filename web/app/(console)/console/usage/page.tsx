@@ -9,7 +9,7 @@ import {
   PageHeader,
   StatTile,
   Surface,
-} from "@/components/console/ui";
+} from "@/components/ui";
 import { limits } from "@/lib/api/ratelimit";
 import { requireActor } from "@/lib/console/session";
 import { countSince } from "@/lib/repo/generations";

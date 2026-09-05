@@ -75,6 +75,25 @@ await section("public pages", async () => {
   check("/health reports the database", parsed.checks?.database === "ok", `database: ${parsed.checks?.database}`);
 });
 
+await section("design system compiled", async () => {
+  // Tailwind v4 emits nothing for a utility it cannot resolve -- no error, no
+  // warning, just an unstyled element. Every other check here would still pass.
+  // So read the served stylesheet and assert on what actually shipped.
+  const home = await get("/");
+  const href = home.body.match(/href="([^"]*\.css[^"]*)"/)?.[1];
+  check("page links a stylesheet", Boolean(href), href ?? "none found");
+  if (!href) return;
+
+  const css = (await get(href)).body;
+  for (const needle of ["--color-fp16", "--color-int8", "--color-fp8", "text-fp16", "bg-fp16"]) {
+    check(`css emits ${needle}`, css.includes(needle));
+  }
+  // Deleted classes must not creep back in.
+  for (const gone of ["label-mono", "animate-shimmer", "animate-float", "animate-pulse-ring"]) {
+    check(`css dropped .${gone}`, !css.includes(gone));
+  }
+});
+
 await section("sign-in surface", async () => {
   const r = await get("/signin");
   check("offers GitHub", r.body.includes('value="github"'));

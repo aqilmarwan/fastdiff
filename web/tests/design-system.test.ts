@@ -97,8 +97,12 @@ describe("tone maps use literal classes", () => {
   // this is cheap enough to run over all of them.
   const files = SOURCES.filter((f) => f.startsWith("components/"));
 
+  /** Comments quote the anti-pattern to explain it; only code should be scanned. */
+  const stripComments = (source: string) =>
+    source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
   it.each(files)("%s builds no class names by interpolation", (file) => {
-    const source = read(file);
+    const source = stripComments(read(file));
     const interpolated = [...source.matchAll(/`[^`]*\$\{[^}]*\}[^`]*`/g)]
       .map((m) => m[0])
       .filter((literal) =>
