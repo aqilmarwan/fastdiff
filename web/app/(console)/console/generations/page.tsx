@@ -8,11 +8,13 @@ import {
   LinkButton,
   ListSkeleton,
   PageHeader,
+  ListRow,
   StatusBadge,
   Surface,
   buttonClass,
 } from "@/components/ui";
 import { GENERATION_STATUSES } from "@/lib/api/schemas";
+import { precisionOf } from "@/lib/precision";
 import { requireActor } from "@/lib/console/session";
 import { listGenerations } from "@/lib/repo/generations";
 import type { Generation } from "@/lib/db/schema";
@@ -66,27 +68,25 @@ async function Results({ search }: { search: Search }) {
 
   return (
     <>
-      <Surface className="divide-y divide-line">
+      <Surface className="divide-y divide-line overflow-hidden">
         {items.map((row) => (
-          <Link
+          <ListRow
             key={row.id}
             href={`/console/generations/${row.id}`}
-            className="surface-hover flex items-center gap-4 p-4 transition first:rounded-t-xl last:rounded-b-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm text-fg">{row.prompt}</p>
-              <p className="mt-0.5 font-mono text-xs text-faint">
-                {row.variantId} · {row.steps} steps · {row.width}×{row.height} ·{" "}
-                {new Date(row.createdAt).toLocaleString()}
-              </p>
-            </div>
-            {row.metrics ? (
-              <span className="hidden font-mono text-xs text-muted tabular-nums sm:inline">
-                {(row.metrics.latencyMs.total / 1000).toFixed(2)}s
-              </span>
-            ) : null}
-            <StatusBadge status={row.status} />
-          </Link>
+            accent={precisionOf(row.variantId)}
+            title={row.prompt}
+            meta={`${row.variantId} · ${row.steps} steps · ${row.width}×${row.height} · ${new Date(row.createdAt).toLocaleString()}`}
+            trailing={
+              <>
+                {row.metrics ? (
+                  <span className="hidden font-mono text-xs text-muted tabular-nums sm:inline">
+                    {(row.metrics.latencyMs.total / 1000).toFixed(2)}s
+                  </span>
+                ) : null}
+                <StatusBadge status={row.status} />
+              </>
+            }
+          />
         ))}
       </Surface>
 

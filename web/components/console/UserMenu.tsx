@@ -40,7 +40,7 @@ export function UserMenu({ user }: Props) {
         <DropdownMenu.Content
           align="end"
           sideOffset={8}
-          className="z-50 w-56 overflow-hidden rounded-xl border border-line bg-panel p-1 shadow-2xl shadow-black/50"
+          className="z-50 w-56 overflow-hidden rounded-lg border border-line bg-panel p-1 shadow-2xl shadow-black/50"
         >
           <div className="px-3 py-2">
             <p className="truncate text-sm text-fg">{label}</p>

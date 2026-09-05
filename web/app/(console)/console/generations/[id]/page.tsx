@@ -47,7 +47,7 @@ export default async function GenerationDetailPage({
 
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-fg">{row.prompt}</h1>
+          <h1 className="text-2xl tracking-tight text-fg">{row.prompt}</h1>
           <p className="mt-1 font-mono text-xs text-faint">{row.id}</p>
         </div>
         <StatusBadge status={row.status} />
@@ -61,7 +61,7 @@ export default async function GenerationDetailPage({
             <img
               src={row.imageUrl}
               alt={row.prompt}
-              className="w-full rounded-xl border border-line"
+              className="w-full rounded-lg border border-line"
             />
           ) : row.status === "failed" ? (
             <ErrorState

@@ -5,7 +5,7 @@ import { Check, Copy, KeyRound, Plus, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Alert, EmptyState, IconButton, Surface, buttonClass } from "@/components/ui";
+import { Alert, EmptyState, Field, IconButton, Input, Surface, buttonClass } from "@/components/ui";
 
 export type KeyRow = {
   id: string;
@@ -151,10 +151,10 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
       <Dialog.Root open={open} onOpenChange={closeDialog}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-line bg-panel p-6 shadow-2xl shadow-black/60">
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-panel p-6 shadow-2xl shadow-black/60">
             {created ? (
               <>
-                <Dialog.Title className="text-base font-semibold text-fg">
+                <Dialog.Title className="text-base text-fg">
                   Copy your API key
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm text-muted">
@@ -195,28 +195,28 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
               </>
             ) : (
               <form onSubmit={create}>
-                <Dialog.Title className="text-base font-semibold text-fg">
+                <Dialog.Title className="text-base text-fg">
                   Create an API key
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm text-muted">
                   Give it a name so you can tell your keys apart later.
                 </Dialog.Description>
 
-                <label htmlFor="key-name" className="mt-5 block text-sm text-muted">
-                  Name
-                </label>
-                <input
-                  id="key-name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  required
-                  maxLength={64}
-                  autoFocus
-                  placeholder="production"
-                  className="mt-1.5 w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none"
-                />
-
-                {error ? <Alert className="mt-3">{error}</Alert> : null}
+                <div className="mt-5">
+                  <Field label="Name" error={error}>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        required
+                        maxLength={64}
+                        autoFocus
+                        placeholder="production"
+                      />
+                    )}
+                  </Field>
+                </div>
 
                 <div className="mt-6 flex justify-end gap-2">
                   <Dialog.Close type="button" className={buttonClass()}>

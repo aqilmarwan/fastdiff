@@ -9,10 +9,12 @@ import {
   ListSkeleton,
   PageHeader,
   StatTile,
+  ListRow,
   StatusBadge,
   Surface,
 } from "@/components/ui";
 import { limits } from "@/lib/api/ratelimit";
+import { precisionOf } from "@/lib/precision";
 import { requireActor } from "@/lib/console/session";
 import { countSince, listGenerations } from "@/lib/repo/generations";
 import { listKeys } from "@/lib/repo/keys";
@@ -90,21 +92,16 @@ async function RecentGenerations() {
   }
 
   return (
-    <Surface className="divide-y divide-line">
+    <Surface className="divide-y divide-line overflow-hidden">
       {items.map((row) => (
-        <Link
+        <ListRow
           key={row.id}
           href={`/console/generations/${row.id}`}
-          className="surface-hover flex items-center gap-4 p-4 transition first:rounded-t-xl last:rounded-b-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-        >
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm text-fg">{row.prompt}</p>
-            <p className="mt-0.5 font-mono text-xs text-faint">
-              {row.variantId} · {row.steps} steps · {row.width}×{row.height}
-            </p>
-          </div>
-          <StatusBadge status={row.status} />
-        </Link>
+          accent={precisionOf(row.variantId)}
+          title={row.prompt}
+          meta={`${row.variantId} · ${row.steps} steps · ${row.width}×${row.height}`}
+          trailing={<StatusBadge status={row.status} />}
+        />
       ))}
     </Surface>
   );

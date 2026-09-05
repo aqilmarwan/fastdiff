@@ -30,7 +30,7 @@ function Bars({ data }: { data: { day: string; requests: number; errors: number 
         {data.map((point) => (
           <li key={point.day} className="group relative flex-1">
             <div
-              className="w-full rounded-sm bg-accent/70 transition group-hover:bg-accent"
+              className="w-full rounded-md bg-accent/70 transition group-hover:bg-accent"
               style={{ height: `${Math.max((point.requests / peak) * 100, 2)}%` }}
             />
             <span className="sr-only">
@@ -38,7 +38,7 @@ function Bars({ data }: { data: { day: string; requests: number; errors: number 
             </span>
             <span
               aria-hidden
-              className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 -translate-x-1/2 whitespace-nowrap rounded border border-line bg-panel px-2 py-1 font-mono text-xs text-fg opacity-0 transition group-hover:opacity-100"
+              className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 -translate-x-1/2 whitespace-nowrap rounded-md border border-line bg-panel px-2 py-1 font-mono text-xs text-fg opacity-0 transition group-hover:opacity-100"
             >
               {point.day} · {point.requests}
             </span>
