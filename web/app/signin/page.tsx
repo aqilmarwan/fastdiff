@@ -40,15 +40,15 @@ export default async function SignInPage({
         <Link href="/" className="mb-8 flex items-center justify-center gap-2">
           <span
             aria-hidden
-            className="grid size-7 place-items-center rounded-md bg-accent font-mono text-sm font-bold text-ink"
+            className="grid size-7 place-items-center rounded-md bg-accent font-mono text-sm font-medium text-ink"
           >
             f
           </span>
-          <span className="text-base font-semibold tracking-tight text-fg">fastdiff</span>
+          <span className="text-base tracking-tight text-fg">fastdiff</span>
         </Link>
 
         <Surface className="p-6">
-          <h1 className="text-lg font-semibold tracking-tight text-fg">
+          <h1 className="text-lg tracking-tight text-fg">
             Sign in to the console
           </h1>
           <p className="mt-1 text-sm text-muted">

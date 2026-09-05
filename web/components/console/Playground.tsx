@@ -4,7 +4,17 @@ import { ImageIcon, Loader2, Play } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { EmptyState, StatusBadge, Surface, buttonClass } from "@/components/ui";
+import {
+  EmptyState,
+  Field,
+  Input,
+  Range,
+  Select,
+  StatusBadge,
+  Surface,
+  Textarea,
+  buttonClass,
+} from "@/components/ui";
 
 type Variant = {
   id: string;
@@ -113,40 +123,37 @@ export function Playground() {
     }
   }
 
+  const selected = variants?.find((variant) => variant.id === variantId);
   const busy = submitting || (job !== null && !SETTLED.includes(job.status));
 
   return (
     <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
       <form onSubmit={submit} className="space-y-4">
         <Surface className="space-y-4 p-4">
-          <div>
-            <label htmlFor="prompt" className="block text-sm text-muted">
-              Prompt
-            </label>
-            <textarea
-              id="prompt"
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              required
-              rows={3}
-              maxLength={2000}
-              className="mt-1.5 w-full resize-y rounded-lg border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none"
-            />
-          </div>
+          <Field label="Prompt">
+            {(control) => (
+              <Textarea
+                {...control}
+                value={prompt}
+                onChange={(event) => setPrompt(event.target.value)}
+                required
+                rows={3}
+                maxLength={2000}
+              />
+            )}
+          </Field>
 
-          <div>
-            <label htmlFor="variant" className="block text-sm text-muted">
-              Variant
-            </label>
-            {catalogError ? (
-              <p className="mt-1.5 text-sm text-bad">{catalogError}</p>
-            ) : (
-              <select
-                id="variant"
+          <Field
+            label="Variant"
+            error={catalogError}
+            hint={selected ? selected.blurb : undefined}
+          >
+            {(control) => (
+              <Select
+                {...control}
                 value={variantId}
                 onChange={(event) => setVariantId(event.target.value)}
                 disabled={!variants}
-                className="mt-1.5 w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-sm text-fg focus:border-accent focus:outline-none disabled:opacity-50"
               >
                 {variants ? (
                   variants.map((variant) => (
@@ -157,39 +164,37 @@ export function Playground() {
                 ) : (
                   <option>Loading…</option>
                 )}
-              </select>
+              </Select>
             )}
-          </div>
+          </Field>
 
-          <div>
-            <label htmlFor="steps" className="flex justify-between text-sm text-muted">
-              Steps
-              <span className="font-mono text-fg tabular-nums">{steps}</span>
-            </label>
-            <input
-              id="steps"
-              type="range"
-              min={1}
-              max={60}
-              value={steps}
-              onChange={(event) => setSteps(Number(event.target.value))}
-              className="mt-2 w-full accent-accent"
-            />
-          </div>
+          <Field
+            label="Steps"
+            aside={<span className="font-mono text-sm text-fg tabular-nums">{steps}</span>}
+          >
+            {(control) => (
+              <Range
+                {...control}
+                min={1}
+                max={60}
+                value={steps}
+                onChange={(event) => setSteps(Number(event.target.value))}
+              />
+            )}
+          </Field>
 
-          <div>
-            <label htmlFor="seed" className="block text-sm text-muted">
-              Seed <span className="text-faint">(0 picks one)</span>
-            </label>
-            <input
-              id="seed"
-              type="number"
-              min={0}
-              value={seed}
-              onChange={(event) => setSeed(Number(event.target.value))}
-              className="mt-1.5 w-full rounded-lg border border-line bg-ink-2 px-3 py-2 font-mono text-sm text-fg focus:border-accent focus:outline-none"
-            />
-          </div>
+          <Field label="Seed" hint="0 picks one for you">
+            {(control) => (
+              <Input
+                {...control}
+                type="number"
+                min={0}
+                value={seed}
+                onChange={(event) => setSeed(Number(event.target.value))}
+                className="font-mono"
+              />
+            )}
+          </Field>
 
           <button
             type="submit"

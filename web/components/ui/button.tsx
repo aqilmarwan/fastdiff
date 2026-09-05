@@ -108,7 +108,7 @@ export function IconButton({
 export function TextLink({ className = "", ...props }: ComponentProps<typeof Link>) {
   return (
     <Link
-      className={`rounded-sm text-accent underline underline-offset-4 transition hover:text-fg ${FOCUS_RING} ${className}`}
+      className={`rounded-md text-accent underline underline-offset-4 transition hover:text-fg ${FOCUS_RING} ${className}`}
       {...props}
     />
   );

@@ -145,7 +145,7 @@ export default function GettingStartedPage() {
           <CodeBlock label="shell" code={`export FASTDIFF_API_KEY="fd_live_..."`} />
           <p>
             Every request authenticates with{" "}
-            <code className="rounded bg-panel px-1.5 py-0.5 font-mono text-xs text-fg">
+            <code className="rounded-md bg-panel px-1.5 py-0.5 font-mono text-xs text-fg">
               Authorization: Bearer $FASTDIFF_API_KEY
             </code>
             . Keys are stored hashed, so a lost key is replaced rather than recovered.

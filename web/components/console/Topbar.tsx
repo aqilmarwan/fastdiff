@@ -34,11 +34,11 @@ export function Topbar({ user }: { user: { name?: string | null; email?: string 
           {/* Placeholder mark. Swap for real branding. */}
           <span
             aria-hidden
-            className="grid size-6 place-items-center rounded-md bg-accent font-mono text-xs font-bold text-ink"
+            className="grid size-6 place-items-center rounded-md bg-accent font-mono text-xs font-medium text-ink"
           >
             f
           </span>
-          <span className="text-sm font-semibold tracking-tight text-fg">fastdiff</span>
+          <span className="text-sm tracking-tight text-fg">fastdiff</span>
         </Link>
 
         <span className="hidden text-faint sm:inline" aria-hidden>
