@@ -32,7 +32,7 @@ const customCss = `
 
   --scalar-color-1: #e7ece9;
   --scalar-color-2: #92a19a;
-  --scalar-color-3: #5a655f;
+  --scalar-color-3: #7e8b84;
   --scalar-color-accent: #3ecf8e;
   --scalar-background-accent: #14805c26;
 

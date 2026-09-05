@@ -15,10 +15,15 @@
   --color-line: #ffffff10;
   --color-line-strong: #ffffff1f;
 
-  /* text */
+  /* text. Three weights, and all three clear WCAG AA (4.5:1) on every surface
+     they are used on -- ink, ink-2, panel, panel-2. `faint` is the constraint:
+     it is the de-emphasis colour, so it decides whether the quiet parts of the
+     UI are readable at all. At its old value it was 3.30:1 on ink and 2.94:1
+     under the `quiet` badge, i.e. below the threshold in the ~15 places it
+     appears. Do not darken it back for looks. */
   --color-fg: #e7ece9;
   --color-muted: #92a19a;
-  --color-faint: #5a655f;
+  --color-faint: #7e8b84;
 
   /* brand / generation accent */
   --color-accent: #3ecf8e;   /* emerald highlight */
