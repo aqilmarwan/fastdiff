@@ -26,7 +26,20 @@ function sourceFiles(dir: string, found: string[] = []): string[] {
 }
 
 const SOURCES = [...sourceFiles("app"), ...sourceFiles("components"), ...sourceFiles("lib")];
-const ALL_SOURCE = SOURCES.map(read).join("\n");
+
+/**
+ * Comments are prose, not markup.
+ *
+ * These checks look for a class name surrounded by quotes or whitespace, which
+ * a sentence satisfies just as well as a className does -- an explanation that
+ * happens to contain the word "card" or "surface" reads to the regex as a use
+ * of `.card`. Scanning code only is what makes the guard mean what it says, and
+ * it cuts the other way too: a class that survives only in a comment is dead.
+ */
+const stripComments = (source: string) =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+const ALL_SOURCE = SOURCES.map((file) => stripComments(read(file))).join("\n");
 
 describe("custom CSS classes", () => {
   const css = read("app/globals.css");
@@ -96,10 +109,6 @@ describe("tone maps use literal classes", () => {
   // Every component, not just the primitives: a tone map can live anywhere, and
   // this is cheap enough to run over all of them.
   const files = SOURCES.filter((f) => f.startsWith("components/"));
-
-  /** Comments quote the anti-pattern to explain it; only code should be scanned. */
-  const stripComments = (source: string) =>
-    source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
   it.each(files)("%s builds no class names by interpolation", (file) => {
     const source = stripComments(read(file));
