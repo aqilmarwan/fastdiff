@@ -126,7 +126,7 @@ function Step({
 
 export default function GettingStartedPage() {
   return (
-    <Container className="pb-section pt-24">
+    <Container className="pt-24">
       <h1 className="max-w-2xl text-4xl text-fg">Getting started</h1>
       <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
         Generate images from prompts with SDXL running as prebuilt TensorRT engines, and

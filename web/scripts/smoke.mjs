@@ -75,6 +75,17 @@ await section("public pages", async () => {
   check("/health reports the database", parsed.checks?.database === "ok", `database: ${parsed.checks?.database}`);
 });
 
+await section("every page has an exit", async () => {
+  // The closing CTA used to live only on the landing page, so a reader who
+  // finished the quickstart hit a dead end. Asserting it on a docs page is what
+  // proves it moved into the layout rather than being copied onto one more page.
+  for (const path of ["/", "/docs/getting-started"]) {
+    const body = text((await get(path)).body);
+    check(`${path} closes with the CTA`, body.includes("A key and one request"));
+    check(`${path} links the reference`, body.includes("API reference"));
+  }
+});
+
 await section("keyboard users can skip the header", async () => {
   // The link is sr-only until focused, so it is real markup rather than
   // something a rendering check would see -- assert on the markup, and on the

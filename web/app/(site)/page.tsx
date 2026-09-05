@@ -80,7 +80,7 @@ export default async function LandingPage() {
   const slowest = catalog?.reduce((a, b) => (b.stepsPerSec < a.stepsPerSec ? b : a));
 
   return (
-    <Container className="pb-section">
+    <Container>
       <section className="pt-24 sm:pt-36">
         <h1 className="max-w-3xl text-4xl text-fg sm:text-6xl">Inference you can measure</h1>
         <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
@@ -176,18 +176,6 @@ export default async function LandingPage() {
         </div>
       </Section>
 
-      <section className="pt-section">
-        <h2 className="text-2xl text-fg">A key and one request</h2>
-        <p className="mt-3 max-w-lg text-base leading-relaxed text-muted">
-          Sign in with GitHub or Google, create a key, and you are one curl away.
-        </p>
-        <div className="mt-8">
-          <LinkButton href="/signin" variant="primary" size="lg">
-            Start building
-            <ArrowRight size={16} aria-hidden />
-          </LinkButton>
-        </div>
-      </section>
     </Container>
   );
 }
