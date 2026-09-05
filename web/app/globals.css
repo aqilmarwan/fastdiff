@@ -47,10 +47,8 @@
      so it is a token rather than a per-size value. */
   --tracking-text: -0.02em;
   /* The exception: uppercase mono eyebrows/badges open up instead. */
-  --tracking-label: 0.08em;
 
   --leading-body: 1.6;   /* prose */
-  --leading-ui: 1.4;     /* dense UI rows */
   --leading-display: 1.05;
 
   /* Headings sit at 500, not 700. This is the single biggest reason their type
@@ -170,54 +168,4 @@
   }
 }
 
-@layer utilities {
-  .tabular {
-    font-variant-numeric: tabular-nums;
-    font-family: var(--font-mono);
-    letter-spacing: normal;
-  }
 
-  /* fal's eyebrow: small uppercase mono, opened up to 0.08em. At this size
-     uppercase letterforms collide without the extra tracking. */
-  .label-mono {
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: var(--tracking-label);
-    line-height: var(--leading-ui);
-  }
-}
-
-/* ---------------------------------------------------------------- keyframes */
-@keyframes shimmer {
-  100% { transform: translateX(100%); }
-}
-.animate-shimmer {
-  position: relative;
-  overflow: hidden;
-}
-.animate-shimmer::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, #ffffff12, transparent);
-  animation: shimmer 1.6s infinite;
-}
-
-@keyframes float-y {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
-}
-.animate-float { animation: float-y 6s ease-in-out infinite; }
-
-@keyframes spin-slow { to { transform: rotate(360deg); } }
-.animate-spin-slow { animation: spin-slow 8s linear infinite; }
-
-@keyframes pulse-ring {
-  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-accent) 50%, transparent); }
-  70% { box-shadow: 0 0 0 12px transparent; }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
-.animate-pulse-ring { animation: pulse-ring 2s ease-out infinite; }
