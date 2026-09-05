@@ -5,13 +5,13 @@ import { Suspense } from "react";
 
 import {
   EmptyState,
+  FOCUS_RING_INSET,
   LinkButton,
   ListSkeleton,
   PageHeader,
   ListRow,
   StatusBadge,
   Surface,
-  buttonClass,
 } from "@/components/ui";
 import { GENERATION_STATUSES } from "@/lib/api/schemas";
 import { precisionOf } from "@/lib/precision";
@@ -27,6 +27,37 @@ type Search = { status?: string; page?: string };
 
 function isStatus(value: string | undefined): value is Generation["status"] {
   return !!value && (GENERATION_STATUSES as readonly string[]).includes(value);
+}
+
+/**
+ * One filter option. The same underlined-tab shape as the console's main nav,
+ * so the two rows of tabs on this page read as the same kind of thing.
+ *
+ * It replaces six `buttonClass()` links with the selected one rendered
+ * `primary`: six filled emerald controls competing for attention with the list
+ * they filter, against the rule in components/ui/button.tsx that a surface gets
+ * one obvious next step and everything else is a link.
+ */
+function FilterTab({
+  href,
+  selected,
+  children,
+}: {
+  href: string;
+  selected: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={selected ? "page" : undefined}
+      className={`block whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition ${FOCUS_RING_INSET} ${
+        selected ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
+      }`}
+    >
+      {children}
+    </Link>
+  );
 }
 
 async function Results({ search }: { search: Search }) {
@@ -129,25 +160,27 @@ export default async function GenerationsPage({
     <>
       <PageHeader title="Generations" description="Every job you have queued, newest first." />
 
-      <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Filter by status">
-        <Link
-          href="/console/generations"
-          aria-current={active ? undefined : "true"}
-          className={buttonClass({ variant: active ? "secondary" : "primary" })}
-        >
-          All
-        </Link>
-        {GENERATION_STATUSES.map((status) => (
-          <Link
-            key={status}
-            href={`/console/generations?status=${status}`}
-            aria-current={active === status ? "true" : undefined}
-            className={buttonClass({ variant: active === status ? "primary" : "secondary" })}
-          >
-            {status}
-          </Link>
-        ))}
-      </div>
+      {/* A <nav> of links, not role="group" -- these navigate, they are not a
+          radio group, and assistive tech should treat them as what they are. */}
+      <nav aria-label="Filter by status" className="mb-4 border-b border-line">
+        <ul className="-mb-px flex gap-1 overflow-x-auto">
+          <li>
+            <FilterTab href="/console/generations" selected={!active}>
+              All
+            </FilterTab>
+          </li>
+          {GENERATION_STATUSES.map((status) => (
+            <li key={status}>
+              <FilterTab
+                href={`/console/generations?status=${status}`}
+                selected={active === status}
+              >
+                {status}
+              </FilterTab>
+            </li>
+          ))}
+        </ul>
+      </nav>
 
       <Suspense key={`${search.status}-${search.page}`} fallback={<ListSkeleton />}>
         <Results search={search} />
