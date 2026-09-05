@@ -65,22 +65,63 @@ export default async function LandingPage() {
   const slowest = catalog?.reduce((a, b) => (b.stepsPerSec < a.stepsPerSec ? b : a));
 
   return (
-    <Container>
-      <section className="pt-24 sm:pt-36">
-        <h1 className="max-w-3xl text-4xl text-fg sm:text-6xl">Inference you can measure</h1>
-        <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
-          SDXL on prebuilt TensorRT engines. Every response carries the latency
-          breakdown, throughput and peak VRAM measured around the real work.
-        </p>
+    <>
+      {/*
+        overflow-hidden is mandatory: the band is full-bleed and absolutely
+        positioned, and without it the page scrolls sideways at every width.
+        `relative` on the content wrapper is equally mandatory, or the h1 paints
+        underneath the band. Neither mistake throws -- they just look like
+        somebody else's bug.
 
-        <div className="mt-10 flex flex-wrap items-center gap-6">
-          <LinkButton href="/signin" variant="primary" size="lg">
-            Start building
-            <ArrowRight size={16} aria-hidden />
-          </LinkButton>
-          <TextLink href="/docs">Read the docs</TextLink>
-        </div>
+        No negative z-index here. .app-backdrop is already `fixed; z-index: -1`
+        in the body's stacking context, and competing with it means reasoning
+        about two stacking contexts at once. `absolute inset-0` on the band plus
+        `relative` on the content is one rule that cannot go wrong.
+
+        No offset for the nav either: .glass is sticky, so it occupies normal
+        flow and the band already begins below it.
+      */}
+      <section className="relative overflow-hidden">
+        <div aria-hidden className="hero-wafer" />
+        <Container>
+          <div className="relative pt-24 pb-4 sm:pt-36">
+            <h1 className="max-w-3xl text-4xl text-fg sm:text-6xl">
+              Inference you can measure
+            </h1>
+            <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
+              SDXL on prebuilt TensorRT engines. Every response carries the latency
+              breakdown, throughput and peak VRAM measured around the real work.
+            </p>
+
+            <div className="mt-10 flex flex-wrap items-center gap-6">
+              <LinkButton href="/signin" variant="primary" size="lg">
+                Start building
+                <ArrowRight size={16} aria-hidden />
+              </LinkButton>
+              <TextLink href="/docs">Read the docs</TextLink>
+            </div>
+
+            {/* The rest of the five-second read: three precisions, and the top
+                number they buy. Hidden when the catalog is unreachable, for the
+                same reason the engines table is. */}
+            {fastest ? (
+              <p className="mt-10 flex flex-wrap items-center gap-2 text-sm text-muted">
+                <PrecisionBadge precision="fp16" />
+                <PrecisionBadge precision="int8" />
+                <PrecisionBadge precision="fp8" />
+                <span className="ml-1">
+                  up to{" "}
+                  <span className="font-mono tabular-nums text-fg">
+                    {fastest.stepsPerSec.toFixed(1)} steps/s
+                  </span>
+                </span>
+              </p>
+            ) : null}
+          </div>
+        </Container>
       </section>
+
+      <Container>
 
       {/* Stacked, not a two-column grid. At 64rem each column got about 30rem,
           so both <pre> blocks scrolled sideways and the reader got two truncated
@@ -167,6 +208,7 @@ export default async function LandingPage() {
         </Section>
       ) : null}
 
-    </Container>
+      </Container>
+    </>
   );
 }

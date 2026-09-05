@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 
 import { Container } from "@/components/site/Container";
-import { LinkButton, TextLink } from "@/components/ui";
+import { FOCUS_RING, LinkButton, TextLink } from "@/components/ui";
 
 const LINKS = [
   { href: "/docs", label: "API reference" },
@@ -35,16 +35,30 @@ export function Footer() {
           </LinkButton>
         </div>
 
-        <nav
-          aria-label="Footer"
-          className="mt-16 flex flex-wrap gap-x-6 gap-y-2 border-t border-line pt-8 text-sm"
-        >
-          {LINKS.map(({ href, label }) => (
-            <TextLink key={href} href={href} className="no-underline hover:underline">
-              {label}
-            </TextLink>
-          ))}
-        </nav>
+        <div className="mt-16 flex flex-wrap items-center justify-between gap-6 border-t border-line pt-8">
+          <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            {LINKS.map(({ href, label }) => (
+              <TextLink key={href} href={href} className="no-underline hover:underline">
+                {label}
+              </TextLink>
+            ))}
+          </nav>
+
+          {/* Not decoration. The hero band derives from a Commons photograph
+              published CC BY 2.0 with AttributionRequired set, so this credit
+              is a licence condition. scripts/wafer.py has the provenance. */}
+          <p className="text-xs text-faint">
+            Wafer image by .RGB.,{" "}
+            <a
+              href="https://creativecommons.org/licenses/by/2.0"
+              rel="license noopener noreferrer"
+              target="_blank"
+              className={`rounded-sm underline underline-offset-4 hover:text-muted ${FOCUS_RING}`}
+            >
+              CC BY 2.0
+            </a>
+          </p>
+        </div>
       </Container>
     </footer>
   );

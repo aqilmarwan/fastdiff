@@ -63,7 +63,17 @@ describe("custom CSS classes", () => {
 
   // Used but undefined: the failure mode of deleting a class during the restyle.
   it("every custom class referenced in source is declared", () => {
-    const custom = ["surface", "surface-hover", "glass", "app-backdrop", "card", "btn-glow", "text-grad"];
+    const custom = [
+      "surface",
+      "surface-hover",
+      "glass",
+      "app-backdrop",
+      "hero-wafer",
+      // Deleted during the restyle. Named here so they cannot quietly return.
+      "card",
+      "btn-glow",
+      "text-grad",
+    ];
     const referenced = custom.filter((name) =>
       new RegExp(`["'\`\\s]${name}[\\s"'\`]`).test(ALL_SOURCE),
     );

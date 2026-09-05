@@ -83,6 +83,9 @@ await section("every page has an exit", async () => {
     const body = text((await get(path)).body);
     check(`${path} closes with the CTA`, body.includes("A key and one request"));
     check(`${path} links the reference`, body.includes("API reference"));
+    // CC BY 2.0 with AttributionRequired set: the credit is a licence condition,
+    // so losing it silently is a licensing problem, not a cosmetic one.
+    check(`${path} credits the wafer image`, body.includes("CC BY 2.0"));
   }
 });
 
@@ -108,7 +111,8 @@ await section("design system compiled", async () => {
 
   const css = (await get(href)).body;
   for (const needle of ["--color-fp16", "--color-int8", "--color-fp8", "text-fp16", "bg-fp16",
-                        "--container-site", "max-w-site", "--spacing-section", "pt-section"]) {
+                        "--container-site", "max-w-site", "--spacing-section", "pt-section",
+                        "hero-wafer", "image-rendering", "-webkit-mask-image"]) {
     check(`css emits ${needle}`, css.includes(needle));
   }
   // Deleted classes must not creep back in.
