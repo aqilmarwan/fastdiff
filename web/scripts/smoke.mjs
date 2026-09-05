@@ -54,7 +54,7 @@ async function section(title, fn) {
 
 await section("public pages", async () => {
   for (const [path, needle] of [
-    ["/", "Image generation API"],
+    ["/", "Inference you can measure"],
     ["/docs/getting-started", "Getting started"],
     ["/signin", "Sign in to the console"],
   ]) {
@@ -85,11 +85,13 @@ await section("design system compiled", async () => {
   if (!href) return;
 
   const css = (await get(href)).body;
-  for (const needle of ["--color-fp16", "--color-int8", "--color-fp8", "text-fp16", "bg-fp16"]) {
+  for (const needle of ["--color-fp16", "--color-int8", "--color-fp8", "text-fp16", "bg-fp16",
+                        "--container-site", "max-w-site", "--spacing-section", "pt-section"]) {
     check(`css emits ${needle}`, css.includes(needle));
   }
   // Deleted classes must not creep back in.
-  for (const gone of ["label-mono", "animate-shimmer", "animate-float", "animate-pulse-ring"]) {
+  for (const gone of ["label-mono", "animate-shimmer", "animate-float", "animate-pulse-ring",
+                      "btn-glow", "text-grad"]) {
     check(`css dropped .${gone}`, !css.includes(gone));
   }
 });

@@ -20,9 +20,8 @@
   --color-muted: #92a19a;
   --color-faint: #5a655f;
 
-  /* brand / generation accent — dark green */
+  /* brand / generation accent */
   --color-accent: #3ecf8e;   /* emerald highlight */
-  --color-accent-2: #14805c; /* deep green — gradient & glow depth */
 
   /* precision palette (the headline) — analogous green scale, still distinct */
   --color-fp16: #2dd4bf; /* teal  — full quality, slowest */
@@ -50,6 +49,11 @@
 
   --leading-body: 1.6;   /* prose */
   --leading-display: 1.05;
+
+  /* Space between major sections. The reference separates by whitespace rather
+     than frames, so this is the load-bearing value of the whole site layout. */
+  --spacing-section: 7.5rem;
+  --container-site: 64rem;
 
   /* Headings sit at 500, not 700. This is the single biggest reason their type
      reads calm rather than shouty, and it only works with a real 500 weight. */
@@ -102,38 +106,25 @@
 
 @layer components {
   /* ambient page backdrop: faint grid + two brand glows */
+  /* One faint wash, nothing more. The grid overlay and second glow that used to
+     live here were decoration competing with the content for attention. */
   .app-backdrop {
     position: fixed;
     inset: 0;
     z-index: -1;
     background:
-      radial-gradient(60rem 40rem at 12% -8%, color-mix(in oklab, var(--color-accent) 11%, transparent), transparent 60%),
-      radial-gradient(50rem 36rem at 92% 4%, color-mix(in oklab, var(--color-accent-2) 9%, transparent), transparent 55%),
+      radial-gradient(70rem 45rem at 50% -15%, color-mix(in oklab, var(--color-accent) 7%, transparent), transparent 65%),
       var(--color-ink);
   }
-  .app-backdrop::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(to right, #ffffff08 1px, transparent 1px),
-      linear-gradient(to bottom, #ffffff08 1px, transparent 1px);
-    background-size: 44px 44px;
-    mask-image: radial-gradient(circle at 50% 0%, black, transparent 78%);
-    opacity: 0.6;
-  }
 
+  /* Sticky header. A hairline beneath, not a border box around -- a full border
+     on a full-width sticky bar draws a rectangle nobody asked for. */
   .glass {
-    background: linear-gradient(180deg, #ffffff0a, #ffffff04);
-    border: 1px solid var(--color-line);
+    background: color-mix(in oklab, var(--color-ink) 72%, transparent);
+    border-bottom: 1px solid var(--color-line);
     backdrop-filter: blur(12px);
   }
 
-  .card {
-    background: linear-gradient(180deg, color-mix(in oklab, var(--color-panel) 92%, #fff 2%), var(--color-panel));
-    border: 1px solid var(--color-line);
-    border-radius: 1.25rem;
-  }
 
   /* Console surface. Flat and quiet on purpose: `.card` above is marketing
      chrome, and its gradient and 20px radius read as decoration when it is
@@ -148,24 +139,7 @@
     background: var(--color-panel-2);
   }
 
-  .text-grad {
-    background: linear-gradient(100deg, var(--color-accent-2), var(--color-accent));
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
 
-  .btn-glow {
-    background: linear-gradient(100deg, var(--color-accent-2), var(--color-accent));
-    box-shadow:
-      0 0 0 1px #ffffff18 inset,
-      0 10px 40px -12px color-mix(in oklab, var(--color-accent) 75%, transparent);
-  }
-  .btn-glow:hover:not(:disabled) {
-    box-shadow:
-      0 0 0 1px #ffffff28 inset,
-      0 14px 48px -10px color-mix(in oklab, var(--color-accent) 65%, transparent);
-  }
 }
 
 

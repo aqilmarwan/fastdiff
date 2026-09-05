@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Cpu } from "lucide-react";
 
 import { LinkButton } from "@/components/ui";
 import { cn } from "@/lib/utils";
@@ -18,14 +17,15 @@ export function Nav() {
 
   return (
     <header className="sticky top-0 z-50 glass">
-      <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-4 px-5">
-        <Link href="/" className="flex items-center gap-2.5">
-          <span className="grid h-7 w-7 place-items-center rounded-lg btn-glow text-ink">
-            <Cpu className="h-4 w-4" strokeWidth={2.5} />
+      <div className="mx-auto flex h-14 max-w-site items-center gap-4 px-6">
+        <Link href="/" className="flex items-center gap-2.5 text-base text-fg">
+          <span
+            aria-hidden
+            className="grid size-6 place-items-center rounded-md bg-accent font-mono text-xs font-medium text-ink"
+          >
+            f
           </span>
-          <span className="text-[15px] font-semibold tracking-tight">
-            Fast<span className="text-grad">Diff</span>
-          </span>
+          fastdiff
         </Link>
 
         <nav className="ml-2 hidden items-center gap-1 sm:flex">
