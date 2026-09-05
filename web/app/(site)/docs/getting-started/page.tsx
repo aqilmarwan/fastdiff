@@ -113,15 +113,10 @@ function Step({
   children: React.ReactNode;
 }) {
   return (
-    <section className="border-t border-line pt-8">
-      <h2 className="flex items-center gap-3 text-lg font-medium text-fg">
-        <span
-          className="grid size-7 shrink-0 place-items-center rounded-full border border-accent/40 bg-accent/10 font-mono text-sm text-accent"
-          aria-hidden
-        >
-          {n}
-        </span>
-        {title}
+    <section>
+      <h2 className="border-b border-line pb-4 text-sm text-muted">
+        <span className="font-mono text-faint">{n}</span>
+        <span className="pl-3 text-fg">{title}</span>
       </h2>
       <div className="mt-4 space-y-4 text-sm leading-relaxed text-muted">{children}</div>
     </section>
@@ -130,20 +125,15 @@ function Step({
 
 export default function GettingStartedPage() {
   return (
-    <main className="mx-auto max-w-3xl px-6 py-16">
-      <p className="font-mono text-xs uppercase tracking-widest text-accent">
-        fastdiff API
-      </p>
-      <h1 className="mt-3 text-3xl font-medium text-fg">
-        Getting started
-      </h1>
-      <p className="mt-4 text-base leading-relaxed text-muted">
+    <div className="mx-auto max-w-site px-6 pb-section pt-24">
+      <h1 className="max-w-2xl text-4xl text-fg">Getting started</h1>
+      <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
         Generate images from prompts with SDXL running as prebuilt TensorRT engines, and
         get back the server-measured timings behind every run. Three steps: create a key,
         queue a generation, poll it.
       </p>
 
-      <div className="mt-12 space-y-12">
+      <div className="mt-20 space-y-20">
         <Step n={1} title="Create an API key">
           <p>
             Keys are created from the console at{" "}
@@ -227,7 +217,7 @@ export default function GettingStartedPage() {
         </Step>
       </div>
 
-      <div className="mt-16 flex flex-wrap gap-3 border-t border-line pt-8">
+      <div className="mt-section flex flex-wrap items-center gap-6">
         <LinkButton href="/docs" variant="primary">
           Full API reference
         </LinkButton>
@@ -235,6 +225,6 @@ export default function GettingStartedPage() {
           Open the console
         </TextLink>
       </div>
-    </main>
+    </div>
   );
 }
