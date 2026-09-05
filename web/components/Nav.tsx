@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { Container } from "@/components/site/Container";
 import { LinkButton } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
@@ -17,7 +18,7 @@ export function Nav() {
 
   return (
     <header className="sticky top-0 z-50 glass">
-      <div className="mx-auto flex h-14 max-w-site items-center gap-4 px-6">
+      <Container className="flex h-14 items-center gap-4">
         <Link href="/" className="flex items-center gap-2.5 text-base text-fg">
           <span
             aria-hidden
@@ -55,7 +56,7 @@ export function Nav() {
             Get an API key
           </LinkButton>
         </div>
-      </div>
+      </Container>
     </header>
   );
 }

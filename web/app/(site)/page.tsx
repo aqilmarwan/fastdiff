@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
+import { Container } from "@/components/site/Container";
 import { LinkButton, PrecisionBadge, TextLink } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
 
@@ -79,7 +80,7 @@ export default async function LandingPage() {
   const slowest = catalog?.reduce((a, b) => (b.stepsPerSec < a.stepsPerSec ? b : a));
 
   return (
-    <div className="mx-auto max-w-site px-6 pb-section">
+    <Container className="pb-section">
       <section className="pt-24 sm:pt-36">
         <h1 className="max-w-3xl text-4xl text-fg sm:text-6xl">Inference you can measure</h1>
         <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
@@ -187,6 +188,6 @@ export default async function LandingPage() {
           </LinkButton>
         </div>
       </section>
-    </div>
+    </Container>
   );
 }
