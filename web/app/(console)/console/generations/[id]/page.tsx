@@ -58,10 +58,15 @@ export default async function GenerationDetailPage({
         <div>
           {row.status === "succeeded" && row.imageUrl ? (
             /* A base64 data URL, so there is nothing for the optimizer to fetch. */
+            /* alt="" on purpose. The prompt is the only description this image
+               has, and it is already the <h1> directly above -- repeating it
+               here makes a screen reader announce the same unbounded free text
+               twice in a row. An image whose description is adjacent in the
+               text is decorative in the accessibility sense. */
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={row.imageUrl}
-              alt={row.prompt}
+              alt=""
               className="w-full rounded-lg border border-line"
             />
           ) : row.status === "failed" ? (

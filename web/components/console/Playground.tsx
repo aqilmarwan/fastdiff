@@ -247,8 +247,11 @@ export function Playground() {
 
             {job.status === "succeeded" && job.imageUrl ? (
               /* Base64 data URL, so there is nothing for the optimizer to fetch. */
+              /* alt="" for the same reason as the generation detail page: the
+                 prompt is right there in the textarea that produced it, so
+                 echoing it into alt announces the same text twice. */
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={job.imageUrl} alt={prompt} className="w-full" />
+              <img src={job.imageUrl} alt="" className="w-full" />
             ) : job.status === "failed" ? (
               <p className="p-6 text-sm text-bad">{job.error ?? "The backend did not say why."}</p>
             ) : (
