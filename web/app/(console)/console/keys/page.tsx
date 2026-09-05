@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 
 import { KeyManager } from "@/components/console/KeyManager";
-import { PageHeader } from "@/components/ui";
 import { serializeKey } from "@/lib/api/serialize";
 import { requireActor } from "@/lib/console/session";
 import { listKeys } from "@/lib/repo/keys";
@@ -12,13 +11,7 @@ export default async function KeysPage() {
   const actor = await requireActor();
   const keys = await listKeys(actor);
 
-  return (
-    <>
-      <PageHeader
-        title="API keys"
-        description="Keys authenticate requests to /v1. Secrets are stored hashed and shown only once."
-      />
-      <KeyManager keys={keys.map(serializeKey)} />
-    </>
-  );
+  /* KeyManager renders the page header too: its action opens the create dialog,
+     which is client state this server component cannot hold. */
+  return <KeyManager keys={keys.map(serializeKey)} />;
 }

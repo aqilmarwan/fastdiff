@@ -7,6 +7,7 @@ import {
   EmptyState,
   Field,
   Input,
+  Metric,
   Range,
   Select,
   StatusBadge,
@@ -269,17 +270,14 @@ export function Playground() {
             )}
 
             {job.metrics ? (
-              <dl className="grid grid-cols-2 gap-x-6 border-t border-line p-4 text-sm sm:grid-cols-4">
+              <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-line p-4 sm:grid-cols-4">
                 {[
                   ["Total", `${(job.metrics.latencyMs.total / 1000).toFixed(2)}s`],
                   ["Denoise", `${(job.metrics.latencyMs.denoise / 1000).toFixed(2)}s`],
                   ["Throughput", `${job.metrics.throughputStepsPerSec.toFixed(1)}/s`],
                   ["Peak VRAM", `${job.metrics.vramPeakGB.toFixed(1)} GB`],
                 ].map(([label, value]) => (
-                  <div key={label}>
-                    <dt className="text-xs text-faint">{label}</dt>
-                    <dd className="font-mono text-fg tabular-nums">{value}</dd>
-                  </div>
+                  <Metric key={label} size="sm" label={label} value={value} />
                 ))}
               </dl>
             ) : null}

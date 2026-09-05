@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 
 import { linkProviderAction, signOutAction } from "@/app/(console)/actions";
 import { ProviderIcon } from "@/components/console/ProviderIcon";
-import { Alert, Badge, PageHeader, Row, Surface, buttonClass } from "@/components/ui";
+import { Alert, Badge, Button, PageHeader, Panel, Row } from "@/components/ui";
 import { limits } from "@/lib/api/ratelimit";
 import { auth } from "@/lib/auth";
 import { signInErrorMessage } from "@/lib/auth/errors";
@@ -34,28 +34,24 @@ export default async function SettingsPage({
       <div className="max-w-2xl space-y-6">
         {message ? <Alert>{message}</Alert> : null}
 
-        <Surface className="p-4">
-          <h2 className="mb-1 text-sm font-medium text-fg">Account</h2>
-          <p className="mb-2 text-xs text-faint">
-            Comes from whichever provider you signed in with. Change your name or avatar
-            there and it follows here.
-          </p>
+        <Panel
+          title="Account"
+          hint="Comes from whichever provider you signed in with. Change your name or avatar there and it follows here."
+        >
           <dl className="divide-y divide-line">
-            <Row label="Name" value={user?.name ?? "—"} />
-            <Row label="Email" value={user?.email ?? "—"} />
+            <Row label="Name" value={user?.name ?? "-"} />
+            <Row label="Email" value={user?.email ?? "-"} />
             <Row
               label="User ID"
               value={<code className="font-mono text-xs text-muted">{user?.id}</code>}
             />
           </dl>
-        </Surface>
+        </Panel>
 
-        <Surface className="p-4">
-          <h2 className="mb-1 text-sm font-medium text-fg">Sign-in methods</h2>
-          <p className="mb-3 text-xs text-faint">
-            Connect a second provider to sign in either way. Both stay tied to this one
-            account, so your keys and generations do not change.
-          </p>
+        <Panel
+          title="Sign-in methods"
+          hint="Connect a second provider to sign in either way. Both stay tied to this one account, so your keys and generations do not change."
+        >
           <ul className="divide-y divide-line">
             {PROVIDERS.map((provider) => (
               <li key={provider} className="flex items-center gap-3 py-3">
@@ -69,21 +65,18 @@ export default async function SettingsPage({
                 ) : (
                   <form action={linkProviderAction}>
                     <input type="hidden" name="provider" value={provider} />
-                    <button type="submit" className={buttonClass()}>
-                      Connect
-                    </button>
+                    <Button type="submit">Connect</Button>
                   </form>
                 )}
               </li>
             ))}
           </ul>
-        </Surface>
+        </Panel>
 
-        <Surface className="p-4">
-          <h2 className="mb-1 text-sm font-medium text-fg">Limits</h2>
-          <p className="mb-2 text-xs text-faint">
-            Rate limits shape bursts. The monthly quota is what bounds GPU spend.
-          </p>
+        <Panel
+          title="Limits"
+          hint="Rate limits shape bursts. The monthly quota is what bounds GPU spend."
+        >
           <dl className="divide-y divide-line">
             <Row label="Rate limit" value={`${limits.perMinute()} requests / minute / key`} />
             <Row
@@ -91,20 +84,16 @@ export default async function SettingsPage({
               value={`${limits.monthlyQuota().toLocaleString()} generations`}
             />
           </dl>
-        </Surface>
+        </Panel>
 
-        <Surface className="p-4">
-          <h2 className="text-sm font-medium text-fg">Session</h2>
-          <p className="mt-1 text-xs text-faint">
-            Sessions are stored server-side, so signing out ends this session everywhere it
-            is active.
-          </p>
-          <form action={signOutAction} className="mt-4">
-            <button type="submit" className={buttonClass()}>
-              Sign out
-            </button>
+        <Panel
+          title="Session"
+          hint="Sessions are stored server-side, so signing out ends this session everywhere it is active."
+        >
+          <form action={signOutAction}>
+            <Button type="submit">Sign out</Button>
           </form>
-        </Surface>
+        </Panel>
       </div>
     </>
   );

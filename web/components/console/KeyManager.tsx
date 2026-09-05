@@ -5,7 +5,17 @@ import { Check, Copy, KeyRound, Plus, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Alert, EmptyState, Field, IconButton, Input, Surface, buttonClass } from "@/components/ui";
+import {
+  Alert,
+  Button,
+  EmptyState,
+  Field,
+  IconButton,
+  Input,
+  PageHeader,
+  Surface,
+  buttonClass,
+} from "@/components/ui";
 
 export type KeyRow = {
   id: string;
@@ -93,12 +103,20 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
 
   return (
     <>
-      <div className="mb-4 flex justify-end">
-        <button type="button" className={buttonClass({ variant: "primary" })} onClick={() => setOpen(true)}>
-          <Plus size={15} aria-hidden />
-          Create API key
-        </button>
-      </div>
+      {/* The header lives here rather than in the page because its action opens
+          this component's dialog. Every console page then has exactly one action
+          position -- PageHeader's slot -- instead of a second right-aligned row
+          floating above the content. */}
+      <PageHeader
+        title="API keys"
+        description="Keys authenticate requests to /v1. Secrets are stored hashed and shown only once."
+        action={
+          <Button variant="primary" onClick={() => setOpen(true)}>
+            <Plus size={15} aria-hidden />
+            Create API key
+          </Button>
+        }
+      />
 
       {error && !open ? (
         <Alert className="mb-4">{error}</Alert>
@@ -110,9 +128,9 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
           title="No API keys yet"
           description="Create a key to call the API. The secret is shown once, at creation, and cannot be recovered afterwards."
           action={
-            <button type="button" className={buttonClass({ variant: "primary" })} onClick={() => setOpen(true)}>
+            <Button variant="primary" onClick={() => setOpen(true)}>
               Create your first key
-            </button>
+            </Button>
           }
         />
       ) : (

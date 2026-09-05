@@ -7,8 +7,8 @@ import {
   LinkButton,
   ListSkeleton,
   PageHeader,
+  Panel,
   StatTile,
-  Surface,
 } from "@/components/ui";
 import { limits } from "@/lib/api/ratelimit";
 import { requireActor } from "@/lib/console/session";
@@ -24,9 +24,8 @@ function Bars({ data }: { data: { day: string; requests: number; errors: number 
   const peak = Math.max(...data.map((d) => d.requests), 1);
 
   return (
-    <Surface className="p-4">
-      <h2 className="text-sm font-medium text-fg">Requests per day</h2>
-      <ul className="mt-4 flex h-32 items-end gap-1">
+    <Panel title="Requests per day">
+      <ul className="mt-1 flex h-32 items-end gap-1">
         {data.map((point) => (
           <li key={point.day} className="group relative flex-1">
             <div
@@ -45,7 +44,7 @@ function Bars({ data }: { data: { day: string; requests: number; errors: number 
           </li>
         ))}
       </ul>
-    </Surface>
+    </Panel>
   );
 }
 
@@ -105,10 +104,7 @@ async function UsageBody() {
 
       {summary.byDay.length > 0 ? <Bars data={summary.byDay} /> : null}
 
-      <Surface>
-        <h2 className="border-b border-line px-4 py-3 text-sm font-medium text-fg">
-          Recent requests
-        </h2>
+      <Panel title="Recent requests" flush>
         <ul className="divide-y divide-line">
           {summary.recent.map((event, index) => (
             <li key={index} className="flex items-center gap-4 px-4 py-2.5 font-mono text-xs">
@@ -128,7 +124,7 @@ async function UsageBody() {
             </li>
           ))}
         </ul>
-      </Surface>
+      </Panel>
     </div>
   );
 }

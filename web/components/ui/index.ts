@@ -29,7 +29,7 @@ export {
   controlClass,
   type ControlProps,
 } from "./field";
-export { PageHeader, Surface, surfaceClass } from "./layout";
+export { PageHeader, Panel, Surface, surfaceClass } from "./layout";
 export {
   Alert,
   EmptyState,
