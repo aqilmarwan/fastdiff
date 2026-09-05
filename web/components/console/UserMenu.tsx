@@ -17,14 +17,23 @@ type Props = {
  * and outside-click dismissal, and the aria wiring are all things that are easy
  * to get subtly wrong and tedious to test.
  *
- * The items carry both `data-highlighted` colours and the shared focus ring,
- * and the two are not redundant. Radix sets `data-highlighted` on pointer hover
- * as well as keyboard traversal, so on its own it is a hover style doing double
- * duty as a focus indicator -- which is why these items used to say
- * `outline-none` and show a keyboard user nothing but a background tint. The
- * ring is `focus-visible:`, never bare `focus:`: Radix moves real DOM focus via
- * its roving tabindex, so a bare `focus:` ring would light up under the mouse
- * too. Ring for keyboard, tint for both.
+ * These items used to carry `outline-none` and signal focus with nothing but a
+ * `data-highlighted` background tint -- panel to panel-2, which is 1.05:1. That
+ * is not a focus indicator; it is invisible.
+ *
+ * They now carry the shared ring, and it does show under the mouse as well as
+ * the keyboard. That is measured, not assumed: Radix's roving tabindex moves
+ * *real DOM focus* to the item you hover, and Chrome matches `:focus-visible`
+ * on it, so `focus-visible:` does not filter the pointer out here the way it
+ * does on an ordinary button.
+ *
+ * Keeping it anyway is deliberate. WCAG 1.4.11 wants a state indicator at 3:1
+ * against what surrounds it, and on a near-black menu no background tint gets
+ * there: accent at 30% reaches 1.89:1, and even a mid-grey #38403d only 1.76:1.
+ * You would need something light enough to read as "selected" rather than
+ * "hovered". The ring is the only compliant option on this surface, so a hover
+ * that looks a little emphatic is the cost of a focus state keyboard users can
+ * actually see.
  *
  * FOCUS_RING_INSET rather than FOCUS_RING because Content is `overflow-hidden`
  * and would clip a positive outline offset on the first and last item.
