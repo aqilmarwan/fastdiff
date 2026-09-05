@@ -143,8 +143,37 @@
     border-color: var(--color-line-strong);
     background: var(--color-panel-2);
   }
+}
 
+/* Motion is decoration here -- a spinner that spins, a skeleton that breathes, a
+   150ms colour fade on hover. None of it carries meaning, so under a reduced
+   motion preference all of it goes.
 
+   One global block rather than `motion-reduce:` on each component. There are
+   seven animated sites and thirteen files carrying `transition`, so the
+   per-component route means fattening every primitive's class string with
+   nothing to stop the next one forgetting: no lint rule enforces it, and the
+   class-literal test checks spelling, not semantics. It also reaches two places
+   a utility cannot -- the inline `style` bar heights in the usage chart, and the
+   animations Radix injects into its own portals.
+
+   Deliberately outside `@layer components`: tests/design-system.test.ts harvests
+   two-space-indented selectors from that layer as "declared classes".
+
+   `0.01ms`, never `animation: none`. Radix waits on `animationend` before it
+   unmounts a portal, so `none` means the event never fires and the dialog or
+   menu stays mounted forever. Both terminal keyframes are already harmless --
+   `pulse` ends at opacity 1 and `spin` at 360deg -- so skeletons and spinners
+   settle as static placeholders rather than needing carve-outs. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 
