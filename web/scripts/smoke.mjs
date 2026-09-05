@@ -75,6 +75,17 @@ await section("public pages", async () => {
   check("/health reports the database", parsed.checks?.database === "ok", `database: ${parsed.checks?.database}`);
 });
 
+await section("keyboard users can skip the header", async () => {
+  // The link is sr-only until focused, so it is real markup rather than
+  // something a rendering check would see -- assert on the markup, and on the
+  // target existing, since a skip link pointing at nothing is worse than none.
+  for (const path of ["/", "/docs/getting-started"]) {
+    const body = (await get(path)).body;
+    check(`${path} offers Skip to content`, text(body).includes("Skip to content"));
+    check(`${path} has the #main it points at`, /id="main"/.test(body));
+  }
+});
+
 await section("design system compiled", async () => {
   // Tailwind v4 emits nothing for a utility it cannot resolve -- no error, no
   // warning, just an unstyled element. Every other check here would still pass.
