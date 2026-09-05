@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 
 import { signInAction } from "@/app/(console)/actions";
 import { ProviderIcon } from "@/components/console/ProviderIcon";
-import { buttonStyles } from "@/components/console/ui";
+import { Alert, Surface, buttonClass } from "@/components/ui";
 import { auth } from "@/lib/auth";
 import { safeCallbackUrl } from "@/lib/auth/callback-url";
 import { signInErrorMessage } from "@/lib/auth/errors";
@@ -47,7 +47,7 @@ export default async function SignInPage({
           <span className="text-base font-semibold tracking-tight text-fg">fastdiff</span>
         </Link>
 
-        <div className="surface p-6">
+        <Surface className="p-6">
           <h1 className="text-lg font-semibold tracking-tight text-fg">
             Sign in to the console
           </h1>
@@ -56,12 +56,7 @@ export default async function SignInPage({
           </p>
 
           {message ? (
-            <p
-              role="alert"
-              className="mt-4 rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-sm text-bad"
-            >
-              {message}
-            </p>
+            <Alert className="mt-4">{message}</Alert>
           ) : null}
 
           <div className="mt-6 space-y-2">
@@ -69,7 +64,7 @@ export default async function SignInPage({
               <form key={provider} action={signInAction}>
                 <input type="hidden" name="provider" value={provider} />
                 <input type="hidden" name="callbackUrl" value={target} />
-                <button type="submit" className={`${buttonStyles.secondary} w-full`}>
+                <button type="submit" className={buttonClass({ block: true })}>
                   <ProviderIcon provider={provider} />
                   Continue with {PROVIDER_LABELS[provider]}
                 </button>
@@ -82,7 +77,7 @@ export default async function SignInPage({
             avatar, nothing else. One account per email address: if you already signed up
             with one provider, use that one and connect the other from Settings.
           </p>
-        </div>
+        </Surface>
 
         <p className="mt-6 text-center text-sm text-muted">
           Just looking?{" "}

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { KeyManager } from "@/components/console/KeyManager";
-import { PageHeader } from "@/components/console/ui";
+import { PageHeader } from "@/components/ui";
 import { serializeKey } from "@/lib/api/serialize";
 import { requireActor } from "@/lib/console/session";
 import { listKeys } from "@/lib/repo/keys";

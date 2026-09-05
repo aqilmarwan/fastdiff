@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { ArrowRight, Boxes, Gauge, Timer } from "lucide-react";
-import Link from "next/link";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
+import { LinkButton, PrecisionBadge, TextLink } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
 
 export const metadata: Metadata = {
@@ -89,25 +89,13 @@ export default async function LandingPage() {
         </p>
 
         <div className="mt-8 flex flex-wrap gap-3">
-          <Link
-            href="/signin"
-            className="inline-flex items-center gap-2 rounded-lg btn-glow px-5 py-2.5 text-sm font-medium text-ink"
-          >
+          <LinkButton href="/signin" variant="primary" size="lg">
             Get an API key
             <ArrowRight size={15} aria-hidden />
-          </Link>
-          <Link
-            href="/docs"
-            className="inline-flex items-center rounded-lg border border-line px-5 py-2.5 text-sm font-medium text-fg transition hover:border-line-strong"
-          >
+          </LinkButton>
+          <TextLink href="/docs" className="self-center">
             Read the docs
-          </Link>
-          <Link
-            href="/console/playground"
-            className="inline-flex items-center rounded-lg px-5 py-2.5 text-sm font-medium text-muted transition hover:text-fg"
-          >
-            Try it in the console
-          </Link>
+          </TextLink>
         </div>
       </section>
 
@@ -125,12 +113,7 @@ export default async function LandingPage() {
       <p className="mt-4 text-sm text-muted">
         Generation is asynchronous: <code className="font-mono text-xs">POST</code> returns
         a queued job, then you poll it.{" "}
-        <Link
-          href="/docs/getting-started"
-          className="text-accent underline underline-offset-4 hover:text-fg"
-        >
-          Full quickstart
-        </Link>{" "}
+        <TextLink href="/docs/getting-started">Full quickstart</TextLink>{" "}
         has JavaScript and Python.
       </p>
 
@@ -174,7 +157,9 @@ export default async function LandingPage() {
                 {catalog.map((variant) => (
                   <tr key={variant.id}>
                     <td className="py-3 pr-4 font-mono text-xs text-fg">{variant.id}</td>
-                    <td className="py-3 pr-4 text-muted">{variant.precision}</td>
+                    <td className="py-3 pr-4">
+                      <PrecisionBadge precision={variant.precision} />
+                    </td>
                     <td className="py-3 pr-4 text-right font-mono text-xs text-muted tabular-nums">
                       {variant.stepsPerSec.toFixed(1)} steps/s
                     </td>
@@ -202,13 +187,10 @@ export default async function LandingPage() {
             Sign in with GitHub, create a key, and you are one curl away.
           </p>
         </div>
-        <Link
-          href="/signin"
-          className="inline-flex items-center gap-2 rounded-lg btn-glow px-5 py-2.5 text-sm font-medium text-ink"
-        >
+        <LinkButton href="/signin" variant="primary" size="lg">
           Get an API key
           <ArrowRight size={15} aria-hidden />
-        </Link>
+        </LinkButton>
       </section>
     </div>
   );

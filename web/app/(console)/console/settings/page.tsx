@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 
 import { linkProviderAction, signOutAction } from "@/app/(console)/actions";
 import { ProviderIcon } from "@/components/console/ProviderIcon";
-import { PageHeader, Surface, buttonStyles } from "@/components/console/ui";
+import { Alert, Badge, PageHeader, Row, Surface, buttonClass } from "@/components/ui";
 import { limits } from "@/lib/api/ratelimit";
 import { auth } from "@/lib/auth";
 import { signInErrorMessage } from "@/lib/auth/errors";
@@ -12,15 +12,6 @@ import { requireActor } from "@/lib/console/session";
 import { listConnections } from "@/lib/repo/accounts";
 
 export const metadata: Metadata = { title: "Settings · fastdiff console" };
-
-function Row({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
-      <dt className="text-muted">{label}</dt>
-      <dd className="text-fg">{value}</dd>
-    </div>
-  );
-}
 
 export default async function SettingsPage({
   searchParams,
@@ -41,14 +32,7 @@ export default async function SettingsPage({
       <PageHeader title="Settings" description="Your account and the limits applied to it." />
 
       <div className="max-w-2xl space-y-6">
-        {message ? (
-          <p
-            role="alert"
-            className="rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-sm text-bad"
-          >
-            {message}
-          </p>
-        ) : null}
+        {message ? <Alert>{message}</Alert> : null}
 
         <Surface className="p-4">
           <h2 className="mb-1 text-sm font-medium text-fg">Account</h2>
@@ -78,14 +62,14 @@ export default async function SettingsPage({
                 <ProviderIcon provider={provider} />
                 <span className="flex-1 text-sm text-fg">{PROVIDER_LABELS[provider]}</span>
                 {connected.has(provider) ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-good/30 bg-good/10 px-2.5 py-0.5 text-xs text-good">
+                  <Badge tone="good" mono={false}>
                     <Check size={12} aria-hidden />
                     Connected
-                  </span>
+                  </Badge>
                 ) : (
                   <form action={linkProviderAction}>
                     <input type="hidden" name="provider" value={provider} />
-                    <button type="submit" className={buttonStyles.secondary}>
+                    <button type="submit" className={buttonClass()}>
                       Connect
                     </button>
                   </form>
@@ -116,7 +100,7 @@ export default async function SettingsPage({
             is active.
           </p>
           <form action={signOutAction} className="mt-4">
-            <button type="submit" className={buttonStyles.secondary}>
+            <button type="submit" className={buttonClass()}>
               Sign out
             </button>
           </form>

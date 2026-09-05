@@ -5,7 +5,7 @@ import { Check, Copy, KeyRound, Plus, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { EmptyState, buttonStyles } from "./ui";
+import { Alert, EmptyState, IconButton, Surface, buttonClass } from "@/components/ui";
 
 export type KeyRow = {
   id: string;
@@ -94,16 +94,14 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
   return (
     <>
       <div className="mb-4 flex justify-end">
-        <button type="button" className={buttonStyles.primary} onClick={() => setOpen(true)}>
+        <button type="button" className={buttonClass({ variant: "primary" })} onClick={() => setOpen(true)}>
           <Plus size={15} aria-hidden />
           Create API key
         </button>
       </div>
 
       {error && !open ? (
-        <p role="alert" className="mb-4 rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-sm text-bad">
-          {error}
-        </p>
+        <Alert className="mb-4">{error}</Alert>
       ) : null}
 
       {keys.length === 0 ? (
@@ -112,13 +110,13 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
           title="No API keys yet"
           description="Create a key to call the API. The secret is shown once, at creation, and cannot be recovered afterwards."
           action={
-            <button type="button" className={buttonStyles.primary} onClick={() => setOpen(true)}>
+            <button type="button" className={buttonClass({ variant: "primary" })} onClick={() => setOpen(true)}>
               Create your first key
             </button>
           }
         />
       ) : (
-        <ul className="surface divide-y divide-line">
+        <Surface as="ul" className="divide-y divide-line">
           {keys.map((key) => (
             <li key={key.id} className="flex flex-wrap items-center gap-4 p-4">
               <div className="min-w-0 flex-1">
@@ -138,7 +136,7 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
               {key.revokedAt ? null : (
                 <button
                   type="button"
-                  className={buttonStyles.danger}
+                  className={buttonClass({ variant: "danger" })}
                   onClick={() => revoke(key.id)}
                   disabled={revoking === key.id}
                 >
@@ -147,7 +145,7 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
               )}
             </li>
           ))}
-        </ul>
+        </Surface>
       )}
 
       <Dialog.Root open={open} onOpenChange={closeDialog}>
@@ -164,36 +162,33 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
                   closing this dialog.
                 </Dialog.Description>
 
-                <div className="mt-4 flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/10 p-3 text-xs text-warn">
-                  <TriangleAlert size={15} className="mt-px shrink-0" aria-hidden />
-                  <p>
-                    We store only a hash of this key. If you lose it, revoke it and create a
-                    new one.
-                  </p>
-                </div>
+                <Alert tone="warn" className="mt-4 text-xs" icon={<TriangleAlert size={15} aria-hidden />}>
+                  We store only a hash of this key. If you lose it, revoke it and create a
+                  new one.
+                </Alert>
 
                 <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-ink-2 p-3">
                   <code className="min-w-0 flex-1 break-all font-mono text-xs text-fg">
                     {created}
                   </code>
-                  <button
+                  <IconButton
                     type="button"
-                    className="shrink-0 rounded-md border border-line p-2 text-muted transition hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-                    aria-label={copied ? "Copied" : "Copy key to clipboard"}
+                    className="shrink-0"
+                    label={copied ? "Copied" : "Copy key to clipboard"}
                     onClick={async () => {
                       await navigator.clipboard.writeText(created);
                       setCopied(true);
                     }}
                   >
                     {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
-                  </button>
+                  </IconButton>
                 </div>
                 <span role="status" aria-live="polite" className="sr-only">
                   {copied ? "Key copied to clipboard" : ""}
                 </span>
 
                 <div className="mt-6 flex justify-end">
-                  <Dialog.Close className={buttonStyles.primary}>
+                  <Dialog.Close className={buttonClass({ variant: "primary" })}>
                     I&rsquo;ve saved it
                   </Dialog.Close>
                 </div>
@@ -221,19 +216,15 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
                   className="mt-1.5 w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none"
                 />
 
-                {error ? (
-                  <p role="alert" className="mt-3 text-sm text-bad">
-                    {error}
-                  </p>
-                ) : null}
+                {error ? <Alert className="mt-3">{error}</Alert> : null}
 
                 <div className="mt-6 flex justify-end gap-2">
-                  <Dialog.Close type="button" className={buttonStyles.secondary}>
+                  <Dialog.Close type="button" className={buttonClass()}>
                     Cancel
                   </Dialog.Close>
                   <button
                     type="submit"
-                    className={buttonStyles.primary}
+                    className={buttonClass({ variant: "primary" })}
                     disabled={creating || name.trim().length === 0}
                   >
                     {creating ? "Creating…" : "Create key"}

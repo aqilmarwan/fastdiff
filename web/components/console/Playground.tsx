@@ -4,7 +4,7 @@ import { ImageIcon, Loader2, Play } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { EmptyState, StatusBadge, Surface, buttonStyles } from "./ui";
+import { EmptyState, StatusBadge, Surface, buttonClass } from "@/components/ui";
 
 type Variant = {
   id: string;
@@ -194,7 +194,7 @@ export function Playground() {
           <button
             type="submit"
             disabled={busy || !variantId}
-            className={`${buttonStyles.primary} w-full`}
+            className={buttonClass({ variant: "primary", block: true })}
           >
             {busy ? (
               <>
