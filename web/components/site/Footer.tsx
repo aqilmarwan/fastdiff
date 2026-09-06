@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 
 import { Container } from "@/components/site/Container";
-import { FOCUS_RING, LinkButton, TextLink } from "@/components/ui";
+import { FOCUS_RING, LinkButton } from "@/components/ui";
 
 const LINKS = [
   { href: "/docs", label: "API reference" },
@@ -46,11 +46,21 @@ export function Footer() {
         </div>
 
         <div className="mt-16 border-t border-line pt-8">
-          <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+          {/* ghost, not TextLink. These are navigation, which is what ghost is
+              for per components/ui/button.tsx, and it matches the Docs and
+              Quickstart links in the header. TextLink is the prose link, and
+              underlining three standalone nav items reads heavier than it
+              should. It was also written here as `no-underline hover:underline`
+              over a TextLink, which does nothing at all: `underline` and
+              `no-underline` set the same property, and the winner is decided by
+              order in the compiled stylesheet, not order in the class attribute.
+              -ml-3 cancels the button's padding so the first label sits on the
+              same left edge as the copyright line below it. */}
+          <nav aria-label="Footer" className="-ml-3 flex flex-wrap">
             {LINKS.map(({ href, label }) => (
-              <TextLink key={href} href={href} className="no-underline hover:underline">
+              <LinkButton key={href} href={href} variant="ghost" size="sm">
                 {label}
-              </TextLink>
+              </LinkButton>
             ))}
           </nav>
 
