@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { ErrorState, StatusBadge, Surface } from "@/components/ui";
+import { ErrorState, LinkButton, Panel, Row, StatusBadge, Surface } from "@/components/ui";
 import { requireActor } from "@/lib/console/session";
 import { getGeneration } from "@/lib/repo/generations";
 
@@ -11,15 +10,6 @@ export const metadata: Metadata = { title: "Generation · fastdiff console" };
 
 /** Queued and running jobs refresh so the page settles without a manual reload. */
 export const revalidate = 0;
-
-function Field({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="flex justify-between gap-4 py-2 text-sm">
-      <dt className="text-muted">{label}</dt>
-      <dd className="text-right font-mono text-fg tabular-nums">{value}</dd>
-    </div>
-  );
-}
 
 export default async function GenerationDetailPage({
   params,
@@ -37,13 +27,15 @@ export default async function GenerationDetailPage({
 
   return (
     <>
-      <Link
+      <LinkButton
         href="/console/generations"
-        className="mb-6 inline-flex items-center gap-2 text-sm text-muted transition hover:text-fg"
+        variant="ghost"
+        size="sm"
+        className="mb-6 -ml-3"
       >
         <ArrowLeft size={15} aria-hidden />
         Generations
-      </Link>
+      </LinkButton>
 
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
@@ -57,10 +49,15 @@ export default async function GenerationDetailPage({
         <div>
           {row.status === "succeeded" && row.imageUrl ? (
             /* A base64 data URL, so there is nothing for the optimizer to fetch. */
+            /* alt="" on purpose. The prompt is the only description this image
+               has, and it is already the <h1> directly above -- repeating it
+               here makes a screen reader announce the same unbounded free text
+               twice in a row. An image whose description is adjacent in the
+               text is decorative in the accessibility sense. */
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={row.imageUrl}
-              alt={row.prompt}
+              alt=""
               className="w-full rounded-lg border border-line"
             />
           ) : row.status === "failed" ? (
@@ -92,40 +89,42 @@ export default async function GenerationDetailPage({
         </div>
 
         <div className="space-y-6">
-          <Surface className="p-4">
-            <h2 className="mb-2 text-sm font-medium text-fg">Parameters</h2>
+          <Panel title="Parameters">
             <dl className="divide-y divide-line">
-              <Field label="Variant" value={row.variantId} />
-              <Field label="Steps" value={row.steps} />
-              <Field label="Guidance" value={row.guidance} />
-              <Field label="Seed" value={row.seed} />
-              <Field label="Size" value={`${row.width}×${row.height}`} />
+              <Row mono label="Variant" value={row.variantId} />
+              <Row mono label="Steps" value={row.steps} />
+              <Row mono label="Guidance" value={row.guidance} />
+              <Row mono label="Seed" value={row.seed} />
+              <Row mono label="Size" value={`${row.width}×${row.height}`} />
               {row.negativePrompt ? (
-                <Field label="Negative" value={row.negativePrompt} />
+                <Row mono label="Negative" value={row.negativePrompt} />
               ) : null}
             </dl>
-          </Surface>
+          </Panel>
 
           {row.metrics ? (
-            <Surface className="p-4">
-              <h2 className="mb-2 text-sm font-medium text-fg">Measured</h2>
-              <p className="mb-2 text-xs text-faint">
-                Taken server-side around the real work, not estimated.
-              </p>
+            <Panel
+              title="Measured"
+              hint="Taken server-side around the real work, not estimated."
+            >
               <dl className="divide-y divide-line">
-                <Field
+                <Row
+                  mono
                   label="Total"
                   value={`${(row.metrics.latencyMs.total / 1000).toFixed(2)}s`}
                 />
-                <Field
+                <Row
+                  mono
                   label="Denoise"
                   value={`${(row.metrics.latencyMs.denoise / 1000).toFixed(2)}s`}
                 />
-                <Field
+                <Row
+                  mono
                   label="VAE decode"
                   value={`${(row.metrics.latencyMs.vaeDecode / 1000).toFixed(2)}s`}
                 />
-                <Field
+                <Row
+                  mono
                   label="Cold load"
                   value={
                     row.metrics.cold
@@ -133,13 +132,14 @@ export default async function GenerationDetailPage({
                       : "warm"
                   }
                 />
-                <Field
+                <Row
+                  mono
                   label="Throughput"
                   value={`${row.metrics.throughputStepsPerSec.toFixed(1)} steps/s`}
                 />
-                <Field label="Peak VRAM" value={`${row.metrics.vramPeakGB.toFixed(1)} GB`} />
+                <Row mono label="Peak VRAM" value={`${row.metrics.vramPeakGB.toFixed(1)} GB`} />
               </dl>
-            </Surface>
+            </Panel>
           ) : null}
         </div>
       </div>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
+import { Container } from "@/components/site/Container";
 import { LinkButton, PrecisionBadge, TextLink } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
 
@@ -58,54 +59,84 @@ function Section({ title, children }: { title?: string; children: React.ReactNod
   );
 }
 
-const FEATURES: [string, string][] = [
-  [
-    "Measured, not estimated",
-    "Cold-load, denoise and VAE latency, steps per second and peak VRAM, taken around the real work rather than inferred from a price sheet.",
-  ],
-  [
-    "Precision you choose",
-    "One model served as FP16, INT8 and FP8 engines. Pick your point on the speed-quality curve, per request.",
-  ],
-  [
-    "Honest queueing",
-    "A job id the moment you ask, not a connection held open until it times out.",
-  ],
-];
-
 export default async function LandingPage() {
   const catalog = await variants();
   const fastest = catalog?.reduce((a, b) => (b.stepsPerSec > a.stepsPerSec ? b : a));
   const slowest = catalog?.reduce((a, b) => (b.stepsPerSec < a.stepsPerSec ? b : a));
 
   return (
-    <div className="mx-auto max-w-site px-6 pb-section">
-      <section className="pt-24 sm:pt-36">
-        <h1 className="max-w-3xl text-4xl text-fg sm:text-6xl">Inference you can measure</h1>
-        <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
-          SDXL on prebuilt TensorRT engines. Every response carries the latency
-          breakdown, throughput and peak VRAM measured around the real work.
-        </p>
+    <>
+      {/*
+        overflow-hidden is mandatory: the band is full-bleed and absolutely
+        positioned, and without it the page scrolls sideways at every width.
+        `relative` on the content wrapper is equally mandatory, or the h1 paints
+        underneath the band. Neither mistake throws -- they just look like
+        somebody else's bug.
 
-        <div className="mt-10 flex flex-wrap items-center gap-6">
-          <LinkButton href="/signin" variant="primary" size="lg">
-            Start building
-            <ArrowRight size={16} aria-hidden />
-          </LinkButton>
-          <TextLink href="/docs">Read the docs</TextLink>
-        </div>
+        No negative z-index here. .app-backdrop is already `fixed; z-index: -1`
+        in the body's stacking context, and competing with it means reasoning
+        about two stacking contexts at once. `absolute inset-0` on the band plus
+        `relative` on the content is one rule that cannot go wrong.
+
+        No offset for the nav either: .glass is sticky, so it occupies normal
+        flow and the band already begins below it.
+      */}
+      <section className="relative overflow-hidden">
+        <div aria-hidden className="hero-wafer" />
+        <Container>
+          <div className="relative pt-24 pb-4 sm:pt-36">
+            <h1 className="max-w-3xl text-4xl text-fg sm:text-6xl">
+              Inference you can measure
+            </h1>
+            <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
+              SDXL on prebuilt TensorRT engines. Every response carries the latency
+              breakdown, throughput and peak VRAM measured around the real work.
+            </p>
+
+            <div className="mt-10 flex flex-wrap items-center gap-6">
+              <LinkButton href="/signin" variant="primary" size="lg">
+                Start building
+                <ArrowRight size={16} aria-hidden />
+              </LinkButton>
+              <TextLink href="/docs">Read the docs</TextLink>
+            </div>
+
+            {/* The rest of the five-second read: three precisions, and the top
+                number they buy. Hidden when the catalog is unreachable, for the
+                same reason the engines table is. */}
+            {fastest ? (
+              <p className="mt-10 flex flex-wrap items-center gap-2 text-sm text-muted">
+                <PrecisionBadge precision="fp16" />
+                <PrecisionBadge precision="int8" />
+                <PrecisionBadge precision="fp8" />
+                <span className="ml-1">
+                  up to{" "}
+                  <span className="font-mono tabular-nums text-fg">
+                    {fastest.stepsPerSec.toFixed(1)} steps/s
+                  </span>
+                </span>
+              </p>
+            ) : null}
+          </div>
+        </Container>
       </section>
 
+      <Container>
+
+      {/* Stacked, not a two-column grid. At 64rem each column got about 30rem,
+          so both <pre> blocks scrolled sideways and the reader got two truncated
+          things instead of one legible one. Vertically they also read in the
+          order you actually make the calls. */}
       <Section title="Two calls">
-        <div className="grid gap-4 lg:grid-cols-2">
-          <CodeBlock label="POST /v1/generations" code={QUICKSTART} />
-          <CodeBlock label="GET /v1/generations/:id" code={RESPONSE} />
-        </div>
+        <CodeBlock label="POST /v1/generations" code={QUICKSTART} />
+        <p className="my-6 max-w-xl text-sm leading-relaxed text-muted">
+          You get a job id straight away. One warm GPU serves one request at a time,
+          so there is nothing to hold a connection open for.
+        </p>
+        <CodeBlock label="GET /v1/generations/:id" code={RESPONSE} />
         <p className="mt-6 max-w-xl text-sm leading-relaxed text-muted">
-          Generation is asynchronous, because one warm GPU serves one request at a time.
-          You get a job id immediately instead of a held-open connection.{" "}
-          <TextLink href="/docs/getting-started">The quickstart</TextLink> has JavaScript
-          and Python.
+          <TextLink href="/docs/getting-started">The quickstart</TextLink> has the same
+          two calls in JavaScript and Python.
         </p>
       </Section>
 
@@ -129,29 +160,42 @@ export default async function LandingPage() {
             </div>
           ) : null}
 
+          {/* The caption sits outside the scroll wrapper on purpose: a <caption>
+              renders inside the table box and would scroll away sideways on a
+              phone, taking the units sentence with it. */}
+          <p id="engines-caption" className="mb-4 max-w-xl text-sm leading-relaxed text-muted">
+            Every engine currently served. Throughput and peak VRAM are measured on the
+            serving GPU, not estimated.
+          </p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] text-left text-sm">
+            <table
+              aria-describedby="engines-caption"
+              className="w-full min-w-[560px] text-left text-sm"
+            >
               <thead>
+                {/* Units live in the header, not repeated down every cell. */}
                 <tr className="text-xs text-faint">
                   <th scope="col" className="pb-3 pr-4 font-normal">Variant</th>
                   <th scope="col" className="pb-3 pr-4 font-normal">Precision</th>
-                  <th scope="col" className="pb-3 pr-4 text-right font-normal">Throughput</th>
-                  <th scope="col" className="pb-3 pr-4 text-right font-normal">Peak VRAM</th>
-                  <th scope="col" className="pb-3 text-right font-normal">Quality</th>
+                  <th scope="col" className="pb-3 pr-4 text-right font-normal">Throughput (steps/s)</th>
+                  <th scope="col" className="pb-3 pr-4 text-right font-normal">Peak VRAM (GB)</th>
+                  <th scope="col" className="pb-3 text-right font-normal">Quality (/100)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {catalog.map((variant) => (
                   <tr key={variant.id}>
-                    <td className="py-4 pr-4 font-mono text-xs text-fg">{variant.id}</td>
+                    <th scope="row" className="py-4 pr-4 font-mono text-xs font-normal text-fg">
+                      {variant.id}
+                    </th>
                     <td className="py-4 pr-4">
                       <PrecisionBadge precision={variant.precision} />
                     </td>
                     <td className="py-4 pr-4 text-right font-mono text-xs text-muted tabular-nums">
-                      {variant.stepsPerSec.toFixed(1)} steps/s
+                      {variant.stepsPerSec.toFixed(1)}
                     </td>
                     <td className="py-4 pr-4 text-right font-mono text-xs text-muted tabular-nums">
-                      {variant.vramGB.toFixed(1)} GB
+                      {variant.vramGB.toFixed(1)}
                     </td>
                     <td className="py-4 text-right font-mono text-xs text-muted tabular-nums">
                       {variant.quality}
@@ -164,29 +208,7 @@ export default async function LandingPage() {
         </Section>
       ) : null}
 
-      <Section title="What you get">
-        <div className="grid gap-12 sm:grid-cols-3">
-          {FEATURES.map(([title, body]) => (
-            <div key={title}>
-              <h3 className="text-base text-fg">{title}</h3>
-              <p className="mt-3 text-sm leading-relaxed text-muted">{body}</p>
-            </div>
-          ))}
-        </div>
-      </Section>
-
-      <section className="pt-section">
-        <h2 className="text-2xl text-fg">A key and one request</h2>
-        <p className="mt-3 max-w-lg text-base leading-relaxed text-muted">
-          Sign in with GitHub or Google, create a key, and you are one curl away.
-        </p>
-        <div className="mt-8">
-          <LinkButton href="/signin" variant="primary" size="lg">
-            Start building
-            <ArrowRight size={16} aria-hidden />
-          </LinkButton>
-        </div>
-      </section>
-    </div>
+      </Container>
+    </>
   );
 }

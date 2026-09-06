@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 
+import { SkipLink } from "@/components/SkipLink";
 import { Topbar } from "@/components/console/Topbar";
 import { auth } from "@/lib/auth";
 
@@ -16,8 +17,15 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
 
   return (
     <div className="flex min-h-full flex-col bg-ink">
+      <SkipLink />
       <Topbar user={session.user} />
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">{children}</main>
+      <main
+        id="main"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6"
+      >
+        {children}
+      </main>
     </div>
   );
 }

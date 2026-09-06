@@ -4,7 +4,7 @@ import { Activity, Images, KeyRound, LayoutGrid, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { LinkButton } from "@/components/ui";
+import { FOCUS_RING, FOCUS_RING_INSET, LinkButton } from "@/components/ui";
 
 import { UserMenu } from "./UserMenu";
 
@@ -29,7 +29,7 @@ export function Topbar({ user }: { user: { name?: string | null; email?: string 
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:px-6">
         <Link
           href="/console"
-          className="flex items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+          className={`flex items-center gap-2 rounded-md ${FOCUS_RING}`}
         >
           {/* Placeholder mark. Swap for real branding. */}
           <span
@@ -63,7 +63,7 @@ export function Topbar({ user }: { user: { name?: string | null; email?: string 
                 <Link
                   href={tab.href}
                   aria-current={active ? "page" : undefined}
-                  className={`flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                  className={`flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition ${FOCUS_RING_INSET} ${
                     active
                       ? "border-accent text-fg"
                       : "border-transparent text-muted hover:text-fg"

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
+import { Container } from "@/components/site/Container";
 import { LinkButton, TextLink } from "@/components/ui";
 
 export const metadata: Metadata = {
@@ -125,7 +126,7 @@ function Step({
 
 export default function GettingStartedPage() {
   return (
-    <div className="mx-auto max-w-site px-6 pb-section pt-24">
+    <Container className="pt-24">
       <h1 className="max-w-2xl text-4xl text-fg">Getting started</h1>
       <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
         Generate images from prompts with SDXL running as prebuilt TensorRT engines, and
@@ -225,6 +226,6 @@ export default function GettingStartedPage() {
           Open the console
         </TextLink>
       </div>
-    </div>
+    </Container>
   );
 }

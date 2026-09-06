@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Images, KeyRound } from "lucide-react";
-import Link from "next/link";
 import { Suspense } from "react";
 
 import {
@@ -128,12 +127,9 @@ export default function ConsoleOverviewPage() {
       <section className="mt-10">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-medium text-fg">Recent generations</h2>
-          <Link
-            href="/console/generations"
-            className="text-sm text-muted transition hover:text-fg"
-          >
+          <LinkButton href="/console/generations" variant="ghost" size="sm">
             View all
-          </Link>
+          </LinkButton>
         </div>
         <Suspense fallback={<ListSkeleton rows={3} />}>
           <RecentGenerations />

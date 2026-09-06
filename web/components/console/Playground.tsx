@@ -1,17 +1,18 @@
 "use client";
 
 import { ImageIcon, Loader2, Play } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import {
   EmptyState,
   Field,
   Input,
+  Metric,
   Range,
   Select,
   StatusBadge,
   Surface,
+  TextLink,
   Textarea,
   buttonClass,
 } from "@/components/ui";
@@ -218,9 +219,7 @@ export function Playground() {
         <p className="text-xs leading-relaxed text-faint">
           This runs through the same <code className="font-mono">/v1</code> endpoints your
           API key would. Jobs appear in{" "}
-          <Link href="/console/generations" className="text-accent underline underline-offset-4">
-            Generations
-          </Link>{" "}
+          <TextLink href="/console/generations">Generations</TextLink>{" "}
           and count against your monthly quota.
         </p>
       </form>
@@ -249,8 +248,11 @@ export function Playground() {
 
             {job.status === "succeeded" && job.imageUrl ? (
               /* Base64 data URL, so there is nothing for the optimizer to fetch. */
+              /* alt="" for the same reason as the generation detail page: the
+                 prompt is right there in the textarea that produced it, so
+                 echoing it into alt announces the same text twice. */
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={job.imageUrl} alt={prompt} className="w-full" />
+              <img src={job.imageUrl} alt="" className="w-full" />
             ) : job.status === "failed" ? (
               <p className="p-6 text-sm text-bad">{job.error ?? "The backend did not say why."}</p>
             ) : (
@@ -268,17 +270,14 @@ export function Playground() {
             )}
 
             {job.metrics ? (
-              <dl className="grid grid-cols-2 gap-x-6 border-t border-line p-4 text-sm sm:grid-cols-4">
+              <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-line p-4 sm:grid-cols-4">
                 {[
                   ["Total", `${(job.metrics.latencyMs.total / 1000).toFixed(2)}s`],
                   ["Denoise", `${(job.metrics.latencyMs.denoise / 1000).toFixed(2)}s`],
                   ["Throughput", `${job.metrics.throughputStepsPerSec.toFixed(1)}/s`],
                   ["Peak VRAM", `${job.metrics.vramPeakGB.toFixed(1)} GB`],
                 ].map(([label, value]) => (
-                  <div key={label}>
-                    <dt className="text-xs text-faint">{label}</dt>
-                    <dd className="font-mono text-fg tabular-nums">{value}</dd>
-                  </div>
+                  <Metric key={label} size="sm" label={label} value={value} />
                 ))}
               </dl>
             ) : null}

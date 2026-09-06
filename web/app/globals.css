@@ -15,10 +15,15 @@
   --color-line: #ffffff10;
   --color-line-strong: #ffffff1f;
 
-  /* text */
+  /* text. Three weights, and all three clear WCAG AA (4.5:1) on every surface
+     they are used on -- ink, ink-2, panel, panel-2. `faint` is the constraint:
+     it is the de-emphasis colour, so it decides whether the quiet parts of the
+     UI are readable at all. At its old value it was 3.30:1 on ink and 2.94:1
+     under the `quiet` badge, i.e. below the threshold in the ~15 places it
+     appears. Do not darken it back for looks. */
   --color-fg: #e7ece9;
   --color-muted: #92a19a;
-  --color-faint: #5a655f;
+  --color-faint: #7e8b84;
 
   /* brand / generation accent */
   --color-accent: #3ecf8e;   /* emerald highlight */
@@ -139,7 +144,78 @@
     background: var(--color-panel-2);
   }
 
+  /* The hero band: a silicon wafer, pixelated. See scripts/wafer.py for the
+     source, its CC BY 2.0 licence, and how the PNG is derived.
 
+     The file is 110x37 and is meant to be seen enlarged -- `pixelated` is the
+     design, not a fallback for a missing high-res asset. That is also why the
+     whole thing costs 1.2 kB and no runtime filter.
+
+     It masks out to nothing on the left rather than sitting behind the whole
+     hero, so the headline is on flat ink: the brightest pixel anywhere under
+     the text is #070b0a, where --color-fg holds 16.56:1. A mask rather than a
+     gradient overlay because an overlay would have to hardcode --color-ink and
+     would paint over the .app-backdrop wash instead of letting it through.
+
+     -webkit-mask-image is required alongside mask-image for Safari <= 15.4.
+     Drop it and the band runs at full strength straight across the headline in
+     that browser only -- and nothing catches it, because the measured contrast
+     figure above is taken over the band and still passes.
+
+     The band matches the image's own aspect ratio and is painted at exactly
+     100% 100%, so the whole composition is always visible and never cropped.
+     This is load-bearing, not tidiness. With `cover` and a fixed height, a
+     narrow viewport crops to the image's *right-hand* end -- which is the
+     brightest part -- and the dark left third that protects the text is thrown
+     away exactly when the text needs it most. Measured on the rendered page at
+     390px, that put --color-muted at 4.11:1, under the 4.5:1 AA threshold,
+     while desktop still read a comfortable 15.78:1. Anything that reintroduces
+     cropping here reintroduces that.
+
+     no-repeat because a 110px source tiled horizontally shows a seam every ~13
+     enlarged pixels. */
+  .hero-wafer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    aspect-ratio: 110 / 37;
+    background: url("/wafer.png") center / 100% 100% no-repeat;
+    image-rendering: pixelated;
+    -webkit-mask-image: linear-gradient(to right, transparent 38%, #000 100%);
+    mask-image: linear-gradient(to right, transparent 38%, #000 100%);
+  }
+}
+
+/* Motion is decoration here -- a spinner that spins, a skeleton that breathes, a
+   150ms colour fade on hover. None of it carries meaning, so under a reduced
+   motion preference all of it goes.
+
+   One global block rather than `motion-reduce:` on each component. There are
+   seven animated sites and thirteen files carrying `transition`, so the
+   per-component route means fattening every primitive's class string with
+   nothing to stop the next one forgetting: no lint rule enforces it, and the
+   class-literal test checks spelling, not semantics. It also reaches two places
+   a utility cannot -- the inline `style` bar heights in the usage chart, and the
+   animations Radix injects into its own portals.
+
+   Deliberately outside `@layer components`: tests/design-system.test.ts harvests
+   two-space-indented selectors from that layer as "declared classes".
+
+   `0.01ms`, never `animation: none`. Radix waits on `animationend` before it
+   unmounts a portal, so `none` means the event never fires and the dialog or
+   menu stays mounted forever. Both terminal keyframes are already harmless --
+   `pulse` ends at opacity 1 and `spin` at 360deg -- so skeletons and spinners
+   settle as static placeholders rather than needing carve-outs. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 
