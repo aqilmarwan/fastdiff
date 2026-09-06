@@ -86,6 +86,7 @@ await section("every page has an exit", async () => {
     // CC BY 2.0 with AttributionRequired set: the credit is a licence condition,
     // so losing it silently is a licensing problem, not a cosmetic one.
     check(`${path} credits the wafer image`, body.includes("CC BY 2.0"));
+    check(`${path} carries the copyright`, /©\s*\d{4}\s*fastdiff/.test(body));
   }
 });
 
