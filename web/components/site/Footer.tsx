@@ -10,6 +10,16 @@ const LINKS = [
 ];
 
 /**
+ * Fixed, not `new Date().getFullYear()`.
+ *
+ * The site pages are statically rendered, so a computed year would be frozen at
+ * build time anyway -- it would look dynamic while being exactly as stale as a
+ * literal, just less obviously so. A constant is honest about that, and it is
+ * one edit when the year turns.
+ */
+const COPYRIGHT_YEAR = 2026;
+
+/**
  * The site's one exit, and its closing call to action.
  *
  * The landing page used to end with a standalone CTA section that existed only
@@ -35,7 +45,7 @@ export function Footer() {
           </LinkButton>
         </div>
 
-        <div className="mt-16 flex flex-wrap items-center justify-between gap-6 border-t border-line pt-8">
+        <div className="mt-16 border-t border-line pt-8">
           <nav aria-label="Footer" className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
             {LINKS.map(({ href, label }) => (
               <TextLink key={href} href={href} className="no-underline hover:underline">
@@ -44,20 +54,26 @@ export function Footer() {
             ))}
           </nav>
 
-          {/* Not decoration. The hero band derives from a Commons photograph
-              published CC BY 2.0 with AttributionRequired set, so this credit
-              is a licence condition. scripts/wafer.py has the provenance. */}
-          <p className="text-xs text-faint">
-            Wafer image by .RGB.,{" "}
-            <a
-              href="https://creativecommons.org/licenses/by/2.0"
-              rel="license noopener noreferrer"
-              target="_blank"
-              className={`rounded-sm underline underline-offset-4 hover:text-muted ${FOCUS_RING}`}
-            >
-              CC BY 2.0
-            </a>
-          </p>
+          {/* The two pieces of fine print, on one line: whose site this is, and
+              whose photograph the hero is built from. */}
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-faint">
+            <p>&copy; {COPYRIGHT_YEAR} fastdiff</p>
+
+            {/* Not decoration. The hero band derives from a Commons photograph
+                published CC BY 2.0 with AttributionRequired set, so this credit
+                is a licence condition. scripts/wafer.py has the provenance. */}
+            <p>
+              Wafer image by .RGB.,{" "}
+              <a
+                href="https://creativecommons.org/licenses/by/2.0"
+                rel="license noopener noreferrer"
+                target="_blank"
+                className={`rounded-sm underline underline-offset-4 hover:text-muted ${FOCUS_RING}`}
+              >
+                CC BY 2.0
+              </a>
+            </p>
+          </div>
         </div>
       </Container>
     </footer>
