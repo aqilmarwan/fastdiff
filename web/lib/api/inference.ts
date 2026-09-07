@@ -45,6 +45,12 @@ export type InferenceVariant = {
   defaultSteps: number;
   blurb: string;
   licence: string;
+  /**
+   * Whether the engine bundle is actually on the serving volume. The service
+   * does not send this yet -- see lib/models.ts, which falls back to a known
+   * list until it does.
+   */
+  available?: boolean;
 };
 
 export async function fetchVariants(): Promise<InferenceVariant[]> {

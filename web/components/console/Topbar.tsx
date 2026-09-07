@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Images, KeyRound, LayoutGrid, Wand2 } from "lucide-react";
+import { Activity, Boxes, Images, KeyRound, LayoutGrid, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -10,6 +10,8 @@ import { UserMenu } from "./UserMenu";
 
 const TABS = [
   { href: "/console", label: "Overview", icon: LayoutGrid },
+  // Models sits before Playground: browse what is available, then go try it.
+  { href: "/console/models", label: "Models", icon: Boxes },
   { href: "/console/playground", label: "Playground", icon: Wand2 },
   { href: "/console/generations", label: "Generations", icon: Images },
   { href: "/console/keys", label: "API keys", icon: KeyRound },
