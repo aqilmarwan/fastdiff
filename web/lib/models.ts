@@ -23,3 +23,27 @@ export function servable(variant: { id: string; available?: boolean }): boolean 
   if (typeof variant.available === "boolean") return variant.available;
   return SYNCED_ENGINES.has(variant.id);
 }
+
+/**
+ * Engines that have a sample render committed under `web/public/models/`.
+ *
+ * Listed explicitly rather than probed with `fs.existsSync`. On Vercel the
+ * `public/` tree is served by the CDN and is not reliably on the serverless
+ * function's filesystem, so an existence check would quietly answer "no
+ * preview" in production while working perfectly in dev -- the worst kind of
+ * difference. `scripts/previews.py` prints exactly what to add here.
+ *
+ * Every preview is the same prompt at the same seed, which is the point: the
+ * engines differ only in the precision their weights are quantised to, so
+ * rendering them side by side shows what that costs.
+ */
+const WITH_PREVIEW = new Set<string>([]);
+
+export function previewFor(id: string): string | null {
+  return WITH_PREVIEW.has(id) ? `/models/${id}.jpg` : null;
+}
+
+/** Rough time for one generation at the engine's own default step count. */
+export function typicalSeconds(variant: { defaultSteps: number; stepsPerSec: number }): number {
+  return variant.defaultSteps / variant.stepsPerSec;
+}
