@@ -4,6 +4,7 @@ import { ImageIcon, Loader2, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
+  Button,
   EmptyState,
   Field,
   Input,
@@ -40,6 +41,33 @@ type Generation = {
 
 const POLL_MS = 1000;
 const SETTLED = ["succeeded", "failed", "canceled"];
+
+/**
+ * Starting points, not a gallery.
+ *
+ * The blank-textarea problem is real here: this page exists to show what the
+ * engines do, and "think of a prompt" is a poor first step when you came to
+ * measure throughput. Six is enough to cover the ground -- landscape, macro,
+ * portrait, architecture, still life, night -- without becoming a menu to read.
+ *
+ * The chips show a one-word label rather than the prompt itself: the form column
+ * is 360px, and six full prompts would be a wall of text above the control they
+ * fill in. The full text goes in aria-label so it is not sighted-only, and it
+ * appears in the textarea the instant you click, which is the real feedback.
+ *
+ * Each prompt names a subject and a lighting or lens treatment, because that is
+ * what separates an SDXL prompt that renders well from one that renders mush --
+ * and a playground whose examples produce mush teaches the wrong lesson about
+ * the engines.
+ */
+const EXAMPLES: { label: string; prompt: string }[] = [
+  { label: "Lighthouse", prompt: "a lighthouse at dusk, dramatic sky, long exposure" },
+  { label: "Wafer", prompt: "a silicon wafer under a microscope, macro, iridescent diffraction" },
+  { label: "Snow leopard", prompt: "a snow leopard in falling snow, telephoto, shallow depth of field" },
+  { label: "Library", prompt: "a brutalist concrete library at dawn, fog, wide angle, soft light" },
+  { label: "Still life", prompt: "still life with citrus and cut glass, studio lighting, film grain" },
+  { label: "Night market", prompt: "a rain-slicked night market, neon reflections, 35mm, bokeh" },
+];
 
 /**
  * Runs against the real `/v1` API using the console session, not a private path.
@@ -143,6 +171,30 @@ export function Playground() {
               />
             )}
           </Field>
+
+          <div>
+            <p id="examples-label" className="text-xs text-faint">
+              Or start from one of these
+            </p>
+            {/* A list, so a screen reader announces how many there are before
+                reading six buttons. type="button" is load-bearing: these sit
+                inside the form, and a button with no type defaults to submit,
+                so clicking a suggestion would fire a generation. */}
+            <ul aria-labelledby="examples-label" className="mt-2 flex flex-wrap gap-1.5">
+              {EXAMPLES.map((example) => (
+                <li key={example.label}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    aria-label={`Use example prompt: ${example.prompt}`}
+                    onClick={() => setPrompt(example.prompt)}
+                  >
+                    {example.label}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
 
           <Field
             label="Variant"
