@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
+import { ModelCard } from "@/components/models/ModelCard";
 import { Container } from "@/components/site/Container";
 import { LinkButton, PrecisionBadge, TextLink } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
+import { servable } from "@/lib/models";
 
 export const metadata: Metadata = {
   title: "fastdiff — SDXL image generation API with measured metrics",
@@ -35,7 +37,13 @@ const RESPONSE = `{
  */
 async function variants(): Promise<InferenceVariant[] | null> {
   try {
-    return await fetchVariants();
+    // Only engines that can actually serve. The catalog is the service's config
+    // matrix, so it also lists variants whose bundle is not on the volume --
+    // three of five, at the time of writing. Advertising those to someone who
+    // has not signed up yet means promising a generation that would fail, and
+    // it also skewed the headline: the hero used to quote "up to 16.4 steps/s"
+    // from fp8-base, a number nobody could actually obtain.
+    return (await fetchVariants()).filter(servable);
   } catch {
     return null;
   }
@@ -160,50 +168,34 @@ export default async function LandingPage() {
             </div>
           ) : null}
 
-          {/* The caption sits outside the scroll wrapper on purpose: a <caption>
-              renders inside the table box and would scroll away sideways on a
-              phone, taking the units sentence with it. */}
-          <p id="engines-caption" className="mb-4 max-w-xl text-sm leading-relaxed text-muted">
-            Every engine currently served. Throughput and peak VRAM are measured on the
-            serving GPU, not estimated.
+          <p className="mb-8 max-w-xl text-sm leading-relaxed text-muted">
+            Throughput and peak VRAM are measured on the serving GPU, not estimated.
+            Pick one and it opens in the playground once you have signed in.
           </p>
-          <div className="overflow-x-auto">
-            <table
-              aria-describedby="engines-caption"
-              className="w-full min-w-[560px] text-left text-sm"
-            >
-              <thead>
-                {/* Units live in the header, not repeated down every cell. */}
-                <tr className="text-xs text-faint">
-                  <th scope="col" className="pb-3 pr-4 font-normal">Variant</th>
-                  <th scope="col" className="pb-3 pr-4 font-normal">Precision</th>
-                  <th scope="col" className="pb-3 pr-4 text-right font-normal">Throughput (steps/s)</th>
-                  <th scope="col" className="pb-3 pr-4 text-right font-normal">Peak VRAM (GB)</th>
-                  <th scope="col" className="pb-3 text-right font-normal">Quality (/100)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {catalog.map((variant) => (
-                  <tr key={variant.id}>
-                    <th scope="row" className="py-4 pr-4 font-mono text-xs font-normal text-fg">
-                      {variant.id}
-                    </th>
-                    <td className="py-4 pr-4">
-                      <PrecisionBadge precision={variant.precision} />
-                    </td>
-                    <td className="py-4 pr-4 text-right font-mono text-xs text-muted tabular-nums">
-                      {variant.stepsPerSec.toFixed(1)}
-                    </td>
-                    <td className="py-4 pr-4 text-right font-mono text-xs text-muted tabular-nums">
-                      {variant.vramGB.toFixed(1)}
-                    </td>
-                    <td className="py-4 text-right font-mono text-xs text-muted tabular-nums">
-                      {variant.quality}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+          {/* Fastest first: the whole point of the section is the tradeoff, and
+              the top of the list should be the end of the curve people came for. */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            {[...catalog]
+              .sort((a, b) => b.stepsPerSec - a.stepsPerSec)
+              .map((variant) => (
+                <ModelCard
+                  key={variant.id}
+                  variant={variant}
+                  action={
+                    <LinkButton
+                      href={`/signin?callbackUrl=${encodeURIComponent(
+                        `/console/playground?variant=${variant.id}`,
+                      )}`}
+                      variant="secondary"
+                      size="sm"
+                    >
+                      Sign in to try
+                      <ArrowRight size={15} aria-hidden />
+                    </LinkButton>
+                  }
+                />
+              ))}
           </div>
         </Section>
       ) : null}

@@ -90,6 +90,23 @@ await section("every page has an exit", async () => {
   }
 });
 
+await section("models are public, and lead through sign-in", async () => {
+  const home = await get("/");
+  const body = text(home.body);
+  check("landing lists engines", body.includes("Available engines"));
+  check("landing shows a model card", body.includes("Peak VRAM") && body.includes("Quality"));
+  // The whole flow in one assertion: the card must point at sign-in carrying the
+  // playground and the chosen variant, or "see model -> auth -> playground" is
+  // just three pages that do not know about each other.
+  const cta = home.body.match(/\/signin\?callbackUrl=([^"&]+)/)?.[1] ?? "";
+  const decoded = decodeURIComponent(cta);
+  check("card CTA routes through sign-in to the playground",
+        decoded.startsWith("/console/playground?variant="), decoded || "no CTA found");
+  // Unservable engines must not be advertised to people who cannot run them.
+  check("landing hides engines with no bundle",
+        !body.includes("fp8-lora") && !body.includes("fp16-lora"));
+});
+
 await section("keyboard users can skip the header", async () => {
   // The link is sr-only until focused, so it is real markup rather than
   // something a rendering check would see -- assert on the markup, and on the

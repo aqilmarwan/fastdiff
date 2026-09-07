@@ -21,17 +21,26 @@ export default async function SignInPage({
 }) {
   const { error, callbackUrl } = await searchParams;
   const session = await auth();
+  const target = safeCallbackUrl(callbackUrl);
 
   if (session?.user) {
-    // A signed-in visitor is normally just done. The exception is a failed
-    // provider link: Auth.js routes that error to `pages.signIn`, so bouncing
-    // unconditionally to /console would swallow it and the Settings page would
-    // look like nothing happened.
-    redirect(error ? `/console/settings?error=${encodeURIComponent(error)}` : "/console");
+    // Honour the callback rather than always landing on /console. The models
+    // cards on the public site link here with
+    // ?callbackUrl=/console/playground?variant=<id>, and anyone already signed
+    // in would otherwise be dumped on the overview with their choice silently
+    // dropped -- which is every visit after the first.
+    //
+    // `target` is the validated value, never the raw query param: this is a
+    // redirect built from attacker-controlled input, so it goes through
+    // safeCallbackUrl for the same reason the sign-in form does.
+    //
+    // The exception is a failed provider link. Auth.js routes that error to
+    // `pages.signIn`, so following the callback here would swallow it and
+    // Settings would look like nothing had happened.
+    redirect(error ? `/console/settings?error=${encodeURIComponent(error)}` : target);
   }
 
   const message = signInErrorMessage(error);
-  const target = safeCallbackUrl(callbackUrl);
 
   /*
    * `grid place-items-center`, not `flex min-h-full flex-1`. This page used to
