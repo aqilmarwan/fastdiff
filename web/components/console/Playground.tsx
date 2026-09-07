@@ -60,6 +60,35 @@ const SETTLED = ["succeeded", "failed", "canceled"];
  * and a playground whose examples produce mush teaches the wrong lesson about
  * the engines.
  */
+/**
+ * Output sizes, and which the deployed engines can actually serve.
+ *
+ * The API accepts any width and height from 256 to 1024, but a TensorRT engine
+ * is built against a fixed shape profile, and these were built for 1024x1024
+ * only. Every other size fails inside the GPU with a tensor mismatch -- probed
+ * against the live endpoint, 1024x768, 768x1024, 768x768, 896x896, 640x640 and
+ * 512x512 all fail, and the numbers in the error track the latent grid (a 512
+ * request reports 64 against the engine's 128).
+ *
+ * So the unavailable sizes are listed and disabled rather than hidden. Free
+ * width and height inputs would let you queue a job that burns quota, occupies
+ * the GPU and fails, and hiding them would leave you wondering why an API that
+ * documents 256..1024 only ever does one size. Disabled options say what the
+ * ceiling is and why.
+ *
+ * When an engine is rebuilt with more profiles, flip `available` here -- that is
+ * the only change this file needs.
+ */
+const SIZES: { value: string; label: string; available: boolean }[] = [
+  { value: "1024x1024", label: "1024 × 1024 · square", available: true },
+  { value: "1024x768", label: "1024 × 768 · landscape", available: false },
+  { value: "768x1024", label: "768 × 1024 · portrait", available: false },
+  { value: "768x768", label: "768 × 768 · square", available: false },
+  { value: "512x512", label: "512 × 512 · square", available: false },
+];
+
+const DEFAULT_SIZE = SIZES.find((size) => size.available)!.value;
+
 const EXAMPLES: { label: string; prompt: string }[] = [
   { label: "Lighthouse", prompt: "a lighthouse at dusk, dramatic sky, long exposure" },
   { label: "Wafer", prompt: "a silicon wafer under a microscope, macro, iridescent diffraction" },
@@ -83,8 +112,11 @@ export function Playground() {
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
   const [prompt, setPrompt] = useState("a lighthouse at dusk, dramatic sky");
+  const [negativePrompt, setNegativePrompt] = useState("");
   const [variantId, setVariantId] = useState("");
+  const [size, setSize] = useState(DEFAULT_SIZE);
   const [steps, setSteps] = useState(30);
+  const [guidance, setGuidance] = useState(6.5);
   const [seed, setSeed] = useState(0);
 
   const [job, setJob] = useState<Generation | null>(null);
@@ -136,10 +168,20 @@ export function Playground() {
     setError(null);
     setJob(null);
     try {
+      const [width, height] = size.split("x").map(Number);
       const response = await fetch("/v1/generations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, variantId, steps, seed }),
+        body: JSON.stringify({
+          prompt,
+          negativePrompt,
+          variantId,
+          steps,
+          guidance,
+          seed,
+          width,
+          height,
+        }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error?.message ?? "Could not queue the job.");
@@ -196,6 +238,19 @@ export function Playground() {
             </ul>
           </div>
 
+          <Field label="Negative prompt" hint="What to steer away from. Optional.">
+            {(control) => (
+              <Textarea
+                {...control}
+                value={negativePrompt}
+                onChange={(event) => setNegativePrompt(event.target.value)}
+                rows={2}
+                maxLength={2000}
+                placeholder="blurry, low quality, watermark"
+              />
+            )}
+          </Field>
+
           <Field
             label="Variant"
             error={catalogError}
@@ -222,6 +277,29 @@ export function Playground() {
           </Field>
 
           <Field
+            label="Size"
+            hint="These engines are built for a fixed 1024 × 1024 shape. Other sizes need an engine rebuilt with a matching profile."
+          >
+            {(control) => (
+              <Select
+                {...control}
+                value={size}
+                onChange={(event) => setSize(event.target.value)}
+              >
+                {SIZES.map((option) => (
+                  <option
+                    key={option.value}
+                    value={option.value}
+                    disabled={!option.available}
+                  >
+                    {option.available ? option.label : `${option.label} (engine not built)`}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+
+          <Field
             label="Steps"
             aside={<span className="font-mono text-sm text-fg tabular-nums">{steps}</span>}
           >
@@ -232,6 +310,27 @@ export function Playground() {
                 max={60}
                 value={steps}
                 onChange={(event) => setSteps(Number(event.target.value))}
+              />
+            )}
+          </Field>
+
+          <Field
+            label="Guidance"
+            hint="How literally to follow the prompt. Lower gives the model more freedom."
+            aside={
+              <span className="font-mono text-sm text-fg tabular-nums">
+                {guidance.toFixed(1)}
+              </span>
+            }
+          >
+            {(control) => (
+              <Range
+                {...control}
+                min={0}
+                max={20}
+                step={0.5}
+                value={guidance}
+                onChange={(event) => setGuidance(Number(event.target.value))}
               />
             )}
           </Field>
