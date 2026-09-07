@@ -85,7 +85,7 @@ await section("every page has an exit", async () => {
     check(`${path} links the reference`, body.includes("API reference"));
     // CC BY 2.0 with AttributionRequired set: the credit is a licence condition,
     // so losing it silently is a licensing problem, not a cosmetic one.
-    check(`${path} credits the wafer image`, body.includes("CC BY 2.0"));
+    check(`${path} credits the imagery`, /CC BY/.test(body) && body.includes("ZeptoBars"));
     check(`${path} carries the copyright`, /©\s*\d{4}\s*fastdiff/.test(body));
   }
 });
@@ -94,7 +94,12 @@ await section("models are public, and lead through sign-in", async () => {
   const home = await get("/");
   const body = text(home.body);
   check("landing lists engines", body.includes("Available engines"));
-  check("landing shows a model card", body.includes("Peak VRAM") && body.includes("Quality"));
+  // Assert the tile's own parts: the dithered plate, the identifier and the
+  // throughput tag. The old check looked for "Peak VRAM"/"Quality" labels,
+  // which the gallery layout replaced with tags.
+  check("landing shows a model tile", /\/models\/[a-z0-9-]+\.png/.test(home.body));
+  check("tile carries the identifier", body.includes("fastdiff/"));
+  check("tile carries throughput", /[0-9.]+ steps\/s/.test(body));
   // The whole flow in one assertion: the card must point at sign-in carrying the
   // playground and the chosen variant, or "see model -> auth -> playground" is
   // just three pages that do not know about each other.
@@ -102,9 +107,12 @@ await section("models are public, and lead through sign-in", async () => {
   const decoded = decodeURIComponent(cta);
   check("card CTA routes through sign-in to the playground",
         decoded.startsWith("/console/playground?variant="), decoded || "no CTA found");
-  // Unservable engines must not be advertised to people who cannot run them.
-  check("landing hides engines with no bundle",
-        !body.includes("fp8-lora") && !body.includes("fp16-lora"));
+  // The catalog must survive the GPU being asleep. This is the check that would
+  // have caught the live homepage rendering an empty space where the models go,
+  // because fetchVariants() throws whenever the inference service is down.
+  check("landing lists every engine, backend up or not",
+        ["fp16-base", "int8-base", "fp8-base", "fp16-lora", "fp8-lora"]
+          .every((id) => body.includes(id)));
 });
 
 await section("keyboard users can skip the header", async () => {

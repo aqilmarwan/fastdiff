@@ -69,19 +69,23 @@ export function Footer() {
           <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-faint">
             <p>&copy; {COPYRIGHT_YEAR} fastdiff</p>
 
-            {/* Not decoration. The hero band derives from a Commons photograph
-                published CC BY 2.0 with AttributionRequired set, so this credit
-                is a licence condition. scripts/wafer.py has the provenance. */}
-            <p>
-              Wafer image by .RGB.,{" "}
+            {/* Not decoration. The hero band and every model plate derive from
+                Wikimedia Commons photographs, and the CC BY ones carry
+                AttributionRequired -- so this is a licence condition, not a
+                courtesy. Sources are named in scripts/wafer.py and
+                scripts/dither.py. None of them are share-alike, deliberately:
+                that would have propagated to this project. */}
+            <p className="max-w-md leading-relaxed">
+              Imagery by .RGB., ZeptoBars and Lenore Edman{" "}
               <a
                 href="https://creativecommons.org/licenses/by/2.0"
                 rel="license noopener noreferrer"
                 target="_blank"
                 className={`rounded-sm underline underline-offset-4 hover:text-muted ${FOCUS_RING}`}
               >
-                CC BY 2.0
+                CC BY
               </a>
+              , and the U.S. Department of Energy (public domain).
             </p>
           </div>
         </div>
