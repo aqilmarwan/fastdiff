@@ -147,6 +147,10 @@ export function Playground() {
   // Stop polling if the component goes away mid-job.
   useEffect(() => () => { if (polling.current) clearTimeout(polling.current); }, []);
 
+  /**
+   * Polls a generation job's status until it reaches a settled state.
+   * Fetches the job from the API and schedules the next poll if still in progress.
+   */
   async function poll(id: string) {
     try {
       const response = await fetch(`/v1/generations/${id}`);
@@ -162,6 +166,11 @@ export function Playground() {
     }
   }
 
+  /**
+   * Handles form submission to create a new generation.
+   * Queues a job with the prompt, negative prompt, guidance, dimensions and other
+   * parameters, then starts polling for results.
+   */
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setSubmitting(true);
