@@ -182,26 +182,17 @@ export default async function LandingPage() {
           </p>
 
           {/* Fastest first: the whole point of the section is the tradeoff, and
-              the top of the list should be the end of the curve people came for. */}
-          <div className="grid gap-4 lg:grid-cols-2">
+              the top of the grid should be the end of the curve people came for. */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[...catalog]
               .sort((a, b) => b.stepsPerSec - a.stepsPerSec)
               .map((variant) => (
                 <ModelCard
                   key={variant.id}
                   variant={variant}
-                  action={
-                    <LinkButton
-                      href={`/signin?callbackUrl=${encodeURIComponent(
-                        `/console/playground?variant=${variant.id}`,
-                      )}`}
-                      variant="secondary"
-                      size="sm"
-                    >
-                      Sign in to try
-                      <ArrowRight size={15} aria-hidden />
-                    </LinkButton>
-                  }
+                  href={`/signin?callbackUrl=${encodeURIComponent(
+                    `/console/playground?variant=${variant.id}`,
+                  )}`}
                 />
               ))}
           </div>

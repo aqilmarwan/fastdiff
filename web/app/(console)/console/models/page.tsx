@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
-import { ArrowRight } from "lucide-react";
-
 import { ModelCard } from "@/components/models/ModelCard";
-import { ErrorState, LinkButton, PageHeader } from "@/components/ui";
+import { ErrorState, PageHeader } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
 import { servable } from "@/lib/models";
 
@@ -41,22 +39,13 @@ export default async function ModelsPage() {
         title="Models"
         description={`${ready} of ${catalog.length} engines are ready to serve. Every one is SDXL at 1024×1024; they differ in the precision the weights are quantised to.`}
       />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {sorted.map((variant) => (
           <ModelCard
             key={variant.id}
             variant={variant}
             showAvailability
-            action={
-              <LinkButton
-                href={`/console/playground?variant=${encodeURIComponent(variant.id)}`}
-                variant="secondary"
-                size="sm"
-              >
-                Open in playground
-                <ArrowRight size={15} aria-hidden />
-              </LinkButton>
-            }
+            href={`/console/playground?variant=${encodeURIComponent(variant.id)}`}
           />
         ))}
       </div>
