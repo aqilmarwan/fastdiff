@@ -102,9 +102,12 @@ await section("models are public, and lead through sign-in", async () => {
   const decoded = decodeURIComponent(cta);
   check("card CTA routes through sign-in to the playground",
         decoded.startsWith("/console/playground?variant="), decoded || "no CTA found");
-  // Unservable engines must not be advertised to people who cannot run them.
-  check("landing hides engines with no bundle",
-        !body.includes("fp8-lora") && !body.includes("fp16-lora"));
+  // The catalog must survive the GPU being asleep. This is the check that would
+  // have caught the live homepage rendering an empty space where the models go,
+  // because fetchVariants() throws whenever the inference service is down.
+  check("landing lists every engine, backend up or not",
+        ["fp16-base", "int8-base", "fp8-base", "fp16-lora", "fp8-lora"]
+          .every((id) => body.includes(id)));
 });
 
 await section("keyboard users can skip the header", async () => {

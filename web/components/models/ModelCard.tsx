@@ -53,12 +53,21 @@ function Chip({ children }: { children: ReactNode }) {
 export function ModelCard({
   variant,
   action,
+  showAvailability = false,
 }: {
   variant: InferenceVariant;
   action?: ReactNode;
+  /**
+   * Dim the card and replace its action when the engine bundle is not on the
+   * serving volume. The console turns this on -- it is a tool, and picking an
+   * engine that cannot run wastes a real request. The public site leaves it
+   * off: which engines happen to be warm is an operational detail, and a shop
+   * window should not read as a status board.
+   */
+  showAvailability?: boolean;
 }) {
   const precision = precisionOf(variant.id);
-  const ready = servable(variant);
+  const ready = !showAvailability || servable(variant);
   const preview = previewFor(variant.id);
   const rule = precision ? RULE[precision] : "border-l-line-strong";
   const wash = precision ? WASH[precision] : "bg-panel-2";

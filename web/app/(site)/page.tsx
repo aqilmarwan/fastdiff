@@ -6,7 +6,7 @@ import { ModelCard } from "@/components/models/ModelCard";
 import { Container } from "@/components/site/Container";
 import { LinkButton, PrecisionBadge, TextLink } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
-import { servable } from "@/lib/models";
+import { FALLBACK_VARIANTS } from "@/lib/catalog";
 
 export const metadata: Metadata = {
   title: "fastdiff — SDXL image generation API with measured metrics",
@@ -35,17 +35,25 @@ const RESPONSE = `{
  * Live catalog. Hidden entirely when the inference service is unreachable -- a
  * page claiming engines that aren't serving is worse than one that says nothing.
  */
-async function variants(): Promise<InferenceVariant[] | null> {
+/**
+ * The catalog, live when possible and static when not.
+ *
+ * This page used to render nothing where the models should be whenever the
+ * inference service was unreachable, which includes every moment the GPU is
+ * scaled down or stopped. That is the wrong tradeoff for the first thing anyone
+ * sees: the catalog only changes when the service redeploys, so a snapshot is
+ * perfectly good content and the page should never be empty because a GPU is
+ * asleep.
+ *
+ * Every variant is shown, including ones whose engine bundle is not currently
+ * on the serving volume. Which engines happen to be warm is an operational
+ * detail, and the landing page is a shop window, not a status board.
+ */
+async function variants(): Promise<InferenceVariant[]> {
   try {
-    // Only engines that can actually serve. The catalog is the service's config
-    // matrix, so it also lists variants whose bundle is not on the volume --
-    // three of five, at the time of writing. Advertising those to someone who
-    // has not signed up yet means promising a generation that would fail, and
-    // it also skewed the headline: the hero used to quote "up to 16.4 steps/s"
-    // from fp8-base, a number nobody could actually obtain.
-    return (await fetchVariants()).filter(servable);
+    return await fetchVariants();
   } catch {
-    return null;
+    return FALLBACK_VARIANTS;
   }
 }
 

@@ -46,6 +46,7 @@ export default async function ModelsPage() {
           <ModelCard
             key={variant.id}
             variant={variant}
+            showAvailability
             action={
               <LinkButton
                 href={`/console/playground?variant=${encodeURIComponent(variant.id)}`}
