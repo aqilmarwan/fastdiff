@@ -107,13 +107,13 @@ const EXAMPLES: { label: string; prompt: string }[] = [
  * to the inference service directly over SSE, which made it a nicer demo and a
  * worse answer to "why does my API call behave differently?".
  */
-export function Playground() {
+export function Playground({ initialVariantId }: { initialVariantId?: string }) {
   const [variants, setVariants] = useState<Variant[] | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
   const [prompt, setPrompt] = useState("a lighthouse at dusk, dramatic sky");
   const [negativePrompt, setNegativePrompt] = useState("");
-  const [variantId, setVariantId] = useState("");
+  const [variantId, setVariantId] = useState(initialVariantId ?? "");
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [steps, setSteps] = useState(30);
   const [guidance, setGuidance] = useState(6.5);
@@ -135,14 +135,21 @@ export function Playground() {
       .then((data) => {
         if (!alive) return;
         setVariants(data);
-        setVariantId((current) => current || data[0]?.id || "");
-        setSteps(data[0]?.defaultSteps ?? 30);
+        // A ?variant= from the models page wins, but only if the catalog still
+        // serves it -- the id arrives in a URL anyone can edit, and a <select>
+        // whose value matches no <option> renders blank and submits nothing.
+        setVariantId((current) => {
+          const known = data.some((variant) => variant.id === current);
+          return known ? current : data[0]?.id ?? "";
+        });
+        const chosen = data.find((variant) => variant.id === initialVariantId) ?? data[0];
+        setSteps(chosen?.defaultSteps ?? 30);
       })
       .catch((cause) => alive && setCatalogError(cause.message));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [initialVariantId]);
 
   // Stop polling if the component goes away mid-job.
   useEffect(() => () => { if (polling.current) clearTimeout(polling.current); }, []);

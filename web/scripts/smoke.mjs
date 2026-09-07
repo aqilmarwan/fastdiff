@@ -182,6 +182,7 @@ if (SESSION) {
   await section("signed-in console", async () => {
     for (const [path, needle] of [
       ["/console", "Overview"],
+      ["/console/models", "Models"],
       ["/console/playground", "Playground"],
       ["/console/generations", "Generations"],
       ["/console/keys", "API keys"],
