@@ -47,11 +47,21 @@ const RESPONSE = `{
  * detail, and the landing page is a shop window, not a status board.
  */
 async function variants(): Promise<InferenceVariant[]> {
+  let live: InferenceVariant[] = [];
   try {
-    return await fetchVariants();
+    live = await fetchVariants();
   } catch {
-    return FALLBACK_VARIANTS;
+    // Every backend unreachable. The snapshot alone still fills the page.
   }
+
+  // Union, live winning on id. Not "live if any, else snapshot": the catalog is
+  // served by two GPUs now, and either can be asleep independently. Preferring
+  // whatever came back would quietly delete five SDXL models from the gallery
+  // the moment their app scaled down and only FLUX answered -- a page that
+  // loses half its products because a machine is idle.
+  const byId = new Map(FALLBACK_VARIANTS.map((variant) => [variant.id, variant]));
+  for (const variant of live) byId.set(variant.id, variant);
+  return [...byId.values()];
 }
 
 /**

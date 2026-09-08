@@ -16,7 +16,7 @@
  * quietly disagreeing with the backend.
  */
 
-const SYNCED_ENGINES = new Set(["fp16-base", "int8-base"]);
+const SYNCED_ENGINES = new Set(["fp16-base", "int8-base", "bf16-schnell"]);
 
 export function servable(variant: { id: string; available?: boolean }): boolean {
   // The backend knows better than we do, whenever it chooses to tell us.
@@ -46,6 +46,20 @@ export function previewFor(id: string): string | null {
 /** Rough time for one generation at the engine's own default step count. */
 export function typicalSeconds(variant: { defaultSteps: number; stepsPerSec: number }): number {
   return variant.defaultSteps / variant.stepsPerSec;
+}
+
+/**
+ * Whether a variant's registry block holds real measurements.
+ *
+ * A catalog entry can exist before its engine has been built and benchmarked --
+ * inference/flux.yaml ships exactly that, with a comment calling the numbers
+ * placeholders and saying not to quote them. Rendered literally they read
+ * "0.0 steps/s, 0.0 GB", and the derived duration is defaultSteps / 0, which
+ * prints "~Infinitys" on a public page. Zero throughput is the tell: no engine
+ * that runs at all does zero steps per second.
+ */
+export function isBenchmarked(metrics?: { stepsPerSec: number }): boolean {
+  return Boolean(metrics && metrics.stepsPerSec > 0);
 }
 
 /**
@@ -115,14 +129,4 @@ export function toGallery(variant: {
  * already flags as the next dtype that matters. It needs its own engine build,
  * not a re-quantisation of what is here.
  */
-export const ANNOUNCED: GalleryModel[] = [
-  {
-    id: "flux1-schnell",
-    label: "FLUX.1 [schnell]",
-    precision: "BF16",
-    blurb:
-      "Black Forest Labs' 12B rectified-flow transformer, timestep-distilled to four steps. A different architecture from the SDXL engines, and bf16-native, so it needs its own engine build rather than a re-quantisation.",
-    licence: "Apache-2.0",
-    status: "announced",
-  },
-];
+export const ANNOUNCED: GalleryModel[] = [];

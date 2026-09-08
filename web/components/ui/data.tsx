@@ -20,6 +20,7 @@ export type BadgeTone =
   | "good"
   | "warn"
   | "bad"
+  | "bf16"
   | "fp16"
   | "int8"
   | "fp8";
@@ -34,6 +35,7 @@ const TONE: Record<BadgeTone, string> = {
   good: "border-good/30 bg-good/10 text-good",
   warn: "border-warn/30 bg-warn/10 text-warn",
   bad: "border-bad/30 bg-bad/10 text-bad",
+  bf16: "border-bf16/30 bg-bf16/10 text-bf16",
   fp16: "border-fp16/30 bg-fp16/10 text-fp16",
   int8: "border-int8/30 bg-int8/10 text-int8",
   fp8: "border-fp8/30 bg-fp8/10 text-fp8",
@@ -75,7 +77,7 @@ export function StatusBadge({ status }: { status: string }) {
 
 export function PrecisionBadge({ precision }: { precision: string }) {
   const tone = precision.toLowerCase();
-  if (tone !== "fp16" && tone !== "int8" && tone !== "fp8") {
+  if (tone !== "bf16" && tone !== "fp16" && tone !== "int8" && tone !== "fp8") {
     return <Badge tone="neutral">{precision}</Badge>;
   }
   return <Badge tone={tone}>{precision}</Badge>;
@@ -152,10 +154,10 @@ export function ListRow({
   title: ReactNode;
   meta?: ReactNode;
   trailing?: ReactNode;
-  accent?: "fp16" | "int8" | "fp8" | null;
+  accent?: "bf16" | "fp16" | "int8" | "fp8" | null;
 }) {
   const rule = accent
-    ? { fp16: "border-l-2 border-l-fp16", int8: "border-l-2 border-l-int8", fp8: "border-l-2 border-l-fp8" }[accent]
+    ? { bf16: "border-l-2 border-l-bf16", fp16: "border-l-2 border-l-fp16", int8: "border-l-2 border-l-int8", fp8: "border-l-2 border-l-fp8" }[accent]
     : "";
 
   return (

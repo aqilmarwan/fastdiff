@@ -112,8 +112,9 @@ await section("models are public, and lead through sign-in", async () => {
   // because fetchVariants() throws whenever the inference service is down.
   // An announced model must be visibly announced. If this ever passes while the
   // tile shows fabricated tags, the card is lying about a benchmark nobody ran.
-  check("flux is listed", body.includes("flux1-schnell"));
-  check("flux is marked unbuilt", body.includes("coming soon") && body.includes("not benchmarked yet"));
+  // FLUX is served now, from its own backend on its own TensorRT version.
+  // Asserting it here is what proves the two catalogs are actually merged.
+  check("flux is listed alongside sdxl", body.includes("bf16-schnell"));
   check("landing lists every engine, backend up or not",
         ["fp16-base", "int8-base", "fp8-base", "fp16-lora", "fp8-lora"]
           .every((id) => body.includes(id)));
@@ -142,7 +143,8 @@ await section("design system compiled", async () => {
   const css = (await get(href)).body;
   for (const needle of ["--color-fp16", "--color-int8", "--color-fp8", "text-fp16", "bg-fp16",
                         "--container-site", "max-w-site", "--spacing-section", "pt-section",
-                        "hero-wafer", "image-rendering", "-webkit-mask-image"]) {
+                        "hero-wafer", "image-rendering", "-webkit-mask-image",
+                        "--color-bf16", "text-bf16"]) {
     check(`css emits ${needle}`, css.includes(needle));
   }
   // Deleted classes must not creep back in.

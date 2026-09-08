@@ -7,9 +7,9 @@
  * engine naming scheme must degrade to "no badge", never to a wrong colour.
  */
 
-export type Precision = "fp16" | "int8" | "fp8";
+export type Precision = "bf16" | "fp16" | "int8" | "fp8";
 
 export function precisionOf(variantId: string): Precision | null {
-  const match = /^(fp16|int8|fp8)\b/i.exec(variantId);
+  const match = /^(bf16|fp16|int8|fp8)\b/i.exec(variantId);
   return match ? (match[1].toLowerCase() as Precision) : null;
 }

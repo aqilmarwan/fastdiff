@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import { FOCUS_RING, surfaceClass } from "@/components/ui";
-import { servable, typicalSeconds, type GalleryModel } from "@/lib/models";
+import { isBenchmarked, servable, typicalSeconds, type GalleryModel } from "@/lib/models";
 import { precisionOf } from "@/lib/precision";
 
 /**
@@ -40,11 +40,13 @@ import { precisionOf } from "@/lib/precision";
  *  so `text-${precision}` compiles to nothing at all -- no error, no warning,
  *  just an uncoloured chip. tests/design-system.test.ts guards this. */
 const CHIP: Record<string, string> = {
+  bf16: "border-bf16/30 bg-bf16/10 text-bf16",
   fp16: "border-fp16/30 bg-fp16/10 text-fp16",
   int8: "border-int8/30 bg-int8/10 text-int8",
   fp8: "border-fp8/30 bg-fp8/10 text-fp8",
 };
 const RULE: Record<string, string> = {
+  bf16: "border-t-bf16",
   fp16: "border-t-fp16",
   int8: "border-t-int8",
   fp8: "border-t-fp8",
@@ -116,11 +118,11 @@ export function ModelCard({
             width a three-column grid of labelled figures collides, and these
             numbers are for comparing across cards, not reading in depth. */}
         <div className="mt-3 flex flex-wrap gap-1">
-          {model.metrics ? (
+          {isBenchmarked(model.metrics) && model.metrics ? (
             <>
               <Tag>{model.metrics.stepsPerSec.toFixed(1)} steps/s</Tag>
               <Tag>{model.metrics.vramGB.toFixed(1)} GB</Tag>
-              <Tag>q{model.metrics.quality}</Tag>
+              {model.metrics.quality > 0 ? <Tag>q{model.metrics.quality}</Tag> : null}
               <Tag>~{typicalSeconds(model.metrics).toFixed(1)}s</Tag>
             </>
           ) : (

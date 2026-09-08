@@ -17,10 +17,29 @@ import type { GenerationMetrics } from "@/lib/db/schema";
 const GENERATE_TIMEOUT_MS = 120_000;
 const CATALOG_TIMEOUT_MS = 10_000;
 
+/**
+ * The GPU services, in priority order.
+ *
+ * There is more than one because TensorRT plans are not portable across
+ * versions: the FLUX engines are built on TRT 10.7 and the SDXL ones on 10.3, so
+ * one process genuinely cannot serve both. That is a hardware-shaped constraint
+ * leaking into the API layer, and merging the catalogs here is what keeps it
+ * from leaking any further -- callers of /v1/variants see one list.
+ *
+ * FLUX is optional. Without FLUX_INFERENCE_URL the app behaves exactly as it did
+ * with a single backend, which is what makes this safe to deploy before the
+ * second GPU is up.
+ */
+function backends(): string[] {
+  return [process.env.INFERENCE_URL, process.env.FLUX_INFERENCE_URL]
+    .filter((url): url is string => Boolean(url))
+    .map((url) => url.replace(/\/$/, ""));
+}
+
 function baseUrl(): string {
-  const url = process.env.INFERENCE_URL;
-  if (!url) throw upstreamError("Inference backend is not configured.");
-  return url.replace(/\/$/, "");
+  const [primary] = backends();
+  if (!primary) throw upstreamError("Inference backend is not configured.");
+  return primary;
 }
 
 function headers(): Record<string, string> {
@@ -34,7 +53,7 @@ function headers(): Record<string, string> {
 export type InferenceVariant = {
   id: string;
   label: string;
-  precision: "FP16" | "INT8" | "FP8";
+  precision: "BF16" | "FP16" | "INT8" | "FP8";
   style: "Base" | "LoRA";
   base: string;
   loraName?: string | null;
@@ -53,23 +72,59 @@ export type InferenceVariant = {
   available?: boolean;
 };
 
-export async function fetchVariants(): Promise<InferenceVariant[]> {
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl()}/variants`, {
-      headers: headers(),
-      signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
-      // The catalog changes only on redeploy; a short cache spares the backend.
-      next: { revalidate: 60 },
-    });
-  } catch {
-    throw upstreamError("Inference backend is unreachable.");
-  }
-
+async function catalogOf(url: string): Promise<InferenceVariant[]> {
+  const response = await fetch(`${url}/variants`, {
+    headers: headers(),
+    signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+    // The catalog changes only on redeploy; a short cache spares the backend.
+    next: { revalidate: 60 },
+  });
   if (!response.ok) {
     throw upstreamError(`Inference backend returned ${response.status} for /variants.`);
   }
   return (await response.json()) as InferenceVariant[];
+}
+
+/**
+ * Every variant every backend serves, as one list.
+ *
+ * A backend that is down contributes nothing rather than failing the call: one
+ * asleep GPU should not blank the catalog of the other. Only when *all* of them
+ * are unreachable does this throw, which is the condition the callers already
+ * treat as "no catalog".
+ */
+export async function fetchVariants(): Promise<InferenceVariant[]> {
+  const urls = backends();
+  if (urls.length === 0) throw upstreamError("Inference backend is not configured.");
+
+  const results = await Promise.allSettled(urls.map(catalogOf));
+  const variants = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  if (variants.length === 0) throw upstreamError("Inference backend is unreachable.");
+  return variants;
+}
+
+/**
+ * Which backend serves a given variant.
+ *
+ * Deliberately not a field on InferenceVariant: that type is serialized straight
+ * out of GET /v1/variants, so a `backendUrl` on it would publish the GPU
+ * services' addresses to every browser -- and those have no authentication of
+ * their own. The mapping stays here, server-side, and is rebuilt from the same
+ * cached catalog fetches.
+ */
+async function backendFor(variantId: string): Promise<string> {
+  const urls = backends();
+  for (const url of urls) {
+    try {
+      const catalog = await catalogOf(url);
+      if (catalog.some((variant) => variant.id === variantId)) return url;
+    } catch {
+      // A backend that cannot answer cannot own the variant either.
+    }
+  }
+  // Unknown id: let the primary reject it, so the caller sees the backend's own
+  // "unknown model/variant 'x'; served variants: ..." rather than a vaguer one.
+  return baseUrl();
 }
 
 export type GenerateRequest = {
@@ -88,7 +143,7 @@ export type GenerateResult = { imageUrl: string; metrics: GenerationMetrics };
 export async function runGeneration(input: GenerateRequest): Promise<GenerateResult> {
   let response: Response;
   try {
-    response = await fetch(`${baseUrl()}/v1/images/generations`, {
+    response = await fetch(`${await backendFor(input.variantId)}/v1/images/generations`, {
       method: "POST",
       headers: headers(),
       signal: AbortSignal.timeout(GENERATE_TIMEOUT_MS),
