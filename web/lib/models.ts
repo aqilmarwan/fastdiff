@@ -117,12 +117,12 @@ export function toGallery(variant: {
  */
 export const ANNOUNCED: GalleryModel[] = [
   {
-    id: "flux1-dev",
-    label: "FLUX.1 [dev]",
+    id: "flux1-schnell",
+    label: "FLUX.1 [schnell]",
     precision: "BF16",
     blurb:
-      "Black Forest Labs' 12B rectified-flow transformer. A different architecture from the SDXL engines, and bf16-native, so it needs its own engine build rather than a re-quantisation.",
-    licence: "FLUX.1 [dev] Non-Commercial",
+      "Black Forest Labs' 12B rectified-flow transformer, timestep-distilled to four steps. A different architecture from the SDXL engines, and bf16-native, so it needs its own engine build rather than a re-quantisation.",
+    licence: "Apache-2.0",
     status: "announced",
   },
 ];
