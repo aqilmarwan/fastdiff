@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { ModelCard } from "@/components/models/ModelCard";
 import { ErrorState, PageHeader } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
-import { servable } from "@/lib/models";
+import { ANNOUNCED, servable, toGallery } from "@/lib/models";
 
 export const metadata: Metadata = { title: "Models · fastdiff console" };
 
@@ -40,12 +40,16 @@ export default async function ModelsPage() {
         description={`${ready} of ${catalog.length} engines are ready to serve. Every one is SDXL at 1024×1024; they differ in the precision the weights are quantised to.`}
       />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {sorted.map((variant) => (
+        {[...sorted.map(toGallery), ...ANNOUNCED].map((model) => (
           <ModelCard
-            key={variant.id}
-            variant={variant}
+            key={model.id}
+            model={model}
             showAvailability
-            href={`/console/playground?variant=${encodeURIComponent(variant.id)}`}
+            href={
+              model.status === "announced"
+                ? "/docs"
+                : `/console/playground?variant=${encodeURIComponent(model.id)}`
+            }
           />
         ))}
       </div>

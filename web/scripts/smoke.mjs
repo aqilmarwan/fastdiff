@@ -110,6 +110,10 @@ await section("models are public, and lead through sign-in", async () => {
   // The catalog must survive the GPU being asleep. This is the check that would
   // have caught the live homepage rendering an empty space where the models go,
   // because fetchVariants() throws whenever the inference service is down.
+  // An announced model must be visibly announced. If this ever passes while the
+  // tile shows fabricated tags, the card is lying about a benchmark nobody ran.
+  check("flux is listed", body.includes("flux1-dev"));
+  check("flux is marked unbuilt", body.includes("coming soon") && body.includes("not benchmarked yet"));
   check("landing lists every engine, backend up or not",
         ["fp16-base", "int8-base", "fp8-base", "fp16-lora", "fp8-lora"]
           .every((id) => body.includes(id)));

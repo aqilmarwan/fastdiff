@@ -47,3 +47,82 @@ export function previewFor(id: string): string | null {
 export function typicalSeconds(variant: { defaultSteps: number; stepsPerSec: number }): number {
   return variant.defaultSteps / variant.stepsPerSec;
 }
+
+/**
+ * What the gallery renders.
+ *
+ * `metrics` is optional, and that is the whole point of this type existing.
+ * InferenceVariant always carries throughput, VRAM and quality because those
+ * come from `registry` in inference/variants.yaml, which the build flow fills in
+ * from an actual benchmark. A model we have announced but not built has no such
+ * numbers, and inventing plausible ones would put a fabricated benchmark on a
+ * public page. So the type makes their absence representable, and the card
+ * renders a plain "not benchmarked yet" instead of tags.
+ */
+export type GalleryModel = {
+  id: string;
+  label: string;
+  precision: string;
+  blurb: string;
+  licence: string;
+  status: "served" | "announced";
+  metrics?: {
+    stepsPerSec: number;
+    vramGB: number;
+    quality: number;
+    defaultSteps: number;
+  };
+};
+
+/** Adapt a served variant from the inference service into a gallery model. */
+export function toGallery(variant: {
+  id: string;
+  label: string;
+  precision: string;
+  blurb: string;
+  licence: string;
+  stepsPerSec: number;
+  vramGB: number;
+  quality: number;
+  defaultSteps: number;
+}): GalleryModel {
+  return {
+    id: variant.id,
+    label: variant.label,
+    precision: variant.precision,
+    blurb: variant.blurb,
+    licence: variant.licence,
+    status: "served",
+    metrics: {
+      stepsPerSec: variant.stepsPerSec,
+      vramGB: variant.vramGB,
+      quality: variant.quality,
+      defaultSteps: variant.defaultSteps,
+    },
+  };
+}
+
+/**
+ * Models announced on the site but not yet built as engines.
+ *
+ * Declared here rather than in inference/variants.yaml on purpose: that file
+ * describes what the service can serve, and every entry in it is expected to
+ * have an engine bundle behind it. Something with no bundle would break the
+ * catalog's meaning and make /variants a wish list.
+ *
+ * FLUX is not a fourth precision of SDXL, it is a different architecture -- a
+ * 12B rectified-flow transformer, and bf16-native, which inference/trt_runtime.py
+ * already flags as the next dtype that matters. It needs its own engine build,
+ * not a re-quantisation of what is here.
+ */
+export const ANNOUNCED: GalleryModel[] = [
+  {
+    id: "flux1-dev",
+    label: "FLUX.1 [dev]",
+    precision: "BF16",
+    blurb:
+      "Black Forest Labs' 12B rectified-flow transformer. A different architecture from the SDXL engines, and bf16-native, so it needs its own engine build rather than a re-quantisation.",
+    licence: "FLUX.1 [dev] Non-Commercial",
+    status: "announced",
+  },
+];
