@@ -19,7 +19,10 @@ from pydantic.alias_generators import to_camel
 
 import config
 
-Precision = Literal["FP16", "INT8", "FP8"]
+# BF16 is the FLUX baseline precision. This is a pydantic Literal, so a catalog
+# declaring a precision missing from this list 500s GET /variants rather than
+# degrading, which is why it is widened before any FLUX catalog is added.
+Precision = Literal["FP16", "BF16", "INT8", "FP8"]
 Style = Literal["Base", "LoRA"]
 
 
