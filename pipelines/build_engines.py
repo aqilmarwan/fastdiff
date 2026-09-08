@@ -518,7 +518,12 @@ def _UNetCalibrator(cache_path: Path, calib_dir: Optional[Path] = None, num_batc
     return _Calib()
 
 
-def _build_engine(onnx_path: Path, plan_path: Path, precision: str) -> None:
+def _build_engine(onnx_path: Path, plan_path: Path, precision: str, *,
+                  profiles: Optional[dict] = None) -> None:
+    """Build one engine. `profiles` maps input name -> (min, opt, max) shape and
+    replaces the SDXL batch-1/2/2 default; FLUX needs it because its packed latent
+    has a dynamic *sequence* dim, which the default would clamp to 2 tokens.
+    """
     import tensorrt as trt
 
     class _Logger(trt.ILogger):
@@ -580,10 +585,18 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str) -> None:
         # engine actually faster than the fp16 baseline.
         _set("INT8")
         _set("FP16")
+    elif precision == "bf16":
+        # BF16 only, deliberately without FP16 alongside: FLUX is bf16-native, and
+        # offering both lets TRT silently pick fp16 kernels for it. Whether adding
+        # FP16 is faster is a one-flag experiment, not an assumption to bake in.
+        _set("BF16")
     else:
         _set("FP16")                                # fp16 fallback for unsupported layers
 
-    _add_dynamic_profile(builder, network, cfg, trt)
+    if profiles:
+        _add_explicit_profile(builder, network, cfg, profiles)
+    else:
+        _add_dynamic_profile(builder, network, cfg, trt)
 
     print(f"[build-trt] building {plan_path.name} ({precision}, strongly_typed={strongly_typed}) ...", flush=True)
     serialized = builder.build_serialized_network(network, cfg)
@@ -594,6 +607,28 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str) -> None:
     # accepts its buffer view.
     plan_path.write_bytes(bytes(serialized))
     print(f"[build-trt] built {plan_path.name} ({serialized.nbytes / 1e6:.0f} MB, {precision})", flush=True)
+
+
+def _add_explicit_profile(builder, network, cfg, profiles: dict) -> None:
+    """Set each input's (min, opt, max) shape from an explicit table.
+
+    The SDXL default below assumes every dynamic dim means CFG batch. FLUX breaks
+    that on both counts: batch is pinned at 1 (it is guidance-distilled, so there is
+    no uncond pass) and the dynamic dim is the packed sequence length, which varies
+    with resolution. Silently clamping that to 2 would build an engine that accepts a
+    two-token image.
+    """
+    profile = builder.create_optimization_profile()
+    for i in range(network.num_inputs):
+        inp = network.get_input(i)
+        if inp.name not in profiles:
+            raise KeyError(
+                f"no shape profile for engine input {inp.name!r}; "
+                f"have {sorted(profiles)}"
+            )
+        lo, opt, hi = profiles[inp.name]
+        profile.set_shape(inp.name, lo, opt, hi)
+    cfg.add_optimization_profile(profile)
 
 
 def _add_dynamic_profile(builder, network, cfg, trt) -> None:

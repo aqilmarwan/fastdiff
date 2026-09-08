@@ -1,0 +1,253 @@
+"""Offline: FLUX.1-schnell -> ONNX -> TensorRT engine bundle.
+
+The FLUX sibling of build_engines.py. Separate module rather than a branch inside
+it, because every shape constant there is SDXL's (`_B, _SEQ, _LAT = 2, 77, 128`,
+four latent channels, a 2048-wide encoder_hidden_states) and that file builds the
+engines currently serving production. What is architecture-neutral is imported
+rather than copied: `_build_engine` and `publish_s3`.
+
+A bundle is the same contract as the SDXL one, with a different component list:
+    transformer.plan  vae_decoder.plan
+    tokenizer/  tokenizer_2/  text_encoder/  text_encoder_2/  metadata.json
+
+Three things here differ from the SDXL build in ways that bite:
+
+* **Dynamic sequence, static batch.** The packed latent is `[1, S, 64]` where S
+  varies with resolution, and batch is pinned at 1 because schnell is
+  guidance-distilled and needs no uncond pass. build_engines' profile helper
+  assumes the opposite on both counts, so FLUX passes an explicit profile table.
+* **The transformer is loaded on its own**, not via FluxPipeline. T5 is ~9.5 GB
+  and CLIP another ~250 MB; neither is needed to export the transformer, and
+  keeping them off the device is the single biggest memory win in a 12B export.
+* **metadata.json is written to be read.** The VAE's scale and shift, the
+  scheduler's parameters and the tokenizer sequence length are properties of the
+  checkpoint, and serving reads them back rather than hardcoding them. They are
+  taken from the checkpoint's own config files, never assumed.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Optional
+
+log = logging.getLogger("studio.flux_engines")
+
+# Packing: the VAE downsamples 8x and the transformer patchifies 2x2 on top, so a
+# token covers 16 pixels and carries 16 latent channels * 4 = 64 features.
+PATCH = 2
+VAE_DOWNSAMPLE = 8
+LATENT_CHANNELS = 16
+PACKED_FEATURES = LATENT_CHANNELS * PATCH * PATCH  # 64
+
+# The engine's input names. These are the contract with
+# inference/flux_pipelines.denoise, which feeds exactly these keys, and
+# pipelines/tests/test_flux_backend.py pins them from the serving side.
+TRANSFORMER_INPUTS = ("hidden_states", "timestep", "encoder_hidden_states",
+                      "pooled_projections", "img_ids", "txt_ids")
+TRANSFORMER_OUTPUT = "output"
+
+
+def seq_len_for(height: int, width: int) -> int:
+    """Packed token count for an image size: one token per 16x16 pixels."""
+    return (height // (VAE_DOWNSAMPLE * PATCH)) * (width // (VAE_DOWNSAMPLE * PATCH))
+
+
+class _TransformerWrap:
+    """Positional-argument wrapper for ONNX export.
+
+    torch.onnx.export traces positionally, but FluxTransformer2DModel takes
+    keywords and returns a dataclass, so the wrapper fixes an argument order (the
+    one TRANSFORMER_INPUTS declares) and unwraps `.sample`. `guidance` is
+    deliberately absent: schnell is built with guidance_embeds=False and passing
+    one would change the graph.
+    """
+
+    def __new__(cls, model):
+        import torch
+
+        class _Wrap(torch.nn.Module):
+            def __init__(self, m):
+                super().__init__()
+                self.m = m
+
+            def forward(self, hidden_states, timestep, encoder_hidden_states,
+                        pooled_projections, img_ids, txt_ids):
+                return self.m(
+                    hidden_states=hidden_states,
+                    timestep=timestep,
+                    encoder_hidden_states=encoder_hidden_states,
+                    pooled_projections=pooled_projections,
+                    img_ids=img_ids,
+                    txt_ids=txt_ids,
+                    return_dict=False,
+                )[0]
+
+        return _Wrap(model)
+
+
+def transformer_dummies(seq_len: int, txt_len: int, joint_dim: int, pooled_dim: int,
+                        device="cpu", dtype=None):
+    """One dummy per TRANSFORMER_INPUTS, in that order.
+
+    img_ids/txt_ids are rank 2 `[S, 3]`, matching diffusers 0.31. They were
+    `[B, S, 3]` in other versions and the wrong rank is a scrambled image rather
+    than an error, so the export asserts it.
+    """
+    import torch
+
+    dtype = dtype or torch.bfloat16
+    kw = {"device": device, "dtype": dtype}
+    return (
+        torch.randn(1, seq_len, PACKED_FEATURES, **kw),   # hidden_states
+        torch.tensor([0.5], **kw),                        # timestep, already 0..1
+        torch.randn(1, txt_len, joint_dim, **kw),         # encoder_hidden_states (T5)
+        torch.randn(1, pooled_dim, **kw),                 # pooled_projections (CLIP)
+        torch.zeros(seq_len, 3, **kw),                    # img_ids
+        torch.zeros(txt_len, 3, **kw),                    # txt_ids
+    )
+
+
+def transformer_profiles(txt_len: int, joint_dim: int, pooled_dim: int,
+                         seq_min: int, seq_opt: int, seq_max: int) -> dict:
+    """TensorRT (min, opt, max) shapes keyed by input name.
+
+    Only the image sequence is dynamic. Batch is 1 (no CFG) and the text length is
+    fixed by the checkpoint's tokenizer, and every dim left dynamic costs the
+    builder tactics -- which is p95, the thing this project measures. Set
+    seq_min == seq_opt == seq_max to pin a single resolution.
+    """
+    def img(s):
+        return (1, s, PACKED_FEATURES)
+
+    return {
+        "hidden_states": (img(seq_min), img(seq_opt), img(seq_max)),
+        "timestep": ((1,), (1,), (1,)),
+        "encoder_hidden_states": ((1, txt_len, joint_dim),) * 3,
+        "pooled_projections": ((1, pooled_dim),) * 3,
+        "img_ids": ((seq_min, 3), (seq_opt, 3), (seq_max, 3)),
+        "txt_ids": ((txt_len, 3),) * 3,
+    }
+
+
+def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
+                       joint_dim: int, pooled_dim: int, opset: int = 20) -> Path:
+    """Trace the transformer to ONNX with a dynamic image-sequence axis.
+
+    Traced at `seq_len`, but the sequence axis is dynamic, so one export serves any
+    resolution the TensorRT profile allows. Trace small: activations dominate the
+    export's peak memory on a 12B model, and the traced length does not constrain
+    the engine.
+    """
+    import torch
+
+    path = onnx_dir / "transformer.onnx"
+    dummies = transformer_dummies(seq_len, txt_len, joint_dim, pooled_dim,
+                                  device=next(transformer.parameters()).device,
+                                  dtype=next(transformer.parameters()).dtype)
+    assert dummies[4].ndim == 2 and dummies[5].ndim == 2, \
+        "FLUX position ids must be rank 2 [S,3]; diffusers changed this between versions"
+
+    log.info("exporting FLUX transformer ONNX (opset %d, seq=%d)", opset, seq_len)
+    torch.onnx.export(
+        _TransformerWrap(transformer.eval()),
+        dummies,
+        str(path),
+        input_names=list(TRANSFORMER_INPUTS),
+        output_names=[TRANSFORMER_OUTPUT],
+        dynamic_axes={
+            "hidden_states": {1: "S"},
+            "img_ids": {0: "S"},
+            TRANSFORMER_OUTPUT: {1: "S"},
+        },
+        opset_version=opset,
+        # Folding materialises a second copy of every weight, which is what OOMed
+        # the 2.6B SDXL export on a 44 GB card. TensorRT folds during the build
+        # anyway, so nothing is lost.
+        do_constant_folding=False,
+    )
+    return path
+
+
+def export_vae_decoder(vae, onnx_dir: Path, latent_hw: int, dtype=None) -> Path:
+    """FLUX VAE decoder: 16 latent channels, unlike build_engines' hardcoded 4."""
+    import torch
+
+    path = onnx_dir / "vae_decoder.onnx"
+    vae = vae.eval()
+    dtype = dtype or next(vae.parameters()).dtype
+    latent = torch.randn(1, LATENT_CHANNELS, latent_hw, latent_hw,
+                         device=next(vae.parameters()).device, dtype=dtype)
+
+    class _Wrap(torch.nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, latent):
+            return self.m.decode(latent).sample
+
+    torch.onnx.export(
+        _Wrap(vae), (latent,), str(path),
+        input_names=["latent"], output_names=["images"],
+        dynamic_axes={"latent": {2: "H", 3: "W"}, "images": {2: "PH", 3: "PW"}},
+        opset_version=18,
+    )
+    return path
+
+
+def write_metadata(bundle: Path, *, engine: str, precision: str, base_model: str,
+                   height: int, width: int, vae_cfg: dict, scheduler_cfg: dict,
+                   max_sequence_length: int, t5_backend: str = "torch") -> None:
+    """Record what serving must not have to guess.
+
+    Everything here is a property of the checkpoint, read from its own config
+    files at build time. A wrong `shift` or a dropped `shift_factor` renders a
+    perfectly plausible, subtly wrong image, so these travel with the engines
+    instead of being restated in the serving code.
+    """
+    meta = {
+        "architecture": "flux",
+        "engine": engine,
+        "precision": precision,
+        "base_model": base_model,
+        "resolution": height,
+        "width": width,
+        "engines": ["transformer", "vae_decoder"],
+        "latent_channels": LATENT_CHANNELS,
+        "vae_downsample": VAE_DOWNSAMPLE,
+        "patch_size": PATCH,
+        "vae_scale": vae_cfg["scaling_factor"],
+        "vae_shift": vae_cfg.get("shift_factor", 0.0),
+        "max_sequence_length": max_sequence_length,
+        "scheduler": "flow_match",
+        "scheduler_params": scheduler_cfg,
+        "t5_backend": t5_backend,
+    }
+    (bundle / "metadata.json").write_text(json.dumps(meta, indent=2))
+    log.info("wrote metadata.json for %s", engine)
+
+
+def scheduler_params_from_config(cfg: dict) -> dict:
+    """The subset of a FlowMatchEulerDiscreteScheduler config serving needs.
+
+    Taken from the checkpoint's scheduler/scheduler_config.json rather than
+    assumed: schnell ships shift=1.0 with dynamic shifting off, dev turns it on,
+    and the two produce different images from the same prompt and seed.
+    """
+    keys = ("num_train_timesteps", "shift", "use_dynamic_shifting",
+            "base_shift", "max_shift", "base_image_seq_len", "max_image_seq_len")
+    return {k: cfg[k] for k in keys if k in cfg}
+
+
+def build_bundle(spec, base_model: str, out_root: Path, *, height: int = 1024,
+                 width: int = 1024, calib_dir: Optional[Path] = None) -> Path:
+    """Not implemented yet -- Phase 2. The export and profile helpers above are
+    unit-tested on CPU against a tiny FluxTransformer2DModel; this is the part that
+    needs the real 12B checkpoint and a GPU, and it is deliberately not written
+    speculatively ahead of being able to run it."""
+    raise NotImplementedError(
+        "FLUX bundle build lands with the first real engine build; the export "
+        "wrapper, profiles and metadata helpers above are ready and tested."
+    )
