@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { ModelCard } from "@/components/models/ModelCard";
 import { Container } from "@/components/site/Container";
-import { LinkButton, PrecisionBadge, TextLink } from "@/components/ui";
+import { LinkButton, TextLink } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
 import { FALLBACK_VARIANTS } from "@/lib/catalog";
 import { ANNOUNCED, toGallery } from "@/lib/models";
@@ -118,22 +118,6 @@ export default async function LandingPage() {
               <TextLink href="/docs">Read the docs</TextLink>
             </div>
 
-            {/* The rest of the five-second read: three precisions, and the top
-                number they buy. Hidden when the catalog is unreachable, for the
-                same reason the engines table is. */}
-            {fastest ? (
-              <p className="mt-10 flex flex-wrap items-center gap-2 text-sm text-muted">
-                <PrecisionBadge precision="fp16" />
-                <PrecisionBadge precision="int8" />
-                <PrecisionBadge precision="fp8" />
-                <span className="ml-1">
-                  up to{" "}
-                  <span className="font-mono tabular-nums text-fg">
-                    {fastest.stepsPerSec.toFixed(1)} steps/s
-                  </span>
-                </span>
-              </p>
-            ) : null}
           </div>
         </Container>
       </section>
