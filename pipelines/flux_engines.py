@@ -187,6 +187,133 @@ def patch_norms_for_export(module) -> int:
     return n
 
 
+# Modules kept out of FP8. FLUX shares no module names with SDXL, so the SDXL
+# filter (conv_in, time_emb_proj, add_embedding, ...) matches nothing here -- and a
+# filter that matches nothing quantises the embeddings, builds a valid engine, and
+# renders noise. pipelines/tests/test_flux_filter.py asserts this matches real
+# modules and still leaves attention and the feed-forwards quantisable.
+#
+# The rationale, stated as a hypothesis to be measured rather than assumed: these
+# produce scales and shifts that multiply the whole residual stream, so an FP8 error
+# in one is a global perturbation rather than a local one. Same failure mode as
+# SDXL's time_emb_proj and add_embedding.
+# Modules kept out of FP8, split by how they are matched. FLUX shares no module
+# names with SDXL, so the SDXL filter (conv_in, time_emb_proj, add_embedding, ...)
+# matches nothing here -- and a filter that matches nothing quantises the
+# embeddings, builds a valid engine, and renders noise.
+#
+# The rationale, stated as a hypothesis to be measured rather than assumed: keep the
+# modules whose output multiplies or shifts the entire residual stream, because an
+# FP8 error there is a global perturbation rather than a local one. Same failure
+# mode as SDXL's time_emb_proj and add_embedding.
+#
+# EXACT vs CONTAINS matters more than it looks. `proj_out` as a substring also
+# catches single_transformer_blocks.N.proj_out -- 38 of them in the real model --
+# which is ordinary hot-path compute and does not meet the rationale above.
+# Excluding those would quietly hand back most of what FP8 is for.
+FLUX_KEEP_EXACT = (
+    "x_embedder",          # packed latents -> hidden, the entry point
+    "context_embedder",    # T5 context -> hidden
+    "proj_out",            # hidden -> packed latents, the model's exit point
+)
+FLUX_KEEP_CONTAINS = (
+    "time_text_embed",     # timestep + pooled CLIP conditioning
+    "norm_out.linear",     # final AdaLN, scales the whole stream
+    "norm1.linear",        # AdaLayerNormZero modulators, per block
+    "norm1_context.linear",
+)
+
+
+def disable_fp8_on_fragile_layers(transformer, exact=FLUX_KEEP_EXACT,
+                                  contains=FLUX_KEEP_CONTAINS) -> int:
+    """Turn the quantizers off on the fragile modules. Returns how many.
+
+    Called after mtq.quantize and before the export. Raises if it matches nothing,
+    because that is indistinguishable from success at build time and only shows up
+    as a ruined image an hour later.
+    """
+    n = 0
+    for name, module in transformer.named_modules():
+        hit = name in exact or any(k in name for k in contains)
+        if not hit or not hasattr(module, "input_quantizer"):
+            continue
+        for q in ("input_quantizer", "weight_quantizer", "output_quantizer"):
+            quantizer = getattr(module, q, None)
+            if quantizer is not None:
+                quantizer.disable()
+        n += 1
+    if n == 0:
+        raise RuntimeError(
+            "the FP8 keep-list matched no quantised modules. That would quantise the "
+            "embeddings and modulators and render noise, with nothing failing at "
+            "build time. Check the module names against this diffusers version."
+        )
+    log.info("kept %d fragile modules out of FP8", n)
+    return n
+
+
+def prepare_fp8_export(transformer) -> int:
+    """Make FP8 quantizers exportable. Returns how many were rescaled.
+
+    NVIDIA's generate_fp8_scales, applied to a DiT. FP8 tensor quantizers have no
+    ONNX representation, so `torch.onnx.export` silently drops them: the graph comes
+    out as plain bf16 with zero QuantizeLinear nodes, and TensorRT then builds a
+    valid engine that is not quantised at all. Nothing anywhere raises -- you simply
+    ship a bf16 engine labelled FP8.
+
+    The workaround is NVIDIA's: force the quantizers to 8-bit so they export as INT8
+    Q/DQ, rescaling amax by 127/448 for the difference between INT8's range and
+    E4M3's, then rewrite the zero-points to E4M3 in the ONNX afterwards with
+    convert_fp8_zero_points.
+
+    Call after calibration and immediately before export.
+    """
+    import torch
+
+    n = 0
+    for _, module in transformer.named_modules():
+        iq = getattr(module, "input_quantizer", None)
+        wq = getattr(module, "weight_quantizer", None)
+        # FLUX is all nn.Linear; Conv2d is included so the same helper covers a
+        # convolutional backbone unchanged.
+        if isinstance(module, (torch.nn.Linear, torch.nn.Conv2d)) and iq is not None \
+                and wq is not None and getattr(iq, "_amax", None) is not None:
+            iq._num_bits = 8
+            wq._num_bits = 8
+            iq._amax = iq._amax * (127 / 448.0)
+            wq._amax = wq._amax * (127 / 448.0)
+            n += 1
+    log.info("prepared %d quantizers for FP8 export", n)
+    return n
+
+
+def convert_fp8_zero_points(onnx_path: Path) -> int:
+    """Rewrite the exported INT8 Q/DQ zero-points to FP8 E4M3. Returns the count.
+
+    The second half of the workaround above (NVIDIA's convert_zp_fp8). Without it
+    TensorRT builds a real INT8 engine from a graph that was meant to be FP8.
+    """
+    import onnx
+    import onnx_graphsurgeon as gs
+
+    model = onnx.load(str(onnx_path), load_external_data=True)
+    graph = gs.import_onnx(model)
+    graph.cleanup().toposort()
+    model = gs.export_onnx(graph)
+
+    zp = {n.input[2] for n in model.graph.node
+          if n.op_type == "QuantizeLinear" and len(n.input) > 2}
+    n = 0
+    for node in model.graph.node:
+        if node.output and node.output[0] in zp:
+            node.attribute[0].t.data_type = onnx.TensorProto.FLOAT8E4M3FN
+            n += 1
+    onnx.save(model, str(onnx_path), save_as_external_data=True,
+              all_tensors_to_one_file=True, location=onnx_path.name + "_data")
+    log.info("converted %d Q/DQ zero-points to FP8 E4M3", n)
+    return n
+
+
 def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
                        joint_dim: int, pooled_dim: int, opset: int = 20,
                        fold: bool = False) -> Path:

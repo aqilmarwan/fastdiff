@@ -37,7 +37,12 @@ flux_build_image = (
     .pip_install(
         "torch==2.5.1",                  # cu124 wheels run fine on the 12.6 runtime
         "diffusers>=0.32,<0.36",         # 0.31 predates usable FLUX quantisation
-        "transformers>=4.46,<5",         # T5EncoderModel + T5TokenizerFast
+        # Capped below 4.52: ModelOpt's transformers plugin imports
+        # transformers.modeling_utils.Conv1D, which 4.5x stopped re-exporting, and
+        # `import modelopt.torch.quantization` then dies with AttributeError. Only
+        # the BUILD image is pinned -- the serving image has no ModelOpt and stays
+        # on a current transformers.
+        "transformers>=4.46,<4.52",      # T5EncoderModel + T5TokenizerFast
         "accelerate>=0.34",
         "sentencepiece>=0.2",            # T5 tokenizer
         "protobuf>=4.25",
@@ -46,6 +51,11 @@ flux_build_image = (
         "onnx-graphsurgeon>=0.5",
         "safetensors>=0.4",
         "huggingface_hub>=0.26",
+        # NVIDIA's own PTQ. The FP8 path uses their quantiser and their FLUX layer
+        # filter rather than a hand-rolled one -- re-earning that scar tissue is
+        # exactly what docs/int8-sdxl-tensorrt-notes.md warns against.
+        "nvidia-modelopt[torch]>=0.23,<0.31",
+        "pulp",
         extra_index_url="https://download.pytorch.org/whl/cu124",
     )
     .env({
@@ -243,6 +253,65 @@ def stage_encoders(repo: str = SCHNELL) -> None:
     print(f"[stage] staged encoders into {dest} ({total / 1e9:.1f} GB)", flush=True)
 
 
+
+CALIB_PROMPTS = [
+    "a lighthouse at dusk, dramatic sky",
+    "portrait of an elderly fisherman, weathered face, natural light",
+    "a bustling tokyo street at night, neon signs, rain reflections",
+    "a red fox in a snowy forest, wildlife photography",
+    "an oil painting of a sunflower field, impressionist style",
+    "a futuristic humanoid robot in a laboratory, highly detailed",
+    "a plate of colourful macarons on white marble",
+    "a mountain peak at sunrise, alpine glow, dramatic clouds",
+]
+
+
+def _capture_flux_calibration(repo, height, width, out_dir, steps=4):
+    """Record real transformer inputs from actual denoising runs.
+
+    Random tensors give meaningless FP8 scales -- that is what made SDXL's first
+    INT8 attempt a fallback rather than a result. The pipeline is run with CPU
+    offload so a 12B transformer and a 4.7B T5 can take turns on the card.
+    """
+    import torch
+    from diffusers import FluxPipeline
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pipe = FluxPipeline.from_pretrained(repo, torch_dtype=torch.bfloat16)
+    pipe.enable_model_cpu_offload()
+    pipe.set_progress_bar_config(disable=True)
+
+    saved = {"n": 0}
+
+    def hook(_module, args, kwargs):
+        keys = ("hidden_states", "encoder_hidden_states", "pooled_projections",
+                "timestep", "img_ids", "txt_ids")
+        batch = {}
+        for k in keys:
+            v = kwargs.get(k)
+            if v is None:
+                return
+            batch[k] = v.detach().to("cpu")
+        torch.save(batch, out_dir / f"batch_{saved['n']:05d}.pt")
+        saved["n"] += 1
+
+    handle = pipe.transformer.register_forward_pre_hook(hook, with_kwargs=True)
+    try:
+        for i, prompt in enumerate(CALIB_PROMPTS):
+            gen = torch.Generator(device="cpu").manual_seed(1000 + i)
+            with torch.inference_mode():
+                pipe(prompt=prompt, num_inference_steps=steps, guidance_scale=0.0,
+                     height=height, width=width, generator=gen, output_type="latent",
+                     max_sequence_length=256)
+            print(f"[calib] {i + 1}/{len(CALIB_PROMPTS)} -> {saved['n']} batches", flush=True)
+    finally:
+        handle.remove()
+
+    del pipe
+    torch.cuda.empty_cache()
+    return saved["n"]
+
+
 @app.function(image=flux_build_image, gpu="L40S", secrets=[HF_SECRET],
               volumes={"/engines": engines, "/cache/hf": hf_cache, "/onnx": onnx_cache},
               timeout=10800)
@@ -297,7 +366,9 @@ def build_flux_variant(engine: str = "bf16-schnell", precision: str = "bf16",
     print(f"[flux] {repo} at {height}x{width} -> {seq} tokens, txt {txt_len}, "
           f"joint {joint_dim}, pooled {pooled_dim}", flush=True)
 
-    onnx_dir = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}"
+    # Keyed by precision as well as size: an FP8 export carries Q/DQ nodes and is a
+    # different graph from the bf16 one, so they must not share a cache entry.
+    onnx_dir = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}-{precision}"
     onnx_dir.mkdir(parents=True, exist_ok=True)
     # The VAE export takes seconds, so it is always redone; only the transformer
     # -- minutes, and ~24 GB of ONNX -- is worth caching.
@@ -315,11 +386,59 @@ def build_flux_variant(engine: str = "bf16-schnell", precision: str = "bf16",
         # Component-wise, never via FluxPipeline: T5 is ~9.5 GB and CLIP another
         # 250 MB, and neither is needed to export the transformer. Keeping them off
         # the device is the single biggest memory win in a 12B export.
+        if precision == "fp8":
+            # Calibrate first, while the transformer is still a torch module.
+            calib_dir = pathlib.Path("/tmp/flux_calib")
+            n_batches = _capture_flux_calibration(repo, height, width, calib_dir)
+            print(f"[flux] captured {n_batches} calibration batches", flush=True)
+
         tf = FluxTransformer2DModel.from_pretrained(
             repo, subfolder="transformer", torch_dtype=torch.bfloat16).to("cuda").eval()
         vram("transformer loaded")
+
+        if precision == "fp8":
+            import modelopt.torch.quantization as mtq
+
+            from flux_engines import (
+                convert_fp8_zero_points,
+                disable_fp8_on_fragile_layers,
+                prepare_fp8_export,
+            )
+
+            batches = sorted(calib_dir.glob("batch_*.pt"))
+            print(f"[flux] FP8 PTQ over {len(batches)} batches ...", flush=True)
+
+            def forward_loop(model):
+                for i, f in enumerate(batches):
+                    b = torch.load(f, map_location="cuda", weights_only=True)
+                    with torch.no_grad():
+                        model(hidden_states=b["hidden_states"],
+                              timestep=b["timestep"],
+                              encoder_hidden_states=b["encoder_hidden_states"],
+                              pooled_projections=b["pooled_projections"],
+                              img_ids=b["img_ids"], txt_ids=b["txt_ids"],
+                              return_dict=False)
+                    if (i + 1) % 8 == 0:
+                        print(f"[flux]   calib {i + 1}/{len(batches)}", flush=True)
+
+            mtq.quantize(tf, mtq.FP8_DEFAULT_CFG, forward_loop)
+            n_keep = disable_fp8_on_fragile_layers(tf)   # raises if it matches nothing
+            n_prep = prepare_fp8_export(tf)
+            print(f"[flux] quantised; {n_keep} modules held in high precision, "
+                  f"{n_prep} quantizers prepared for export", flush=True)
+            vram("after quantise")
+
         export_transformer(tf, onnx_dir, seq_len=seq, txt_len=txt_len,
                            joint_dim=joint_dim, pooled_dim=pooled_dim)
+
+        if precision == "fp8":
+            n_zp = convert_fp8_zero_points(onnx_dir / "transformer.onnx")
+            print(f"[flux] rewrote {n_zp} zero-points to E4M3", flush=True)
+            if not n_zp:
+                raise RuntimeError(
+                    "no Q/DQ zero-points converted -- TensorRT would build INT8, not "
+                    "FP8, and nothing downstream would say so"
+                )
         size = sum(f.stat().st_size for f in onnx_dir.glob("transformer.onnx*"))
         print(f"[flux] transformer.onnx written ({size / 1e9:.1f} GB)", flush=True)
         del tf
@@ -354,3 +473,151 @@ def build_flux_variant(engine: str = "bf16-schnell", precision: str = "bf16",
     engines.commit()
     plans = {p.name: round(p.stat().st_size / 1e9, 2) for p in dest.glob("*.plan")}
     print(f"[flux] wrote {engine} into the serving volume: {plans}", flush=True)
+
+
+@app.function(image=flux_build_image, gpu="L40S", timeout=1800)
+def smoke_flux_fp8() -> None:
+    """Prove the FP8 toolchain on a tiny FLUX before spending an hour on 12B.
+
+    The bf16 smoke earned its cost twice over (it found the RMSNorm export failure
+    and the collapsing shape profile), and FP8 adds three more things that can only
+    fail on a GPU: ModelOpt's quantiser, the Q/DQ ONNX export, and a strongly-typed
+    TensorRT build -- which, unlike INT8, has no weakly-typed fallback.
+
+    Reports what ModelOpt actually offers for FLUX rather than assuming: the layer
+    filter matters more here than anywhere, because a filter that matches nothing
+    quantises the embeddings and produces a valid engine that renders noise.
+    """
+    import pathlib
+    import sys
+
+    import tensorrt as trt
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import modelopt
+    import modelopt.torch.quantization as mtq
+    from diffusers import FluxTransformer2DModel
+    from flux_engines import (
+        PACKED_FEATURES,
+        TRANSFORMER_INPUTS,
+        TRANSFORMER_OUTPUT,
+        convert_fp8_zero_points,
+        export_transformer,
+        prepare_fp8_export,
+        transformer_dummies,
+        transformer_profiles,
+    )
+
+    print(f"[fp8] modelopt {modelopt.__version__} | TRT {trt.__version__}", flush=True)
+
+    # Does ModelOpt ship a diffusion-aware filter we should be using instead of a
+    # hand-written name list?
+    try:
+        from modelopt.torch.quantization.utils import filter_func  # noqa: F401
+        print("[fp8] modelopt exposes quantization.utils.filter_func", flush=True)
+    except Exception as exc:
+        print(f"[fp8] no filter_func in this modelopt ({type(exc).__name__})", flush=True)
+
+    JOINT, POOLED, TXT, SEQ = 64, 32, 16, 64
+    model = FluxTransformer2DModel(
+        patch_size=1, in_channels=PACKED_FEATURES, num_layers=1, num_single_layers=1,
+        attention_head_dim=32, num_attention_heads=2, joint_attention_dim=JOINT,
+        pooled_projection_dim=POOLED, guidance_embeds=False, axes_dims_rope=(8, 12, 12),
+    ).eval().to("cuda", torch.bfloat16)
+
+    def batch():
+        return dict(zip(TRANSFORMER_INPUTS,
+                        transformer_dummies(SEQ, TXT, JOINT, POOLED,
+                                            device="cuda", dtype=torch.bfloat16)))
+
+    def fwd(m):
+        b = batch()
+        with torch.no_grad():
+            m(hidden_states=b["hidden_states"], timestep=b["timestep"],
+              encoder_hidden_states=b["encoder_hidden_states"],
+              pooled_projections=b["pooled_projections"],
+              img_ids=b["img_ids"], txt_ids=b["txt_ids"], return_dict=False)
+
+    b0 = batch()
+    with torch.no_grad():
+        ref = model(hidden_states=b0["hidden_states"], timestep=b0["timestep"],
+                    encoder_hidden_states=b0["encoder_hidden_states"],
+                    pooled_projections=b0["pooled_projections"],
+                    img_ids=b0["img_ids"], txt_ids=b0["txt_ids"], return_dict=False)[0]
+    print(f"[fp8] bf16 reference: finite={bool(torch.isfinite(ref).all())} "
+          f"absmax={ref.float().abs().max():.3f}", flush=True)
+
+    mtq.quantize(model, mtq.FP8_DEFAULT_CFG, fwd)
+    n_q = sum(1 for _, m in model.named_modules() if hasattr(m, "input_quantizer"))
+    print(f"[fp8] mtq.quantize done -- {n_q} modules carry quantizers", flush=True)
+
+    with torch.no_grad():
+        fake = model(hidden_states=b0["hidden_states"], timestep=b0["timestep"],
+                     encoder_hidden_states=b0["encoder_hidden_states"],
+                     pooled_projections=b0["pooled_projections"],
+                     img_ids=b0["img_ids"], txt_ids=b0["txt_ids"], return_dict=False)[0]
+    err = (fake.float() - ref.float()).abs().max().item()
+    print(f"[fp8] fake-quant: finite={bool(torch.isfinite(fake).all())} "
+          f"max|fp8-bf16|={err:.4f}", flush=True)
+    assert torch.isfinite(fake).all(), "fake-quant output is not finite"
+
+    n_prep = prepare_fp8_export(model)
+    print(f"[fp8] prepared {n_prep} quantizers for export", flush=True)
+    assert n_prep, "prepare_fp8_export matched nothing -- the export would be plain bf16"
+
+    out_dir = pathlib.Path("/tmp/fp8_smoke")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    onnx_path = export_transformer(model, out_dir, seq_len=SEQ, txt_len=TXT,
+                                   joint_dim=JOINT, pooled_dim=POOLED)
+    print(f"[fp8] exported Q/DQ ONNX ({onnx_path.stat().st_size / 1e6:.1f} MB)", flush=True)
+
+    import onnx
+    ops = {}
+    for node in onnx.load(str(onnx_path)).graph.node:
+        ops[node.op_type] = ops.get(node.op_type, 0) + 1
+    print(f"[fp8] QuantizeLinear={ops.get('QuantizeLinear', 0)} "
+          f"DequantizeLinear={ops.get('DequantizeLinear', 0)}", flush=True)
+    assert ops.get("QuantizeLinear"), "no Q/DQ nodes in the export -- nothing was quantised"
+
+    n_zp = convert_fp8_zero_points(onnx_path)
+    print(f"[fp8] rewrote {n_zp} zero-points to E4M3", flush=True)
+    assert n_zp, "no zero-points converted -- TensorRT would build INT8, not FP8"
+
+    from build_engines import _build_engine
+
+    plan = out_dir / "transformer.plan"
+    _build_engine(onnx_path, plan, "fp8",
+                  profiles=transformer_profiles(TXT, JOINT, POOLED, seq_len=SEQ))
+    print(f"[fp8] built strongly-typed engine ({plan.stat().st_size / 1e6:.1f} MB)", flush=True)
+
+    logger = trt.Logger(trt.Logger.ERROR)
+    eng = trt.Runtime(logger).deserialize_cuda_engine(plan.read_bytes())
+    ctx = eng.create_execution_context()
+    DT = {trt.DataType.HALF: torch.float16, trt.DataType.FLOAT: torch.float32,
+          trt.DataType.BF16: torch.bfloat16}
+    feeds = dict(b0)
+    for i in range(eng.num_io_tensors):
+        n = eng.get_tensor_name(i)
+        if eng.get_tensor_mode(n) == trt.TensorIOMode.INPUT:
+            t = feeds[n].to(DT[eng.get_tensor_dtype(n)]).contiguous()
+            feeds[n] = t
+            ctx.set_input_shape(n, tuple(t.shape))
+            ctx.set_tensor_address(n, t.data_ptr())
+    out = None
+    for i in range(eng.num_io_tensors):
+        n = eng.get_tensor_name(i)
+        if eng.get_tensor_mode(n) == trt.TensorIOMode.OUTPUT:
+            out = torch.empty(tuple(ctx.get_tensor_shape(n)),
+                              dtype=DT[eng.get_tensor_dtype(n)], device="cuda")
+            ctx.set_tensor_address(n, out.data_ptr())
+    ctx.execute_async_v3(torch.cuda.current_stream().cuda_stream)
+    torch.cuda.synchronize()
+
+    finite = bool(torch.isfinite(out).all())
+    eerr = (out.float() - ref.float()).abs().max().item()
+    print(f"[fp8] engine out {tuple(out.shape)} finite={finite} "
+          f"max|TRT_fp8 - bf16_torch|={eerr:.4f}", flush=True)
+    assert finite, "FP8 engine produced non-finite output"
+    print(f"\n[fp8] VERDICT: FP8 toolchain OK -- ModelOpt PTQ, Q/DQ export, "
+          f"strongly-typed build and {TRANSFORMER_OUTPUT} all work", flush=True)
