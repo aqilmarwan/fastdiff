@@ -8,8 +8,9 @@ What genuinely is shared is shared by import: `TRTEngine`, the `_ResidentBundles
 LRU, `_tensor_to_image`, `_img_to_data_url` and `_log_tensor_stats`.
 
 Bundle layout under `<engine_dir>/<serving.engine>/`:
-    transformer.plan  vae_decoder.plan
-    tokenizer/  tokenizer_2/  text_encoder/  text_encoder_2/  metadata.json
+    transformer.plan  vae_decoder.plan  metadata.json
+and, shared by every FLUX variant, `<engine_dir>/_flux-encoders/`:
+    tokenizer/  tokenizer_2/  text_encoder/  text_encoder_2/
 
 Two departures from the SDXL plane worth stating plainly:
 
@@ -132,13 +133,19 @@ class FluxTensorRTBackend(_ResidentBundles):
         names = meta.get("engines", list(FLUX_ENGINE_FILES))
         engines = {n: TRTEngine(d / f"{n}.plan") for n in names}
 
+        # T5-XXL is ~9.5 GB in bf16 and identical for every FLUX variant, so the
+        # encoders are staged once beside the bundles rather than copied into each
+        # one. `encoders_dir` is relative to the engine dir; absent means the older
+        # layout where they lived inside the bundle.
+        enc = (self.engine_dir / meta["encoders_dir"]) if "encoders_dir" in meta else d
+
         # local_files_only: a cold start must never depend on the Hub being up, and
         # FLUX's repos are gated, so a silent re-fetch would fail in production
         # rather than in the build.
         clip = CLIPTextModel.from_pretrained(
-            d / "text_encoder", torch_dtype=torch.bfloat16, local_files_only=True).to("cuda").eval()
+            enc / "text_encoder", torch_dtype=torch.bfloat16, local_files_only=True).to("cuda").eval()
         t5 = T5EncoderModel.from_pretrained(
-            d / "text_encoder_2", torch_dtype=torch.bfloat16, local_files_only=True).to("cuda").eval()
+            enc / "text_encoder_2", torch_dtype=torch.bfloat16, local_files_only=True).to("cuda").eval()
 
         return _FluxBundle(
             transformer=engines["transformer"],
@@ -146,8 +153,8 @@ class FluxTensorRTBackend(_ResidentBundles):
             clip=clip,
             t5=t5,
             tokenizers=(
-                CLIPTokenizer.from_pretrained(d / "tokenizer", local_files_only=True),
-                T5TokenizerFast.from_pretrained(d / "tokenizer_2", local_files_only=True),
+                CLIPTokenizer.from_pretrained(enc / "tokenizer", local_files_only=True),
+                T5TokenizerFast.from_pretrained(enc / "tokenizer_2", local_files_only=True),
             ),
             meta=meta,
         )

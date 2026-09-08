@@ -228,8 +228,23 @@ def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
     return path
 
 
+def vae_profiles(latent_hw: int) -> dict:
+    """Static (min, opt, max) for the VAE decoder's single input.
+
+    Needed for the same reason the transformer needs one: without an explicit
+    table, _build_engine falls back to the SDXL helper, which treats every dynamic
+    dim as CFG batch and pins it to 1..2. A VAE built that way accepts a 2x2 latent,
+    `set_input_shape` then fails for a real one, the output shape stays -1, and the
+    first generation dies allocating [1, 3, -1, -1].
+    """
+    return {"latent": ((1, LATENT_CHANNELS, latent_hw, latent_hw),) * 3}
+
+
 def export_vae_decoder(vae, onnx_dir: Path, latent_hw: int, dtype=None) -> Path:
-    """FLUX VAE decoder: 16 latent channels, unlike build_engines' hardcoded 4."""
+    """FLUX VAE decoder: 16 latent channels, unlike build_engines' hardcoded 4.
+
+    Static spatial dims, matching the transformer: one engine, one resolution.
+    """
     import torch
 
     path = onnx_dir / "vae_decoder.onnx"
@@ -249,7 +264,6 @@ def export_vae_decoder(vae, onnx_dir: Path, latent_hw: int, dtype=None) -> Path:
     torch.onnx.export(
         _Wrap(vae), (latent,), str(path),
         input_names=["latent"], output_names=["images"],
-        dynamic_axes={"latent": {2: "H", 3: "W"}, "images": {2: "PH", 3: "PW"}},
         opset_version=18,
     )
     return path

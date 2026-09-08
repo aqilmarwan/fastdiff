@@ -24,6 +24,11 @@ app = modal.App("fastdiff-flux-build")
 
 engines = modal.Volume.from_name("fastdiff-engines", create_if_missing=True)
 hf_cache = modal.Volume.from_name("fastdiff-flux-hf-cache", create_if_missing=True)
+# ONNX is device-agnostic and expensive to produce; the .plan is neither. Keeping
+# the exports on their own volume means an engine can be rebuilt -- a different
+# precision, a different builder setting -- without paying for the export again,
+# which is what makes a kernel-tuning sweep affordable on a 12B model.
+onnx_cache = modal.Volume.from_name("fastdiff-flux-onnx", create_if_missing=True)
 
 # NGC TensorRT 24.12 (TRT 10.7, CUDA 12.6). Newer than the SDXL image's 24.08 for
 # better DiT and FP8 support, and isolated from it so neither can break the other.
@@ -190,3 +195,162 @@ def smoke_flux(fold: bool = False) -> None:
     print(f"\n[smoke] VERDICT: toolchain OK -- RMSNorm decomposition, opset 20 export, "
           f"static profile, bf16 build and the {TRANSFORMER_OUTPUT} binding all work",
           flush=True)
+
+
+# The text encoders are shared by every FLUX variant, so they live once under the
+# engine volume rather than being copied into each bundle: T5-XXL is ~9.5 GB in
+# bf16 and there is no reason to pay that per precision.
+ENCODERS_DIR = "_flux-encoders"
+
+
+@app.function(image=flux_build_image, gpu="L40S", secrets=[HF_SECRET],
+              volumes={"/engines": engines, "/cache/hf": hf_cache}, timeout=3600)
+def stage_encoders(repo: str = SCHNELL) -> None:
+    """Put CLIP, T5 and both tokenizers on the engine volume, once.
+
+    Serving loads these with local_files_only=True, so a cold start never depends
+    on the Hub -- which matters more than usual here, since the FLUX repos are
+    gated and a silent re-fetch would fail in production rather than in the build.
+    """
+    import pathlib
+    import shutil
+
+    import torch
+    from transformers import CLIPTextModel, CLIPTokenizer, T5EncoderModel, T5TokenizerFast
+
+    dest = pathlib.Path("/engines") / ENCODERS_DIR
+    if (dest / "text_encoder_2").is_dir():
+        print(f"[stage] {dest} already present -- nothing to do", flush=True)
+        return
+    tmp = pathlib.Path("/tmp/encoders")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+
+    for name, cls, sub in (("tokenizer", CLIPTokenizer, "tokenizer"),
+                           ("tokenizer_2", T5TokenizerFast, "tokenizer_2"),
+                           ("text_encoder", CLIPTextModel, "text_encoder"),
+                           ("text_encoder_2", T5EncoderModel, "text_encoder_2")):
+        kw = {"torch_dtype": torch.bfloat16} if "text_encoder" in name else {}
+        obj = cls.from_pretrained(repo, subfolder=sub, **kw)
+        obj.save_pretrained(tmp / name)
+        print(f"[stage] {name} saved", flush=True)
+        del obj
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(tmp, dest, dirs_exist_ok=True)
+    engines.commit()
+    total = sum(f.stat().st_size for f in dest.rglob("*") if f.is_file())
+    print(f"[stage] staged encoders into {dest} ({total / 1e9:.1f} GB)", flush=True)
+
+
+@app.function(image=flux_build_image, gpu="L40S", secrets=[HF_SECRET],
+              volumes={"/engines": engines, "/cache/hf": hf_cache, "/onnx": onnx_cache},
+              timeout=10800)
+def build_flux_variant(engine: str = "bf16-schnell", precision: str = "bf16",
+                       height: int = 512, width: int = 512, repo: str = SCHNELL,
+                       force_export: bool = False, publish: bool = False) -> None:
+    """Export and build one FLUX engine bundle.
+
+    Defaults to 512x512 deliberately. The sequence length is fixed at build time
+    for this graph, so resolution is a build parameter, and 512 gives a correct
+    image at roughly a quarter of 1024's attention memory -- the right first target
+    on a 12B model with 24 GB of bf16 weights on a 44 GB card.
+
+    The export is cached on the onnx volume and skipped if present, so a rebuild at
+    a different precision or builder setting costs minutes rather than the export.
+    """
+    import json
+    import pathlib
+    import shutil
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    from build_engines import _build_engine
+    from diffusers import AutoencoderKL, FluxTransformer2DModel
+    from flux_engines import (
+        export_transformer,
+        export_vae_decoder,
+        vae_profiles,
+        scheduler_params_from_config,
+        seq_len_for,
+        transformer_profiles,
+        write_metadata,
+    )
+    from huggingface_hub import hf_hub_download
+
+    def vram(tag):
+        free, total = torch.cuda.mem_get_info()
+        print(f"[flux] {tag}: {(total - free) / 1e9:.1f} GB used of {total / 1e9:.1f}",
+              flush=True)
+
+    cfgs = {k: json.load(open(hf_hub_download(repo_id=repo, filename=f)))
+            for k, f in (("scheduler", "scheduler/scheduler_config.json"),
+                         ("vae", "vae/config.json"),
+                         ("transformer", "transformer/config.json"))}
+    joint_dim = cfgs["transformer"]["joint_attention_dim"]      # T5 width, 4096
+    pooled_dim = cfgs["transformer"]["pooled_projection_dim"]   # CLIP pooled, 768
+    txt_len = 256          # schnell's documented sequence length (the tokenizer allows 512)
+    seq = seq_len_for(height, width)
+    latent_hw = height // 8
+    print(f"[flux] {repo} at {height}x{width} -> {seq} tokens, txt {txt_len}, "
+          f"joint {joint_dim}, pooled {pooled_dim}", flush=True)
+
+    onnx_dir = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}"
+    onnx_dir.mkdir(parents=True, exist_ok=True)
+    # The VAE export takes seconds, so it is always redone; only the transformer
+    # -- minutes, and ~24 GB of ONNX -- is worth caching.
+    vae = AutoencoderKL.from_pretrained(repo, subfolder="vae",
+                                        torch_dtype=torch.bfloat16).to("cuda").eval()
+    vram("vae loaded")
+    export_vae_decoder(vae, onnx_dir, latent_hw=latent_hw)
+    print("[flux] vae_decoder.onnx written", flush=True)
+    del vae
+    torch.cuda.empty_cache()
+
+    if (onnx_dir / "transformer.onnx").exists() and not force_export:
+        print(f"[flux] reusing cached transformer ONNX in {onnx_dir}", flush=True)
+    else:
+        # Component-wise, never via FluxPipeline: T5 is ~9.5 GB and CLIP another
+        # 250 MB, and neither is needed to export the transformer. Keeping them off
+        # the device is the single biggest memory win in a 12B export.
+        tf = FluxTransformer2DModel.from_pretrained(
+            repo, subfolder="transformer", torch_dtype=torch.bfloat16).to("cuda").eval()
+        vram("transformer loaded")
+        export_transformer(tf, onnx_dir, seq_len=seq, txt_len=txt_len,
+                           joint_dim=joint_dim, pooled_dim=pooled_dim)
+        size = sum(f.stat().st_size for f in onnx_dir.glob("transformer.onnx*"))
+        print(f"[flux] transformer.onnx written ({size / 1e9:.1f} GB)", flush=True)
+        del tf
+        torch.cuda.empty_cache()
+        onnx_cache.commit()
+    vram("after export")
+
+    # Everything torch is gone; the builder gets the whole card.
+    bundle = pathlib.Path("/tmp/out") / engine
+    bundle.mkdir(parents=True, exist_ok=True)
+
+    _build_engine(onnx_dir / "vae_decoder.onnx", bundle / "vae_decoder.plan", "bf16",
+                  profiles=vae_profiles(latent_hw))
+    print("[flux] vae_decoder.plan built", flush=True)
+    _build_engine(onnx_dir / "transformer.onnx", bundle / "transformer.plan", precision,
+                  profiles=transformer_profiles(txt_len, joint_dim, pooled_dim, seq_len=seq))
+    print("[flux] transformer.plan built", flush=True)
+
+    write_metadata(bundle, engine=engine, precision=precision, base_model=repo,
+                   height=height, width=width, vae_cfg=cfgs["vae"],
+                   scheduler_cfg=scheduler_params_from_config(cfgs["scheduler"]),
+                   max_sequence_length=txt_len)
+    meta = json.loads((bundle / "metadata.json").read_text())
+    meta["encoders_dir"] = ENCODERS_DIR
+    meta["seq_len"] = seq
+    (bundle / "metadata.json").write_text(json.dumps(meta, indent=2))
+
+    dest = pathlib.Path("/engines") / engine
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(bundle, dest)
+    engines.commit()
+    plans = {p.name: round(p.stat().st_size / 1e9, 2) for p in dest.glob("*.plan")}
+    print(f"[flux] wrote {engine} into the serving volume: {plans}", flush=True)

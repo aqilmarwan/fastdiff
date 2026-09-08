@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "inference"))
 
 from flux_engines import (  # noqa: E402
+    LATENT_CHANNELS,
     PACKED_FEATURES,
     TRANSFORMER_INPUTS,
     TRANSFORMER_OUTPUT,
@@ -36,6 +37,7 @@ from flux_engines import (  # noqa: E402
     seq_len_for,
     transformer_dummies,
     transformer_profiles,
+    vae_profiles,
 )
 
 # Tiny but structurally faithful. axes_dims_rope must sum to attention_head_dim.
@@ -149,10 +151,45 @@ def test_profiles_cover_every_onnx_input():
           f"static seq {opt[1]}")
 
 
+def test_vae_profile_is_static_and_covers_its_input():
+    """The VAE needs an explicit profile for the same reason the transformer does.
+
+    Without one, _build_engine falls back to the SDXL helper, which treats every
+    dynamic dim as CFG batch and pins it to 1..2. That produced a VAE accepting a
+    2x2 latent: set_input_shape then failed for a real one, the output shape stayed
+    -1, and the first real generation died allocating [1, 3, -1, -1]. Nothing about
+    the build itself complained.
+    """
+    lat = 64                       # 512px / 8
+    profiles = vae_profiles(lat)
+    assert set(profiles) == {"latent"}, f"FAIL: vae profile keys {set(profiles)}"
+    lo, opt, hi = profiles["latent"]
+    assert lo == opt == hi == (1, LATENT_CHANNELS, lat, lat), f"FAIL: vae profile {opt}"
+    print(f"[export] OK vae profile static at {opt}, 16 latent channels")
+
+
+def test_every_flux_engine_input_has_a_profile():
+    """Generalises the bug: nothing FLUX builds may rely on the SDXL default."""
+    import onnx
+
+    with tempfile.TemporaryDirectory() as d:
+        path = _export(Path(d))
+        tf_inputs = {i.name for i in onnx.load(str(path)).graph.input}
+
+    s = seq_len_for(512, 512)
+    covered = set(transformer_profiles(TXT_LEN, JOINT_DIM, POOLED_DIM, seq_len=s))
+    assert tf_inputs <= covered, f"FAIL: transformer inputs without a profile: {tf_inputs - covered}"
+    assert {"latent"} <= set(vae_profiles(64)), "FAIL: vae input without a profile"
+    print(f"[export] OK every input of both FLUX engines has an explicit profile "
+          f"({len(tf_inputs)} transformer + 1 vae)")
+
+
 if __name__ == "__main__":
     torch.manual_seed(0)
     test_seq_len_helper()
     test_onnx_inputs_match_the_serving_contract()
     test_onnx_runs_and_ort_matches_torch()
     test_profiles_cover_every_onnx_input()
+    test_vae_profile_is_static_and_covers_its_input()
+    test_every_flux_engine_input_has_a_profile()
     print("\nALL FLUX EXPORT TESTS PASSED")
