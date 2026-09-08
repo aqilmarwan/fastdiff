@@ -230,47 +230,22 @@ class _Bundle:
     tokenizers: tuple
 
 
-class TensorRTBackend:
-    """Real inference from prebuilt TRT engines. HF-free, honest metrics.
+class _ResidentBundles:
+    """An LRU of loaded engine bundles, keyed by variant id.
 
-    Expected per-variant bundle at ``config.ENGINE_DIR/<serving.engine>/``:
-      text_encoder.plan  text_encoder_2.plan  unet.plan  vae_decoder.plan
-      tokenizer/  tokenizer_2/  metadata.json
-
-    Engine IO contract (produced by pipelines/build_engines.py):
-      text_encoder(.2)   in: input_ids[B,77]      out: hidden_states, (te2) pooled
-      unet               in: sample, timestep, encoder_hidden_states, text_embeds, time_ids
-                         out: noise_pred    (batch 2, for classifier-free guidance)
-      vae_decoder        in: latent         out: images[B,3,H,W] in [-1,1]
+    Shared by every engine-backed plane. Loading is the subclass's job -- it
+    supplies `_load_bundle(serving)` and the bundle type -- but residency,
+    eviction and the cold/warm accounting are identical whatever the architecture,
+    and they are what the p95 numbers depend on.
     """
-
-    plane = "tensorrt"
 
     def __init__(self, engine_dir: Path, max_resident: int) -> None:
         self.engine_dir = engine_dir
         self.max_resident = max(1, max_resident)
-        self._cache: "OrderedDict[str, _Bundle]" = OrderedDict()
+        self._cache: "OrderedDict[str, object]" = OrderedDict()
 
     def is_resident(self, variant_id: str) -> bool:
         return variant_id in self._cache
-
-    def _load_bundle(self, serving: Serving) -> _Bundle:
-        from trt_runtime import ENGINE_FILES, TRTEngine, load_tokenizers
-
-        bundle_dir = self.engine_dir / serving.engine
-        if not bundle_dir.is_dir():
-            raise FileNotFoundError(
-                f"engine bundle not found: {bundle_dir}. It should be fetched from "
-                f"{config.ENGINE_S3_URI or '<ENGINE_S3_URI unset>'} by the init container."
-            )
-        engines = {name: TRTEngine(bundle_dir / f"{name}.plan") for name in ENGINE_FILES}
-        return _Bundle(
-            te1=engines["text_encoder"],
-            te2=engines["text_encoder_2"],
-            unet=engines["unet"],
-            vae=engines["vae_decoder"],
-            tokenizers=load_tokenizers(bundle_dir),
-        )
 
     def _ensure_loaded(self, variant: Variant, serving: Serving):
         """Return (bundle, was_cold, cold_load_ms)."""
@@ -298,6 +273,41 @@ class TensorRTBackend:
             torch.cuda.empty_cache()
         except Exception:
             pass
+
+
+class TensorRTBackend(_ResidentBundles):
+    """Real inference from prebuilt TRT engines. HF-free, honest metrics.
+
+    Expected per-variant bundle at ``config.ENGINE_DIR/<serving.engine>/``:
+      text_encoder.plan  text_encoder_2.plan  unet.plan  vae_decoder.plan
+      tokenizer/  tokenizer_2/  metadata.json
+
+    Engine IO contract (produced by pipelines/build_engines.py):
+      text_encoder(.2)   in: input_ids[B,77]      out: hidden_states, (te2) pooled
+      unet               in: sample, timestep, encoder_hidden_states, text_embeds, time_ids
+                         out: noise_pred    (batch 2, for classifier-free guidance)
+      vae_decoder        in: latent         out: images[B,3,H,W] in [-1,1]
+    """
+
+    plane = "tensorrt"
+
+    def _load_bundle(self, serving: Serving) -> _Bundle:
+        from trt_runtime import ENGINE_FILES, TRTEngine, load_tokenizers
+
+        bundle_dir = self.engine_dir / serving.engine
+        if not bundle_dir.is_dir():
+            raise FileNotFoundError(
+                f"engine bundle not found: {bundle_dir}. It should be fetched from "
+                f"{config.ENGINE_S3_URI or '<ENGINE_S3_URI unset>'} by the init container."
+            )
+        engines = {name: TRTEngine(bundle_dir / f"{name}.plan") for name in ENGINE_FILES}
+        return _Bundle(
+            te1=engines["text_encoder"],
+            te2=engines["text_encoder_2"],
+            unet=engines["unet"],
+            vae=engines["vae_decoder"],
+            tokenizers=load_tokenizers(bundle_dir),
+        )
 
     def generate(self, variant: Variant, serving: Serving, params: GenerationParams, emit: Emit) -> GenOutput:
         import torch
