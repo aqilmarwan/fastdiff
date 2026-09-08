@@ -66,6 +66,9 @@ class GenOutput:
     total_ms: int
     vram_peak_gb: float
     throughput: float
+    # Only planes that measure text encoding separately set this; see
+    # LatencyBreakdown.text_encode.
+    text_encode_ms: int = 0
 
 
 class Backend(Protocol):
@@ -707,6 +710,7 @@ class Registry:
                     denoise=out.denoise_ms,
                     vae_decode=out.vae_ms,
                     total=out.total_ms,
+                    text_encode=out.text_encode_ms or None,
                 ),
                 throughput_steps_per_sec=out.throughput,
                 vram_peak_gb=out.vram_peak_gb,

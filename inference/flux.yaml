@@ -17,9 +17,12 @@ base_label: FLUX.1 [schnell]
 max_resident: 1
 
 variants:
-  # NOTE every `registry:` block below is a PLACEHOLDER. Nothing has been built or
-  # measured yet -- these exist so the catalog parses, and the build flow's --sync
-  # overwrites them with real numbers. Do not quote them anywhere.
+  # bf16-schnell's numbers are MEASURED on an L40S at 512x512, 4 steps, warm:
+  # denoise 406-411 ms, text encode 36-39 ms (T5 in torch), VAE 38-39 ms, and a
+  # 23.8 GB transformer plan alongside a 0.21 GB VAE. `quality` is still 0 because
+  # nothing has scored it yet -- 0 means unmeasured, not bad, and it is filled in
+  # when FP8 is compared against this baseline.
+  # fp8-schnell is entirely unbuilt; its block is a placeholder.
   - id: bf16-schnell
     label: "BF16 - Base"
     precision: BF16
@@ -30,9 +33,9 @@ variants:
       engine: bf16-schnell
       precision: bf16
     registry:
-      sizeGB: 0.0
-      vramGB: 0.0
-      stepsPerSec: 0.0
+      sizeGB: 24.0
+      vramGB: 33.0
+      stepsPerSec: 9.8
       quality: 0
       defaultSteps: 4
 

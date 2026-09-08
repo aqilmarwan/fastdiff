@@ -212,7 +212,13 @@ class FluxTensorRTBackend(_ResidentBundles):
 
         emit({"type": "status", "stage": "denoise", "message": "Running denoising loop...", "cold": cold})
 
+        # Timed and reported: T5-XXL is 4.7B running in torch, and at four denoise
+        # steps it is a large share of the request rather than a rounding error.
+        cuda_sync()
+        encode_start = time.perf_counter()
         context, pooled = self._encode(bundle, params.prompt, max_seq)
+        cuda_sync()
+        encode_ms = (time.perf_counter() - encode_start) * 1000.0
 
         # --- latents: 16 channels, then 2x2 packed into a token sequence -----
         h = params.height // downsample
@@ -265,7 +271,8 @@ class FluxTensorRTBackend(_ResidentBundles):
             cold_load_ms=round(cold_ms),
             denoise_ms=round(denoise_ms),
             vae_ms=round(vae_ms),
-            total_ms=round(cold_ms + denoise_ms + vae_ms),
+            total_ms=round(cold_ms + encode_ms + denoise_ms + vae_ms),
+            text_encode_ms=round(encode_ms),
             vram_peak_gb=peak_vram_gb(),
             throughput=round(throughput, 2),
         )

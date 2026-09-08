@@ -87,6 +87,11 @@ class LatencyBreakdown(_Camel):
     denoise: int
     vae_decode: int
     total: int
+    # Text encoding, when a plane measures it separately. Optional because the SDXL
+    # plane folds its two small CLIP engines into the request and has never
+    # reported them; FLUX runs a 4.7B T5 in torch, which is far too large to leave
+    # out of a latency number.
+    text_encode: Optional[int] = None
 
 
 class Metrics(_Camel):
