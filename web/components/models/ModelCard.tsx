@@ -130,7 +130,7 @@ export function ModelCard({
 
         <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
           <span className={`border px-1.5 py-0.5 font-mono text-[11px] ${chip}`}>
-            {model.precision.toLowerCase()} · text-to-image
+            text-to-image
           </span>
           {announced ? (
             <span className="font-mono text-[11px] text-faint">coming soon</span>

@@ -33,10 +33,6 @@ const RESPONSE = `{
 }`;
 
 /**
- * Live catalog. Hidden entirely when the inference service is unreachable -- a
- * page claiming engines that aren't serving is worse than one that says nothing.
- */
-/**
  * The catalog, live when possible and static when not.
  *
  * This page used to render nothing where the models should be whenever the
@@ -78,8 +74,6 @@ function Section({ title, children }: { title?: string; children: React.ReactNod
 
 export default async function LandingPage() {
   const catalog = await variants();
-  const fastest = catalog?.reduce((a, b) => (b.stepsPerSec > a.stepsPerSec ? b : a));
-  const slowest = catalog?.reduce((a, b) => (b.stepsPerSec < a.stepsPerSec ? b : a));
 
   return (
     <>
@@ -141,25 +135,8 @@ export default async function LandingPage() {
         </p>
       </Section>
 
-      {catalog && catalog.length > 0 && fastest && slowest ? (
+      {catalog.length > 0 ? (
         <Section title="Available engines">
-          {slowest.id !== fastest.id ? (
-            <div className="mb-10 max-w-xl">
-              <p className="text-2xl leading-snug text-fg">
-                <span className="font-mono tabular-nums text-muted">
-                  {slowest.stepsPerSec.toFixed(1)}
-                </span>
-                <span className="px-3 text-faint">→</span>
-                <span className="font-mono tabular-nums text-accent">
-                  {fastest.stepsPerSec.toFixed(1)} steps/s
-                </span>
-              </p>
-              <p className="mt-3 text-base leading-relaxed text-muted">
-                {(fastest.stepsPerSec / slowest.stepsPerSec).toFixed(1)}× faster at{" "}
-                {fastest.quality}/100 quality, from the same model at a lower precision.
-              </p>
-            </div>
-          ) : null}
 
           <p className="mb-8 max-w-xl text-sm leading-relaxed text-muted">
             Throughput and peak VRAM are measured on the serving GPU, not estimated.
