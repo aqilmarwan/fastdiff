@@ -14,14 +14,27 @@ chased hypotheses later disproved by measurement live on in the
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import modal
 
-from modal_build import build_image, engines, hf_cache
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # import sibling modal_build
+
+# The build image, its pinned versions and the two Volumes come from modal_build
+# rather than being restated here: a diagnostic is only worth running if it runs
+# against exactly the image that builds the engines.
+from modal_build import build_image, engines, hf_cache  # noqa: E402 - needs the sys.path insert above
 
 app = modal.App("fastdiff-diag")
 
+# Modal mounts the entrypoint file, not its siblings, so modal_build has to be added
+# to the image explicitly or the import above fails inside the container.
+diag_image = build_image.add_local_python_source("modal_build")
 
-@app.function(image=build_image, gpu="L40S", volumes={"/engines": engines}, timeout=600)
+
+@app.function(image=diag_image, gpu="L40S", volumes={"/engines": engines}, timeout=600)
 def diag_dtypes(engine: str = "int8-base") -> None:
     """Print every binding's dtype for all 4 deployed engines, and specifically check
     whether the text-encoder OUTPUT dtypes match the UNet INPUT dtypes. A mismatch
@@ -54,7 +67,7 @@ def diag_dtypes(engine: str = "int8-base") -> None:
     print(f"[dt] TE1 output dtype(s) = {[v for v in dtypes['text_encoder'][1].values() if v.startswith('out')]}", flush=True)
     print(f"[dt] TE2 output dtype(s) = {[v for v in dtypes['text_encoder_2'][1].values() if v.startswith('out')]}", flush=True)
 
-@app.function(image=build_image, gpu="L40S",
+@app.function(image=diag_image, gpu="L40S",
               volumes={"/engines": engines, "/cache/hf": hf_cache}, timeout=900)
 def diag_engine(engine: str = "int8-base",
                 base_model: str = "stabilityai/stable-diffusion-xl-base-1.0") -> None:
@@ -106,7 +119,7 @@ def diag_engine(engine: str = "int8-base",
           f"inf={bool(torch.isinf(out).any())} min={out.float().min():.3f} "
           f"max={out.float().max():.3f} mean={out.float().mean():.3f}", flush=True)
 
-@app.function(image=build_image, gpu="L40S", volumes={"/cache/hf": hf_cache}, timeout=5400)
+@app.function(image=diag_image, gpu="L40S", volumes={"/cache/hf": hf_cache}, timeout=5400)
 def diag_optlevel(opt_level: int = 0, calib_size: int = 16, prompts: int = 2,
                   steps: int = 30,
                   base_model: str = "stabilityai/stable-diffusion-xl-base-1.0") -> None:
@@ -203,7 +216,7 @@ def diag_optlevel(opt_level: int = 0, calib_size: int = 16, prompts: int = 2,
     print(f"[ol] VERDICT: {'FINITE across schedule -- opt level works' if finite else f'NaN at batch {first_nan} -- bug present'}",
           flush=True)
 
-@app.function(image=build_image, gpu="L40S",
+@app.function(image=diag_image, gpu="L40S",
               volumes={"/engines": engines, "/cache/hf": hf_cache}, timeout=5400)
 def diag_realbuild(base_model: str = "stabilityai/stable-diffusion-xl-base-1.0") -> None:
     """Reproduce the deployed NaN in one testable call: run the REAL build_bundle end-to-end
