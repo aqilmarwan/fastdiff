@@ -65,8 +65,154 @@ def _normalise_lora(lora_path: Path) -> dict:
     return out
 
 
+def _quantize_unet_modelopt(unet, precision: str, calib_dir: Path, calib_size: Optional[int] = None) -> None:
+    """PTQ the UNet to INT8/FP8 with NVIDIA ModelOpt, calibrating on the real
+    activations captured by pipelines/capture_calib.py.
+
+    In place: the UNet gains Q/DQ modules that export to ONNX QuantizeLinear/
+    DequantizeLinear (via the legacy exporter, opset 20) for a strongly-typed TRT
+    build. Replaces the fragile IInt8EntropyCalibrator2 path. Only the UNet is
+    quantized -- encoders and VAE stay fp16.
+    """
+    import modelopt.torch.quantization as mtq
+    import torch
+
+    # The calibration forward MUST run on GPU. build_bundle loads the pipe on CPU
+    # (fine for the fp16 CPU ONNX export), but an SDXL UNet forward on CPU takes
+    # minutes -- that looked like a hang and blew the 3 h build timeout. Move it.
+    unet.to("cuda")
+
+    cfg = mtq.INT8_DEFAULT_CFG if precision == "int8" else mtq.FP8_DEFAULT_CFG
+    default_n = 64 if precision == "int8" else 128        # NVIDIA's SDXL calib sizes
+    files = sorted(Path(calib_dir).glob("batch_*.pt"))[: (calib_size or default_n)]
+    if not files:
+        raise FileNotFoundError(f"no calibration batches in {calib_dir} -- run capture_calib.py")
+    print(f"[calib] ModelOpt {precision} PTQ: calibrating the UNet on {len(files)} batches", flush=True)
+
+    def forward_loop(model):
+        for i, f in enumerate(files):
+            b = torch.load(f, map_location=unet.device, weights_only=True)  # trusted tensor dicts
+            print(f"[calib] forward {i + 1}/{len(files)} START", flush=True)
+            with torch.no_grad():
+                model(
+                    b["sample"].to(torch.float16),
+                    b["timestep"].to(torch.float16),
+                    b["encoder_hidden_states"].to(torch.float16),
+                    added_cond_kwargs={
+                        "text_embeds": b["text_embeds"].to(torch.float16),
+                        "time_ids": b["time_ids"].to(torch.float16),
+                    },
+                )
+            print(f"[calib] forward {i + 1}/{len(files)} done", flush=True)
+
+    print("[calib] calling mtq.quantize ...", flush=True)
+    mtq.quantize(unet, cfg, forward_loop)
+    print(f"[calib] mtq.quantize DONE -- {precision} Q/DQ inserted", flush=True)
+
+    # SDXL is numerically fragile: quantising the input/output convs, the time/added
+    # embeddings and the norms drives the UNet output to NaN -- a solid-black image even
+    # though the engine builds and runs. NVIDIA's SDXL INT8/FP8 recipe keeps exactly
+    # these layers in FP16 (modelopt.torch.quantization.utils.filter_func).
+    import re
+    keep_fp16 = re.compile(
+        r".*(time_emb_proj|time_embedding|conv_in|conv_out|conv_shortcut|"
+        r"add_embedding|pos_embed|time_proj|proj_out|norm).*")
+    disabled = 0
+    for name, module in unet.named_modules():
+        if keep_fp16.match(name) and hasattr(module, "input_quantizer"):
+            for qname in ("input_quantizer", "weight_quantizer", "output_quantizer"):
+                q = getattr(module, qname, None)
+                if q is not None:
+                    q.disable()
+            disabled += 1
+    print(f"[calib] kept {disabled} fragile layers (convs/embeddings/norms) in FP16", flush=True)
+
+    # Free the calibration cache but keep the UNet on GPU: the ONNX export runs its
+    # tracing forward on the same device, and a CPU export of a 2.6B model is minutes-
+    # slow. Freeing the cache here (calibration holds ~20 GB) is what makes the on-GPU
+    # export -- constant folding included -- fit on the L40S without OOM.
+    torch.cuda.empty_cache()
+    print("[calib] calibration cache freed; UNet stays on GPU for a fast export", flush=True)
+
+
+def _fp8_pre_export(unet) -> None:
+    """FP8 workaround (NVIDIA's generate_fp8_scales): FP8 Conv can't export to ONNX
+    directly, so force the quantizers to 8-bit and rescale amax by 127/448 (INT8 vs
+    E4M3 range). The UNet then exports as INT8 Q/DQ, which _fp8_convert_zp flips to
+    FP8 afterward. Call after ModelOpt calibration, before export.
+    """
+    import torch
+
+    for _, module in unet.named_modules():
+        iq = getattr(module, "input_quantizer", None)
+        wq = getattr(module, "weight_quantizer", None)
+        if isinstance(module, (torch.nn.Linear, torch.nn.Conv2d)) and iq is not None \
+                and wq is not None and getattr(iq, "_amax", None) is not None:
+            iq._num_bits = 8
+            wq._num_bits = 8
+            iq._amax = iq._amax * (127 / 448.0)
+            wq._amax = wq._amax * (127 / 448.0)
+
+
+def _fp8_convert_zp(onnx_path: Path) -> None:
+    """FP8 workaround (NVIDIA's convert_zp_fp8): rewrite the exported INT8 Q/DQ
+    zero-points to FP8 E4M3 so TRT builds a real FP8 engine. Rewrites in place.
+    """
+    import onnx
+    import onnx_graphsurgeon as gs
+
+    model = onnx.load(str(onnx_path), load_external_data=True)
+    graph = gs.import_onnx(model)
+    graph.cleanup().toposort()
+    model = gs.export_onnx(graph)
+
+    zp = {n.input[2] for n in model.graph.node
+          if n.op_type == "QuantizeLinear" and len(n.input) > 2}
+    log.info("FP8: converting %d Q/DQ zero-points INT8 -> E4M3", len(zp))
+    for node in model.graph.node:
+        if node.output and node.output[0] in zp:
+            node.attribute[0].t.data_type = onnx.TensorProto.FLOAT8E4M3FN
+
+    model = gs.export_onnx(gs.import_onnx(model).cleanup())
+    onnx.save(model, str(onnx_path), save_as_external_data=True,
+              all_tensors_to_one_file=True, location=onnx_path.name + "_data")
+
+
+def _patch_unet_norms_for_export(unet) -> int:
+    """Rewrite every nn.LayerNorm forward so the ONNX export is a *type-consistent* fp32
+    fused LayerNormalization bracketed by explicit fp16<->fp32 Casts. Returns the count.
+
+    torch.onnx exports nn.LayerNorm as the fused ONNX ``LayerNormalization`` with the input
+    up-cast to fp32 (for stability) but the weight left fp16 -- a mixed-type node that
+    onnxruntime and a strongly-typed TRT build both reject, and a weakly-typed build mis-
+    compiles to NaN (black image). Doing the norm in fp32 with fp32 weight/bias makes the
+    fused op's operands all fp32 (consistent -> parses + loads) and stable (variance over
+    ~1280 channels overflows in true fp16, which a primitive fp16 norm hits on TRT even
+    though CPU onnxruntime hides it by computing in fp32). Output is cast back to fp16, so
+    only the norm itself runs fp32 -- the fused op keeps it fast. This is the root fix; the
+    export then needs no downstream ONNX type surgery.
+    """
+    import types
+
+    import torch
+    import torch.nn.functional as F
+
+    def _ln_forward(self, x):
+        y = F.layer_norm(x.float(), self.normalized_shape,
+                         self.weight.float() if self.weight is not None else None,
+                         self.bias.float() if self.bias is not None else None, self.eps)
+        return y.to(x.dtype)
+
+    n = 0
+    for module in unet.modules():
+        if isinstance(module, torch.nn.LayerNorm):
+            module.forward = types.MethodType(_ln_forward, module)
+            n += 1
+    return n
+
+
 def build_bundle(spec: EngineSpec, base_model: str, out_root: Path, lora_dir: Path,
-                 calib_dir: Optional[Path] = None) -> Path:
+                 calib_dir: Optional[Path] = None, calib_size: Optional[int] = None) -> Path:
     """Build a full engine bundle for one variant. Returns its local directory."""
     import torch
     from diffusers import StableDiffusionXLPipeline
@@ -91,21 +237,84 @@ def build_bundle(spec: EngineSpec, base_model: str, out_root: Path, lora_dir: Pa
         pipe.load_lora_weights(_normalise_lora(lora_path))
         pipe.fuse_lora()  # bake weights in so the exported engine carries the style
 
+    # The legacy ONNX exporter (torch 2.4) -- required for the UNet's ModelOpt Q/DQ
+    # (the dynamo exporter mangles Q/DQ) -- has a bug exporting SDPA attention. Force
+    # eager attention everywhere so every component exports cleanly: swap the UNet's
+    # attention processor and reload the CLIP text encoders as eager.
+    from diffusers.models.attention_processor import AttnProcessor
+    pipe.unet.set_attn_processor(AttnProcessor())
+    from transformers import CLIPTextModel, CLIPTextModelWithProjection
+    pipe.text_encoder = CLIPTextModel.from_pretrained(
+        base_model, subfolder="text_encoder", torch_dtype=torch.float16,
+        variant="fp16", attn_implementation="eager")
+    pipe.text_encoder_2 = CLIPTextModelWithProjection.from_pretrained(
+        base_model, subfolder="text_encoder_2", torch_dtype=torch.float16,
+        variant="fp16", attn_implementation="eager")
+
+    # Every ONNX export traces a forward on the model's own device. Keep the whole
+    # pipe on GPU so the text-encoder and (large, 1024x1024) VAE-decoder exports run
+    # on CUDA -- a CPU VAE-decoder export takes tens of minutes. Calibration/quant of
+    # the UNet also needs GPU. Folding is disabled for the UNet export, so peak VRAM
+    # stays well under the L40S's 47 GB even with all components resident.
+    import torch as _torch
+    if _torch.cuda.is_available():
+        pipe.to("cuda")
+
     onnx_dir = bundle / "onnx"
     onnx_dir.mkdir(exist_ok=True)
+
     # Only the UNet is quantised (it dominates compute + VRAM); the VAE and text
-    # encoders stay FP16, which is standard for SDXL and matches variants.yaml's
-    # VRAM figures. So precision is per-component, not per-bundle.
-    components = {
-        "text_encoder": (_export_text_encoder(pipe.text_encoder, onnx_dir, "text_encoder", pooled=False), "fp16"),
-        "text_encoder_2": (_export_text_encoder(pipe.text_encoder_2, onnx_dir, "text_encoder_2", pooled=True), "fp16"),
-        "unet": (_export_unet(pipe.unet, onnx_dir), spec.precision),
-        "vae_decoder": (_export_vae_decoder(pipe.vae, onnx_dir), "fp16"),
-    }
+    # encoders stay FP16. For INT8/FP8, quantise the UNet with ModelOpt *before*
+    # export -- it inserts Q/DQ nodes calibrated on real activations, and the engine
+    # is then a strongly-typed build. Only the UNet export changes (opset 20, legacy
+    # exporter for correct Q/DQ); encoders + VAE are unchanged fp16.
+    quantized = spec.precision in ("int8", "fp8")
+    if quantized:
+        if calib_dir is None:
+            raise ValueError(f"{spec.precision} build needs calib_dir -- run capture_calib.py first")
+        _quantize_unet_modelopt(pipe.unet, spec.precision, calib_dir, calib_size=calib_size)
+        if spec.precision == "fp8":
+            # FP8 builds strongly-typed, which rejects the mixed fp32/fp16 LayerNorm the
+            # exporter emits -- so make every norm type-consistent (fp32-fused) first.
+            # INT8 builds weakly-typed and auto-casts the mismatch, so it skips this (the
+            # fp32 norm patch would kill INT8 fusion and make the engine ~3x slower).
+            n_ln = _patch_unet_norms_for_export(pipe.unet)
+            print(f"[build] patched {n_ln} LayerNorms to fp32-fused (fp8 strongly-typed export)", flush=True)
+            _fp8_pre_export(pipe.unet)  # export as INT8 Q/DQ; _fp8_convert_zp flips to FP8
+
+    # Export sequentially (not in a dict literal) so every other model can be evicted
+    # from GPU before the UNet export -- with fp32 attention (upcast) the UNet export's
+    # activations nearly fill the L40S, so leave it the whole card. Export the VAE first
+    # too, then evict all three non-UNet models.
+    components = {}
+    components["text_encoder"] = (
+        _export_text_encoder(pipe.text_encoder, onnx_dir, "text_encoder", pooled=False), "fp16")
+    components["text_encoder_2"] = (
+        _export_text_encoder(pipe.text_encoder_2, onnx_dir, "text_encoder_2", pooled=True), "fp16")
+    components["vae_decoder"] = (_export_vae_decoder(pipe.vae, onnx_dir), "fp16")
+    pipe.text_encoder.to("cpu")
+    pipe.text_encoder_2.to("cpu")
+    pipe.vae.to("cpu")
+    torch.cuda.empty_cache()
+    components["unet"] = (
+        _export_unet(pipe.unet, onnx_dir, opset=20 if quantized else 18,
+                     dynamo=False if quantized else None), spec.precision)
+    pipe.unet.to("cpu")
+    torch.cuda.empty_cache()
+    if spec.precision == "fp8":
+        _fp8_convert_zp(onnx_dir / "unet.onnx")  # INT8 Q/DQ zero-points -> FP8 E4M3
+
+    # Every ONNX is on disk now, so the torch models -- still resident on GPU from the
+    # export -- are dead weight. TRT engine building needs almost the whole card (the
+    # UNet strongly-typed build + text_encoder_2's large const allocations), so evict
+    # them first, or the build OOMs with ~44 GB already held by these modules.
+    for m in (pipe.unet, pipe.vae, pipe.text_encoder, pipe.text_encoder_2):
+        m.to("cpu")
+    torch.cuda.empty_cache()
+    print("[build] torch models -> CPU, GPU freed for TRT engine builds", flush=True)
+
     for name, (onnx_path, precision) in components.items():
-        calibrator = (_UNetCalibrator(onnx_dir / f"{name}.calib", calib_dir=calib_dir)
-                      if (name == "unet" and precision == "int8") else None)
-        _build_engine(onnx_path, bundle / f"{name}.plan", precision, calibrator)
+        _build_engine(onnx_path, bundle / f"{name}.plan", precision)
 
     # Tokenizers travel with the bundle so serving loads them offline.
     pipe.tokenizer.save_pretrained(str(bundle / "tokenizer"))
@@ -151,19 +360,25 @@ def _export_text_encoder(model, onnx_dir: Path, name: str, pooled: bool) -> Path
     return path
 
 
-def _export_unet(unet, onnx_dir: Path) -> Path:
+def _export_unet(unet, onnx_dir: Path, opset: int = 18, dynamo=None) -> Path:
     import torch
 
     path = onnx_dir / "unet.onnx"
     unet = unet.eval()
     dev, dt = unet.device, torch.float16
+    # Trace at batch 1, not the CFG batch of 2. The batch axis is exported dynamic
+    # (see dynamic_axes below) and the TRT profile fixes it to 1..2 at build time, so
+    # the served engine still runs CFG batch 2. Tracing at batch 1 halves the ~18 GB of
+    # activations the trace holds -- the headroom that lets constant folding (which
+    # materialises fp32 copies of the 2.6B weights) finish without OOM on the L40S.
+    eb = 1
     dummies = (
-        torch.randn(_B, 4, _LAT, _LAT, dtype=dt, device=dev),          # sample
-        torch.tensor([1.0, 1.0], dtype=dt, device=dev),                # timestep
-        torch.randn(_B, _SEQ, 2048, dtype=dt, device=dev),             # encoder_hidden_states
+        torch.randn(eb, 4, _LAT, _LAT, dtype=dt, device=dev),          # sample
+        torch.tensor([1.0] * eb, dtype=dt, device=dev),                # timestep
+        torch.randn(eb, _SEQ, 2048, dtype=dt, device=dev),             # encoder_hidden_states
     )
-    added = {"text_embeds": torch.randn(_B, 1280, dtype=dt, device=dev),
-             "time_ids": torch.randn(_B, 6, dtype=dt, device=dev)}
+    added = {"text_embeds": torch.randn(eb, 1280, dtype=dt, device=dev),
+             "time_ids": torch.randn(eb, 6, dtype=dt, device=dev)}
 
     class _Wrap(torch.nn.Module):
         def __init__(self, m):
@@ -173,6 +388,13 @@ def _export_unet(unet, onnx_dir: Path) -> Path:
             return self.m(sample, timestep, encoder_hidden_states,
                           added_cond_kwargs={"text_embeds": text_embeds, "time_ids": time_ids}).sample
 
+    # ModelOpt Q/DQ (int8/fp8) must use the legacy exporter (dynamo=False) at opset 20 --
+    # the dynamo exporter has a known Q/DQ bug (see NVIDIA's modelopt_export_sd). Constant
+    # folding is OFF: with the fp32-fused LayerNorm patch the graph is already type-
+    # consistent, so folding buys nothing, and it materialises fp32 copies of the 2.6B
+    # weights that OOM the L40S once fp32 attention (upcast) inflates the trace too.
+    extra = {} if dynamo is None else {"dynamo": dynamo, "do_constant_folding": False}
+    print(f"[export] exporting UNet ONNX (opset {opset}, dynamo={dynamo}) ...", flush=True)
     torch.onnx.export(
         _Wrap(unet), (*dummies, added["text_embeds"], added["time_ids"]), str(path),
         input_names=["sample", "timestep", "encoder_hidden_states", "text_embeds", "time_ids"],
@@ -181,8 +403,10 @@ def _export_unet(unet, onnx_dir: Path) -> Path:
         # the profile's min-batch corner and build_serialized_network returns None.
         dynamic_axes={k: {0: "B"} for k in
                       ["sample", "timestep", "encoder_hidden_states", "text_embeds", "time_ids", "noise_pred"]},
-        opset_version=18,
+        opset_version=opset,
+        **extra,
     )
+    print("[export] UNet ONNX exported", flush=True)
     return path
 
 
@@ -281,7 +505,7 @@ def _UNetCalibrator(cache_path: Path, calib_dir: Optional[Path] = None, num_batc
     return _Calib()
 
 
-def _build_engine(onnx_path: Path, plan_path: Path, precision: str, calibrator=None) -> None:
+def _build_engine(onnx_path: Path, plan_path: Path, precision: str) -> None:
     import tensorrt as trt
 
     class _Logger(trt.ILogger):
@@ -304,6 +528,15 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str, calibrator=N
     flags = 0
     if hasattr(trt.NetworkDefinitionCreationFlag, "EXPLICIT_BATCH"):
         flags = 1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH)
+    # INT8 builds WEAKLY-typed with the INT8+FP16 flags: TRT reads the Q/DQ scales from the
+    # ONNX but keeps its fast INT8 tensor-core tactics and auto-casts the mixed-precision
+    # LayerNorm the exporter emits (so no fp32 norm patch, which killed INT8 fusion and made
+    # the engine ~3x slower than fp16). The "weakly-typed INT8 is NaN" belief was wrong: the
+    # NaN was a serving-side dtype bug (fp32 latents bound to the fp16 sample input), fixed
+    # in inference/trt_runtime.py. FP8 stays strongly-typed (TRT has no weakly-typed FP8).
+    strongly_typed = precision == "fp8"
+    if strongly_typed and hasattr(trt.NetworkDefinitionCreationFlag, "STRONGLY_TYPED"):
+        flags |= 1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)
     network = builder.create_network(flags)
     parser = trt.OnnxParser(network, logger)
     # parse_from_file (not parse(read_bytes())) so TRT can resolve weights that
@@ -325,32 +558,21 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str, calibrator=N
         cfg.set_flag(flag)
         return True
 
-    _set("FP16")                                    # fp16 fallback for unsupported layers
-
-    if precision == "int8":
+    if strongly_typed:
+        # FP8: precision comes entirely from the Q/DQ nodes; no builder flags allowed.
+        pass
+    elif precision == "int8":
+        # Weakly-typed INT8: enable INT8 (use the Q/DQ scales + INT8 tensor-core tactics)
+        # and FP16 (run everything not quantised in fp16, not fp32). This is what makes the
+        # engine actually faster than the fp16 baseline.
         _set("INT8")
-        if calibrator is not None:
-            cfg.int8_calibrator = calibrator        # entropy-calibrated scales
-            # Dynamic-shape INT8 needs a FIXED calibration profile matching the
-            # calibrator's batch (2); without it TRT calibrates at the min shape
-            # and reads past the batch-2 buffers -> illegal memory access.
-            calib_profile = builder.create_optimization_profile()
-            for i in range(network.num_inputs):
-                inp = network.get_input(i)
-                fixed = [2 if d == -1 else d for d in inp.shape]
-                calib_profile.set_shape(inp.name, fixed, fixed, fixed)
-            cfg.set_calibration_profile(calib_profile)
-        else:
-            log.warning("INT8 requested for %s without a calibrator -- scales will be poor", onnx_path.name)
-    elif precision == "fp8":
-        # Post-training FP8 for SDXL needs Q/DQ nodes inserted at export time via
-        # NVIDIA ModelOpt; a bare FP8 flag can't calibrate scales, so TRT falls
-        # back to FP16 for most layers. Build FP16 and say so rather than ship a
-        # silently-degraded "FP8" engine. Wire ModelOpt to make FP8 real.
-        log.warning("FP8 not yet calibrated (needs ModelOpt Q/DQ) -- building FP16 for %s", onnx_path.name)
+        _set("FP16")
+    else:
+        _set("FP16")                                # fp16 fallback for unsupported layers
 
     _add_dynamic_profile(builder, network, cfg, trt)
 
+    print(f"[build-trt] building {plan_path.name} ({precision}, strongly_typed={strongly_typed}) ...", flush=True)
     serialized = builder.build_serialized_network(network, cfg)
     if serialized is None:
         detail = " | ".join(logger.errors[-6:]) or "no TRT error captured (see [TRT] log above)"
@@ -358,7 +580,7 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str, calibrator=N
     # serialized is an IHostMemory (no len); .nbytes is its size, and write_bytes
     # accepts its buffer view.
     plan_path.write_bytes(bytes(serialized))
-    log.info("  built %s (%.0f MB, %s)", plan_path.name, serialized.nbytes / 1e6, precision)
+    print(f"[build-trt] built {plan_path.name} ({serialized.nbytes / 1e6:.0f} MB, {precision})", flush=True)
 
 
 def _add_dynamic_profile(builder, network, cfg, trt) -> None:

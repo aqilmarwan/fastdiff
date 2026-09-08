@@ -182,7 +182,7 @@ stateDiagram-v2
 
 ### Serving
 
-`inference/` is a FastAPI service exposing four endpoints :- 
+`inference/` is a FastAPI service exposing five endpoints :- 
 
 - `GET /variants`
 - `POST /generate` (SSE)
@@ -192,6 +192,17 @@ stateDiagram-v2
   OpenAI client) can drive the service without speaking fastdiff's SSE contract.
   The variant is chosen with the OpenAI `model` field, and the server-measured
   metrics ride back in a `fastdiff` block alongside the image.
+- `GET /gpu/metrics` - GPU telemetry (power, utilization, VRAM, temperature) in
+  DCGM exposition format, read from NVML. Serverless platforms do not expose a
+  DCGM exporter for your container, so the container publishes its own and AIPerf
+  scrapes it. 503s where there is no GPU, rather than reporting zeros.
+
+Generations are serialized process-wide by a single lock. The TensorRT execution
+context is single-threaded and the backend shares an engine LRU, so overlapping
+generations would be a correctness problem and not just a noisy benchmark. That
+lock is also what lets the Modal containers accept a second concurrent input: a
+telemetry scrape is served while a generation is in flight, without being able to
+start a second one.
 
 `TensorRTBackend` keeps an LRU set of  
 engine bundles hot in VRAM (`max_resident`), runs the denoise loop, and measures  
@@ -449,6 +460,38 @@ The two clients answer different questions, so run both:
 | concurrency | 1, by design | any (`--concurrency`) |
 | dependencies | stdlib only | `aiperf` |
 | answers | *where does the time go inside the container?* | *what does an outside load generator see?* |
+
+#### GPU telemetry
+
+AIPerf reads power, utilization, VRAM, and temperature by scraping a DCGM
+exporter, and its default is to probe `localhost:9400`. That finds nothing when
+the GPU is in someone else's cloud, which is why an out-of-the-box run reports
+*"No GPU telemetry data collected"*.
+
+Modal does not expose a DCGM exporter for your container, and no amount of
+configuration on their side is coming. It does give you NVML inside the
+container, so the service publishes the same format itself at `GET /gpu/metrics`
+(`inference/gpu_metrics.py`) and the bare flag points AIPerf back at the endpoint
+it is already benchmarking:
+
+```bash
+python3 serverless/bench_aiperf.py --url $URL --gpu-telemetry
+```
+
+```
+----- GPU telemetry (scraped from the serving container) -----
+  gpu 0 :: NVIDIA L40S
+    GPU utilization    avg     76.0 %   (peak 99.0 %)
+    power draw         avg    276.7 W   (peak 346.9 W)
+    memory used        avg     15.5 GB   (peak 19.2 GB)
+    temperature        avg     68.6 C   (peak 79.5 C)
+```
+
+Only the fields AIPerf's parser actually maps are emitted. `DCGM_FI_PROF_SM_ACTIVE`
+and `DCGM_FI_DEV_XID_ERRORS` have no NVML equivalent and are left out rather than
+faked, so a missing metric reads as missing instead of as a confident zero. Pass an
+explicit URL (`--gpu-telemetry http://host:9400/metrics`) to use a real DCGM
+exporter instead.
 
 Anything the wrapper does not model is forwarded to `aiperf` verbatim after `--`:
 
