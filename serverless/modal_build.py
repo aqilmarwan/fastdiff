@@ -38,6 +38,8 @@ build_image = (
         "onnx>=1.16,<1.18",
         "onnxscript>=0.1",
         "onnx-graphsurgeon>=0.5,<0.6",   # FP8 zero-point conversion
+        "onnxruntime>=1.17,<1.20",       # diag_quant: verify the exported ONNX vs TRT
+        "onnxconverter-common>=1.14",    # uniform-fp16 pass on the quantised UNet ONNX
         "nvidia-modelopt[torch]>=0.19,<0.25",  # [torch] extra pulls pulp + quant deps
         "pulp",                          # modelopt searcher dep (belt-and-suspenders)
         "safetensors>=0.4",
@@ -96,7 +98,6 @@ def smoke_quant(base_model: str = "stabilityai/stable-diffusion-xl-base-1.0") ->
     import modelopt.torch.quantization as mtq
     mtq.quantize(unet, mtq.INT8_DEFAULT_CFG, fwd)
     print("[smoke] mtq.quantize DONE -- no hang!", flush=True)
-
 
 @app.function(
     image=build_image,
