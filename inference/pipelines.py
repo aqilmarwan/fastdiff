@@ -50,6 +50,10 @@ class Serving:
     engine: str            # bundle key: <engine>/ under the engine dir (and S3)
     precision: str = "fp16"  # fp16 | int8 | fp8 -- informational; baked into the engine
     lora: Optional[str] = None  # baked into the engine at build time; label only
+    # Which serving plane runs this variant. Comes from the catalog's top-level
+    # `architecture`, defaulting to sdxl so existing catalogs and every already
+    # published bundle keep working untouched.
+    architecture: str = "sdxl"
 
 
 @dataclass
@@ -567,18 +571,49 @@ def _diffusers_available() -> bool:
 
 
 class Registry:
-    def __init__(self, variants_file: Path | None = None) -> None:
-        path = Path(variants_file or config.VARIANTS_FILE)
-        doc = yaml.safe_load(path.read_text())
+    """The served catalog, and the backend for each architecture in it.
 
-        # config.MAX_RESIDENT (env) overrides the YAML — set it to 1 on a 24GB card.
-        max_resident = config.MAX_RESIDENT or int(doc.get("max_resident", 2))
-        # `base_model` is the HF id used to build engines; the UI shows base_label.
-        base = doc.get("base_label", "SDXL 1.0")
+    One catalog file is one base model: `base_model` and `base_label` are per-file,
+    so serving a second architecture means a second file rather than a per-variant
+    field. `config.CATALOGS` defaults to just variants.yaml, so a single-catalog
+    deploy behaves exactly as before.
+    """
+
+    def __init__(self, variants_file: Path | None = None) -> None:
+        paths = ([Path(variants_file)] if variants_file is not None
+                 else list(config.CATALOGS))
 
         self._variants: list[Variant] = []
         self._serving: dict[str, Serving] = {}
+        architectures: list[str] = []
+        max_resident = 0
+        base_models: dict[str, str] = {}
+
+        for path in paths:
+            doc = yaml.safe_load(Path(path).read_text())
+            # A catalog names its architecture; absent means the original SDXL one.
+            arch = doc.get("architecture", "sdxl")
+            if arch not in architectures:
+                architectures.append(arch)
+            # `base_model` is the HF id used to build engines; the UI shows base_label.
+            base = doc.get("base_label", "SDXL 1.0")
+            base_models[arch] = doc.get(
+                "base_model", "stabilityai/stable-diffusion-xl-base-1.0")
+            # config.MAX_RESIDENT (env) overrides the YAML -- set it to 1 on a 24GB card.
+            max_resident = max(max_resident, int(doc.get("max_resident", 2)))
+            self._load_catalog(doc, base, arch)
+
+        max_resident = config.MAX_RESIDENT or max_resident or 2
+        self._by_id = {v.id: v for v in self._variants}
+        self._build_backends(architectures, base_models, max_resident)
+
+    def _load_catalog(self, doc: dict, base: str, arch: str) -> None:
         for raw in doc["variants"]:
+            if raw["id"] in self._serving:
+                raise ValueError(
+                    f"duplicate variant id {raw['id']!r} across catalogs; ids address "
+                    f"engines and must be unique"
+                )
             reg = raw["registry"]
             self._variants.append(Variant(
                 id=raw["id"],
@@ -600,10 +635,14 @@ class Registry:
                 engine=sv.get("engine", raw["id"]),
                 precision=sv.get("precision", "fp16"),
                 lora=sv.get("lora"),
+                architecture=arch,
             )
-        self._by_id = {v.id: v for v in self._variants}
 
-        base_model = doc.get("base_model", "stabilityai/stable-diffusion-xl-base-1.0")
+    def _build_backends(self, architectures: list[str], base_models: dict[str, str],
+                        max_resident: int) -> None:
+        """One backend per architecture served. `self.backend` stays the default
+        plane, which is what /healthz and / report -- those are per-process."""
+        base_model = base_models.get(architectures[0], "")
         use_gpu = not config.FORCE_DEMO and cuda_available()
         want_diffusers = config.BACKEND == "diffusers"
         self.backend: Backend
@@ -625,6 +664,20 @@ class Registry:
             log.warning("DEMO plane (%s) -- metrics are simulated, not measured", reason)
             self.backend = DemoBackend()
 
+        # Every architecture runs on the default backend unless it needs its own.
+        # On the demo and diffusers planes that is all of them: neither depends on
+        # the engine layout, and a simulated FLUX result is still a FLUX result.
+        self._backends: dict[str, Backend] = {a: self.backend for a in architectures}
+
+        if "flux" in architectures and isinstance(self.backend, TensorRTBackend):
+            # Imported here rather than at module scope: flux_pipelines imports the
+            # LRU base and the image helpers back out of this module.
+            from flux_pipelines import FluxTensorRTBackend
+
+            log.info("FLUX catalog present -- adding the %s plane",
+                     FluxTensorRTBackend.plane)
+            self._backends["flux"] = FluxTensorRTBackend(config.ENGINE_DIR, max_resident)
+
     @property
     def plane(self) -> str:
         return self.backend.plane
@@ -641,7 +694,8 @@ class Registry:
     def run(self, params: GenerationParams, emit: Emit) -> GenerationResult:
         variant = self._by_id[params.variant_id]
         serving = self._serving[variant.id]
-        out = self.backend.generate(variant, serving, params, emit)
+        backend = self._backends.get(serving.architecture, self.backend)
+        out = backend.generate(variant, serving, params, emit)
         return GenerationResult(
             image_url=out.image_url,
             variant_id=variant.id,

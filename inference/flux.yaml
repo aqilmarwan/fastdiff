@@ -1,0 +1,53 @@
+# FLUX.1-schnell catalog.
+#
+# A second catalog rather than more entries in variants.yaml, because a catalog
+# file is one base model: `base_model` and `base_label` are per-file, and FLUX is
+# a different architecture rather than another precision of SDXL. Serve it with
+#   STUDIO_CATALOGS=inference/variants.yaml,inference/flux.yaml
+# or on its own in the dedicated FLUX app.
+
+# Picks the serving plane. Absent means "sdxl", so variants.yaml needs no change.
+architecture: flux
+
+base_model: black-forest-labs/FLUX.1-schnell
+base_label: FLUX.1 [schnell]
+
+# A bf16 12B transformer is ~24 GB before the torch T5 alongside it, so one
+# resident bundle is the only thing that fits an L40S.
+max_resident: 1
+
+variants:
+  # NOTE every `registry:` block below is a PLACEHOLDER. Nothing has been built or
+  # measured yet -- these exist so the catalog parses, and the build flow's --sync
+  # overwrites them with real numbers. Do not quote them anywhere.
+  - id: bf16-schnell
+    label: "BF16 - Base"
+    precision: BF16
+    style: Base
+    blurb: "Reference FLUX.1-schnell. Four steps, no classifier-free guidance -- the baseline the FP8 engine is measured against."
+    licence: "Apache-2.0"
+    serving:
+      engine: bf16-schnell
+      precision: bf16
+    registry:
+      sizeGB: 0.0
+      vramGB: 0.0
+      stepsPerSec: 0.0
+      quality: 0
+      defaultSteps: 4
+
+  - id: fp8-schnell
+    label: "FP8 - Base"
+    precision: FP8
+    style: Base
+    blurb: "FLUX.1-schnell quantised to FP8 on Ada tensor cores. Guidance is ignored: the model is guidance-distilled."
+    licence: "Apache-2.0"
+    serving:
+      engine: fp8-schnell
+      precision: fp8
+    registry:
+      sizeGB: 0.0
+      vramGB: 0.0
+      stepsPerSec: 0.0
+      quality: 0
+      defaultSteps: 4

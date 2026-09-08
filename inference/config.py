@@ -38,6 +38,16 @@ FORCE_DEMO: bool = _flag("STUDIO_DEMO")
 # Path to the variant catalog.
 VARIANTS_FILE: Path = Path(os.getenv("STUDIO_VARIANTS", str(HERE / "variants.yaml")))
 
+# Catalogs to serve, comma-separated. One catalog is one base model: the file
+# carries a single `base_model`/`base_label`, so a second architecture means a
+# second file rather than a per-variant field. Defaults to VARIANTS_FILE alone, so
+# every existing deploy and every test is byte-identical until this is set.
+#   STUDIO_CATALOGS=inference/variants.yaml,inference/flux.yaml
+CATALOGS: list[Path] = [
+    Path(p.strip()) for p in os.getenv("STUDIO_CATALOGS", str(VARIANTS_FILE)).split(",")
+    if p.strip()
+]
+
 # Local directory holding the prebuilt TensorRT engine bundles (one dir per
 # `serving.engine`). Populated from S3 by an init container in production.
 ENGINE_DIR: Path = Path(os.getenv("STUDIO_ENGINE_DIR", str(HERE / "engines")))
