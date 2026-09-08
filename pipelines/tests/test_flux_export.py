@@ -86,8 +86,13 @@ def test_onnx_inputs_match_the_serving_contract():
     print(f"[export] OK ONNX inputs {names} -> ['{TRANSFORMER_OUTPUT}'], no guidance")
 
 
-def test_sequence_axis_is_dynamic_and_ort_matches_torch():
-    """Traced at one length, must run at another -- and agree with torch."""
+def test_onnx_runs_and_ort_matches_torch():
+    """One engine serves the resolution it was traced at; check ORT agrees there.
+
+    The sequence axis is deliberately NOT dynamic: TensorRT collapses it during the
+    build for this graph (see flux_engines.transformer_profiles), so the ONNX no
+    longer claims flexibility the engine cannot deliver.
+    """
     import numpy as np
     import onnxruntime as ort
 
@@ -96,7 +101,7 @@ def test_sequence_axis_is_dynamic_and_ort_matches_torch():
         path = _export_with(model, Path(d))
         sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
 
-        for seq in (TRACE_SEQ, TRACE_SEQ * 2):     # traced length, then a different one
+        for seq in (TRACE_SEQ,):
             dummies = transformer_dummies(seq, TXT_LEN, JOINT_DIM, POOLED_DIM,
                                           dtype=torch.float32)
             feeds = {n: t.numpy() for n, t in zip(TRANSFORMER_INPUTS, dummies)}
@@ -127,8 +132,7 @@ def test_profiles_cover_every_onnx_input():
         names = [i.name for i in onnx.load(str(path)).graph.input]
 
     s = seq_len_for(1024, 1024)
-    profiles = transformer_profiles(TXT_LEN, JOINT_DIM, POOLED_DIM,
-                                    seq_min=s, seq_opt=s, seq_max=s)
+    profiles = transformer_profiles(TXT_LEN, JOINT_DIM, POOLED_DIM, seq_len=s)
     missing = set(names) - set(profiles)
     assert not missing, f"FAIL: no profile for {sorted(missing)}"
 
@@ -136,14 +140,19 @@ def test_profiles_cover_every_onnx_input():
         assert len(lo) == len(opt) == len(hi), f"FAIL: rank mismatch for {name}"
     # batch must stay 1: schnell is guidance-distilled, there is no uncond pass
     assert profiles["hidden_states"][1][0] == 1, "FAIL: FLUX batch must be pinned to 1"
-    print(f"[export] OK profiles cover all {len(names)} inputs; batch pinned to 1, "
-          f"seq {profiles['hidden_states'][0][1]}..{profiles['hidden_states'][2][1]}")
+    lo, opt, hi = profiles["hidden_states"]
+    assert lo == opt == hi, (
+        "FAIL: the profile must be static. TensorRT narrows this graph's sequence "
+        "axis to one size at build time, so a min!=max profile silently collapses"
+    )
+    print(f"[export] OK profiles cover all {len(names)} inputs; batch 1, "
+          f"static seq {opt[1]}")
 
 
 if __name__ == "__main__":
     torch.manual_seed(0)
     test_seq_len_helper()
     test_onnx_inputs_match_the_serving_contract()
-    test_sequence_axis_is_dynamic_and_ort_matches_torch()
+    test_onnx_runs_and_ort_matches_torch()
     test_profiles_cover_every_onnx_input()
     print("\nALL FLUX EXPORT TESTS PASSED")

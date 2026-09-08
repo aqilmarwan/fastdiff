@@ -110,35 +110,91 @@ def transformer_dummies(seq_len: int, txt_len: int, joint_dim: int, pooled_dim: 
 
 
 def transformer_profiles(txt_len: int, joint_dim: int, pooled_dim: int,
-                         seq_min: int, seq_opt: int, seq_max: int) -> dict:
-    """TensorRT (min, opt, max) shapes keyed by input name.
+                         seq_len: int) -> dict:
+    """TensorRT (min, opt, max) shapes keyed by input name. All static.
 
-    Only the image sequence is dynamic. Batch is 1 (no CFG) and the text length is
-    fixed by the checkpoint's tokenizer, and every dim left dynamic costs the
-    builder tactics -- which is p95, the thing this project measures. Set
-    seq_min == seq_opt == seq_max to pin a single resolution.
+    **One engine serves one resolution.** The ONNX carries a dynamic sequence axis
+    and TensorRT's parser preserves it -- `hidden_states` arrives as `(1, -1, 64)`
+    -- but the builder then narrows the profile back to a single size no matter
+    what maximum is requested. Measured on TensorRT 10.7 with a max of twice the
+    opt: the built engine reports
+    `profile0 = [(1, 64, 64), (1, 64, 64), (1, 64, 64)]`, and `set_input_shape` for
+    anything larger returns False. Exporting with constant folding on changes
+    nothing. FLUX's RoPE resolves its position embedding to a concrete token count
+    during the build, and that pins the graph.
+
+    So this asks for exactly one size rather than pretending otherwise: a profile
+    that silently collapses is worse than one that never claimed to be dynamic.
+    It is also what a latency benchmark wants -- static shapes give the builder its
+    best tactics -- and the service caps requests at 1024x1024 anyway. Serving more
+    than one resolution means one engine per resolution, which the bundle format
+    already allows, with the size recorded in metadata.json.
     """
-    def img(s):
-        return (1, s, PACKED_FEATURES)
-
+    img = (1, seq_len, PACKED_FEATURES)
     return {
-        "hidden_states": (img(seq_min), img(seq_opt), img(seq_max)),
-        "timestep": ((1,), (1,), (1,)),
+        "hidden_states": (img,) * 3,
+        "timestep": ((1,),) * 3,
         "encoder_hidden_states": ((1, txt_len, joint_dim),) * 3,
         "pooled_projections": ((1, pooled_dim),) * 3,
-        "img_ids": ((seq_min, 3), (seq_opt, 3), (seq_max, 3)),
+        "img_ids": ((seq_len, 3),) * 3,
         "txt_ids": ((txt_len, 3),) * 3,
     }
 
 
+def patch_norms_for_export(module) -> int:
+    """Decompose every RMSNorm so the graph is exportable. Returns the count.
+
+    FLUX normalises Q and K with RMSNorm. diffusers 0.31 computed it from
+    primitives, but 0.32+ calls `F.rms_norm`, and torch's legacy ONNX exporter has
+    no lowering for `aten::rms_norm` at any opset -- the export dies with
+    UnsupportedOperatorError. The dynamo exporter handles it, but the SDXL work
+    established that dynamo mangles ModelOpt's Q/DQ nodes, which the FP8 path
+    depends on, so the legacy exporter has to keep working.
+
+    The replacement is diffusers 0.31's own body, which is the reference this was
+    validated against and exports cleanly. In place, so call it immediately before
+    export; pipelines/tests/test_flux_norms.py checks it is numerically identical
+    to whatever the installed diffusers does.
+    """
+    import torch
+
+    def _rms_forward(self, hidden_states):
+        input_dtype = hidden_states.dtype
+        variance = hidden_states.to(torch.float32).pow(2).mean(-1, keepdim=True)
+        hidden_states = hidden_states * torch.rsqrt(variance + self.eps)
+        weight = getattr(self, "weight", None)
+        if weight is not None:
+            if weight.dtype in (torch.float16, torch.bfloat16):
+                hidden_states = hidden_states.to(weight.dtype)
+            hidden_states = hidden_states * weight
+            bias = getattr(self, "bias", None)
+            if bias is not None:
+                hidden_states = hidden_states + bias
+        else:
+            hidden_states = hidden_states.to(input_dtype)
+        return hidden_states
+
+    import types
+
+    n = 0
+    for m in module.modules():
+        # Match by name so both diffusers' RMSNorm and torch.nn.RMSNorm are covered
+        # without importing either -- the class moved between diffusers versions.
+        if type(m).__name__.endswith("RMSNorm") and hasattr(m, "eps"):
+            m.forward = types.MethodType(_rms_forward, m)
+            n += 1
+    log.info("decomposed %d RMSNorm modules for ONNX export", n)
+    return n
+
+
 def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
-                       joint_dim: int, pooled_dim: int, opset: int = 20) -> Path:
+                       joint_dim: int, pooled_dim: int, opset: int = 20,
+                       fold: bool = False) -> Path:
     """Trace the transformer to ONNX with a dynamic image-sequence axis.
 
-    Traced at `seq_len`, but the sequence axis is dynamic, so one export serves any
-    resolution the TensorRT profile allows. Trace small: activations dominate the
-    export's peak memory on a 12B model, and the traced length does not constrain
-    the engine.
+    `seq_len` is the resolution this engine will serve: TensorRT pins the sequence
+    length at build time for this graph, so the trace length, the profile and the
+    served resolution are all the same number. See transformer_profiles.
     """
     import torch
 
@@ -149,6 +205,9 @@ def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
     assert dummies[4].ndim == 2 and dummies[5].ndim == 2, \
         "FLUX position ids must be rank 2 [S,3]; diffusers changed this between versions"
 
+    # Must happen before the trace: F.rms_norm has no ONNX lowering.
+    patch_norms_for_export(transformer)
+
     log.info("exporting FLUX transformer ONNX (opset %d, seq=%d)", opset, seq_len)
     torch.onnx.export(
         _TransformerWrap(transformer.eval()),
@@ -156,16 +215,15 @@ def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
         str(path),
         input_names=list(TRANSFORMER_INPUTS),
         output_names=[TRANSFORMER_OUTPUT],
-        dynamic_axes={
-            "hidden_states": {1: "S"},
-            "img_ids": {0: "S"},
-            TRANSFORMER_OUTPUT: {1: "S"},
-        },
+        # No dynamic_axes: TensorRT narrows this graph's sequence axis to a single
+        # size at build time regardless (see transformer_profiles), so declaring it
+        # dynamic only produces an ONNX whose flexibility the engine cannot honour.
+        # The traced seq_len is the resolution this engine serves.
         opset_version=opset,
         # Folding materialises a second copy of every weight, which is what OOMed
         # the 2.6B SDXL export on a 44 GB card. TensorRT folds during the build
         # anyway, so nothing is lost.
-        do_constant_folding=False,
+        do_constant_folding=fold,
     )
     return path
 
