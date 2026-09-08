@@ -99,6 +99,12 @@ def _build_and_benchmark(base_model: str, variant: dict, trials: int, demo: bool
         lora=serving.get("lora"),
     )
     out_root = Path(engine_out)
+    # NOTE: fp16 variants only. build_bundle now requires `calib_dir` for int8/fp8
+    # (ModelOpt PTQ calibrates on real captured activations) and raises without it,
+    # rather than silently calibrating on random tensors as the old entropy path did.
+    # Quantised variants are built through serverless/modal_build.py::build_variant,
+    # which runs capture_calib.py first. Thread calib_dir through here if this flow
+    # ever needs to build them.
     bundle = build_bundle(spec, base_model, out_root, LORA_OUT_DIR)
     if s3_uri:
         publish_s3(bundle, s3_uri)
