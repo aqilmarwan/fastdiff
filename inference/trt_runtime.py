@@ -106,14 +106,45 @@ class TRTEngine:
 
 
 def _torch_dtype(trt_dtype, torch):
+    """The torch dtype for a TensorRT binding. Raises on anything unmapped.
+
+    `TRTEngine.infer` casts every feed to its binding's dtype and allocates outputs
+    with it, so a wrong answer here does not raise -- it makes TensorRT reinterpret
+    raw bytes. That is precisely how the INT8 UNet came to render solid black: an
+    fp32 latent bound to an fp16 input is silent garbage, not an error.
+
+    This used to default to fp16 for anything unmapped, which turned every new dtype
+    into that same silent corruption. It raises instead. Confirmed safe for the
+    engines in production first: `modal run serverless/modal_diag.py::diag_dtypes`
+    reports every binding of fp16-base and int8-base as FLOAT, HALF or INT32, so
+    nothing was relying on the old default.
+
+    BF16 is the one that matters next -- FLUX is bf16-native. getattr guards the
+    members that do not exist on older TensorRT or torch builds.
+    """
     import tensorrt as trt
 
-    return {
+    mapping = {
         trt.DataType.FLOAT: torch.float32,
         trt.DataType.HALF: torch.float16,
         trt.DataType.INT32: torch.int32,
         trt.DataType.INT8: torch.int8,
-    }.get(trt_dtype, torch.float16)
+    }
+    for trt_name, torch_name in (("BF16", "bfloat16"), ("INT64", "int64"),
+                                 ("BOOL", "bool"), ("FP8", "float8_e4m3fn")):
+        member = getattr(trt.DataType, trt_name, None)
+        dtype = getattr(torch, torch_name, None)
+        if member is not None and dtype is not None:
+            mapping[member] = dtype
+
+    try:
+        return mapping[trt_dtype]
+    except KeyError:
+        raise NotImplementedError(
+            f"no torch dtype mapped for TensorRT binding dtype {trt_dtype!r}. "
+            f"Add it to _torch_dtype rather than letting it fall back -- an "
+            f"unmapped dtype silently reinterprets the tensor's bytes."
+        ) from None
 
 
 # --------------------------------------------------------------------------- #
