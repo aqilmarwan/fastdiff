@@ -18,6 +18,12 @@ import { precisionOf } from "@/lib/precision";
  * per variant, inked in that variant's precision colour. See scripts/dither.py
  * for why Atkinson rather than Floyd-Steinberg, and for the sources.
  *
+ * Square corners throughout -- tile, tags and chip. A 1-bit dither is built out
+ * of hard square dots, and rounding the frame around it fought the artwork it
+ * was holding. `rounded-none` is an override, not a default: `.surface` carries
+ * a 0.75rem radius for the console's panels, and utilities beat `@layer
+ * components`, which is checked against the rendered page rather than assumed.
+ *
  * Framed on the marketing site as well as in the console, which looks like a
  * break from the borderless rule in components/ui/layout.tsx. It is not: that
  * rule says the site separates *prose* by whitespace and that frames there were
@@ -40,7 +46,7 @@ const RULE: Record<string, string> = {
 
 function Tag({ children }: { children: React.ReactNode }) {
   return (
-    <span className="rounded border border-line px-1.5 py-0.5 font-mono text-[11px] text-faint">
+    <span className="border border-line px-1.5 py-0.5 font-mono text-[11px] text-faint">
       {children}
     </span>
   );
@@ -68,7 +74,7 @@ export function ModelCard({
     <Link
       href={href}
       className={`${surfaceClass(
-        `group flex flex-col overflow-hidden border-t-2 transition hover:border-line-strong ${RULE[precision]}`,
+        `group flex flex-col overflow-hidden rounded-none border-t-2 transition hover:border-line-strong ${RULE[precision]}`,
       )} ${FOCUS_RING} ${ready ? "" : "opacity-55"}`}
     >
       {/* Decorative: the identifier and description below carry the meaning,
@@ -106,7 +112,7 @@ export function ModelCard({
 
         <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
           <span
-            className={`rounded border px-1.5 py-0.5 font-mono text-[11px] ${CHIP[precision]}`}
+            className={`border px-1.5 py-0.5 font-mono text-[11px] ${CHIP[precision]}`}
           >
             {variant.precision.toLowerCase()} · text-to-image
           </span>
