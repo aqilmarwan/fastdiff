@@ -496,9 +496,10 @@ def convert_fp8_zero_points(onnx_path: Path) -> int:
 
 
 def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
-                       joint_dim: int, pooled_dim: int, opset: int = 20,
-                       fold: bool = False) -> Path:
-    """Trace the transformer to ONNX with a dynamic image-sequence axis.
+                       joint_dim: int, pooled_dim: Optional[int] = None,
+                       opset: int = 20, fold: bool = False,
+                       spec: FluxSpec = FLUX1_SCHNELL) -> Path:
+    """Trace the transformer to ONNX at one fixed sequence length.
 
     `seq_len` is the resolution this engine will serve: TensorRT pins the sequence
     length at build time for this graph, so the trace length, the profile and the
@@ -507,21 +508,34 @@ def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
     import torch
 
     path = onnx_dir / "transformer.onnx"
+    names = tuple(spec.transformer_inputs)
     dummies = transformer_dummies(seq_len, txt_len, joint_dim, pooled_dim,
                                   device=next(transformer.parameters()).device,
-                                  dtype=next(transformer.parameters()).dtype)
-    assert dummies[4].ndim == 2 and dummies[5].ndim == 2, \
-        "FLUX position ids must be rank 2 [S,3]; diffusers changed this between versions"
+                                  dtype=next(transformer.parameters()).dtype,
+                                  spec=spec)
+
+    # Checked by name, not by tuple position: FLUX.1 and FLUX.2 order their inputs
+    # differently, so the old index-based assert silently checked the wrong tensors
+    # the moment a second spec existed. Rank and width are both spec-declared
+    # because diffusers has moved them between versions and the wrong one is a
+    # scrambled image rather than an error.
+    for ids_name in ("img_ids", "txt_ids"):
+        ids = dummies[names.index(ids_name)]
+        assert ids.ndim == spec.id_rank and ids.shape[-1] == spec.id_columns, (
+            f"{spec.name} {ids_name} must be rank {spec.id_rank} with "
+            f"{spec.id_columns} columns, got {tuple(ids.shape)}"
+        )
 
     # Must happen before the trace: F.rms_norm has no ONNX lowering.
     patch_norms_for_export(transformer)
 
-    log.info("exporting FLUX transformer ONNX (opset %d, seq=%d)", opset, seq_len)
+    log.info("exporting %s transformer ONNX (opset %d, seq=%d, inputs=%s)",
+             spec.name, opset, seq_len, names)
     torch.onnx.export(
-        _TransformerWrap(transformer.eval()),
+        _TransformerWrap(transformer.eval(), spec=spec),
         dummies,
         str(path),
-        input_names=list(TRANSFORMER_INPUTS),
+        input_names=list(names),
         output_names=[TRANSFORMER_OUTPUT],
         # No dynamic_axes: TensorRT narrows this graph's sequence axis to a single
         # size at build time regardless (see transformer_profiles), so declaring it

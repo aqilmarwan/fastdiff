@@ -408,3 +408,123 @@ def inspect_pipeline_details() -> None:
         member = getattr(AutoencoderKLFlux2, name, None)
         if member:
             print(f"--- {name} ---\n{inspect.getsource(member)}", flush=True)
+
+
+@app.function(image=flux2_build_image, gpu="L40S", timeout=1800)
+def smoke_flux2() -> None:
+    """Whole toolchain on a tiny Flux2, with no weights and no download.
+
+    A ~2M-parameter Flux2Transformer2DModel has the same module names, the same
+    forward signature and the same export hazards as the 32B one, and it rebuilds
+    in two minutes rather than several hours. On FLUX.1 this smoke earned its cost
+    twice - it caught the RMSNorm export failure and the collapsed dynamic axis
+    before either reached a real build.
+
+    What it is really checking is the FLUX.2 spec: that `guidance` is wired in and
+    `pooled_projections` is gone, that rank-3 four-column position ids survive the
+    trace, and that TensorRT will accept the profile table for the new input set.
+    Any of those wrong is an hour wasted on the real model.
+
+    Runs on an L40S because it only needs to be a GPU, not a big one - the plan
+    built here is thrown away.
+    """
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    from build_engines import _build_engine
+    from diffusers import Flux2Transformer2DModel
+    from flux_engines import (
+        FLUX2_DEV,
+        export_transformer,
+        transformer_dummies,
+        transformer_profiles,
+    )
+
+    SEQ, TXT, JOINT = 64, 16, 96
+    HEAD_DIM, HEADS = 32, 2
+
+    out = pathlib.Path("/tmp/smoke2")
+    out.mkdir(parents=True, exist_ok=True)
+
+    # axes_dims_rope must sum to attention_head_dim; four axes, as FLUX.2 has.
+    model = Flux2Transformer2DModel(
+        patch_size=FLUX2_DEV.transformer_patch,
+        in_channels=FLUX2_DEV.packed_features,     # 128, as the real checkpoint
+        num_layers=1,
+        num_single_layers=1,
+        attention_head_dim=HEAD_DIM,
+        num_attention_heads=HEADS,
+        joint_attention_dim=JOINT,
+        axes_dims_rope=(HEAD_DIM // 4,) * 4,
+        mlp_ratio=3.0,
+        rope_theta=2000,
+        timestep_guidance_channels=256,
+    ).to(torch.bfloat16).eval()
+    n = sum(p.numel() for p in model.parameters())
+    print(f"[smoke2] tiny Flux2Transformer2DModel: {n / 1e6:.1f}M params", flush=True)
+
+    names = list(FLUX2_DEV.transformer_inputs)
+    print(f"[smoke2] inputs: {names}", flush=True)
+    assert "guidance" in names and "pooled_projections" not in names
+
+    # 1. does it even run in torch with the spec's dummies?
+    dummies = transformer_dummies(SEQ, TXT, JOINT, None, dtype=torch.bfloat16,
+                                  spec=FLUX2_DEV)
+    for name, d in zip(names, dummies):
+        print(f"[smoke2]   {name:24s} {tuple(d.shape)} {d.dtype}", flush=True)
+    with torch.no_grad():
+        ref = model(**dict(zip(names, dummies)), return_dict=False)[0]
+    assert torch.isfinite(ref.float()).all(), "torch forward produced non-finite output"
+    print(f"[smoke2] OK torch forward -> {tuple(ref.shape)}", flush=True)
+
+    # 2. ONNX export through the generic wrapper
+    onnx_path = export_transformer(model, out, seq_len=SEQ, txt_len=TXT,
+                                   joint_dim=JOINT, spec=FLUX2_DEV)
+    print(f"[smoke2] OK exported {onnx_path.name} "
+          f"({onnx_path.stat().st_size / 1e6:.1f} MB)", flush=True)
+
+    import onnx
+
+    graph_inputs = [i.name for i in onnx.load(str(onnx_path)).graph.input]
+    assert graph_inputs == names, f"ONNX inputs {graph_inputs} != spec {names}"
+    print("[smoke2] OK ONNX graph inputs match the spec exactly", flush=True)
+
+    # 3. TensorRT build with the FLUX.2 profile table
+    plan = out / "transformer.plan"
+    profiles = transformer_profiles(TXT, JOINT, None, seq_len=SEQ, spec=FLUX2_DEV)
+    _build_engine(onnx_path, plan, "bf16", profiles=profiles)
+    print(f"[smoke2] OK built plan ({plan.stat().st_size / 1e6:.1f} MB)", flush=True)
+
+    # 4. run it, and check the engine kept the shapes it was asked for
+    import tensorrt as trt
+
+    logger = trt.Logger(trt.Logger.WARNING)
+    engine = trt.Runtime(logger).deserialize_cuda_engine(plan.read_bytes())
+    ctx = engine.create_execution_context()
+
+    feeds = {name: d.cuda().contiguous() for name, d in zip(names, dummies)}
+    for name, t in feeds.items():
+        want = engine.get_tensor_dtype(name)
+        ok = ctx.set_input_shape(name, tuple(t.shape))
+        assert ok, f"set_input_shape rejected {name} at {tuple(t.shape)}"
+        print(f"[smoke2]   binding {name:24s} {want} {tuple(t.shape)}", flush=True)
+        ctx.set_tensor_address(name, t.data_ptr())
+
+    out_name = "output"
+    out_shape = tuple(ctx.get_tensor_shape(out_name))
+    assert all(d > 0 for d in out_shape), f"unresolved output shape {out_shape}"
+    out_t = torch.empty(out_shape, dtype=torch.bfloat16, device="cuda")
+    ctx.set_tensor_address(out_name, out_t.data_ptr())
+    ctx.execute_async_v3(torch.cuda.current_stream().cuda_stream)
+    torch.cuda.synchronize()
+
+    assert torch.isfinite(out_t.float()).all(), "engine produced non-finite output"
+    err = (out_t.float() - ref.float().cuda()).abs().max().item()
+    print(f"[smoke2] OK engine ran -> {out_shape}, max |TRT - torch| = {err:.2e}",
+          flush=True)
+    assert err < 0.5, f"engine disagrees with torch by {err}"
+
+    print("\n[smoke2] FLUX.2 TOOLCHAIN SMOKE PASSED", flush=True)

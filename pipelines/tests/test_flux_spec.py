@@ -102,10 +102,61 @@ def test_profiles_cover_every_declared_input():
               f"img_ids {ids_shape}")
 
 
+def test_export_passes_the_spec_all_the_way_to_the_wrapper():
+    """Regression: export_transformer built its wrapper with the default spec.
+
+    Every other part of the call was spec-aware -- the dummies, the input names,
+    the profile table -- so the ONNX would have carried FLUX.2's names while the
+    traced module still called the model with `pooled_projections`. It fails at
+    trace time rather than silently, but only on a real diffusers model, which is
+    a Modal round-trip away. This catches it locally with a fake.
+    """
+    import torch
+
+    from flux_engines import FLUX2_DEV, export_transformer
+
+    seen = {}
+
+    class _Fake(torch.nn.Module):
+        """Accepts anything, records what it was called with."""
+
+        def __init__(self):
+            super().__init__()
+            self.p = torch.nn.Parameter(torch.zeros(1))
+
+        def forward(self, **kwargs):
+            # return_dict is the wrapper's own, not an engine input.
+            seen["kwargs"] = sorted(k for k in kwargs if k != "return_dict")
+            return (torch.zeros(1),)
+
+    captured = {}
+
+    def _fake_export(model, args, path, **kw):
+        captured["input_names"] = kw.get("input_names")
+        model(*args)                      # drives the wrapper exactly as the tracer would
+
+    real_export = torch.onnx.export
+    torch.onnx.export = _fake_export
+    try:
+        export_transformer(_Fake(), Path("/tmp"), seq_len=8, txt_len=4, joint_dim=16,
+                           spec=FLUX2_DEV)
+    finally:
+        torch.onnx.export = real_export
+
+    assert captured["input_names"] == list(FLUX2_DEV.transformer_inputs), \
+        f"FAIL: ONNX input names {captured['input_names']}"
+    assert seen["kwargs"] == sorted(FLUX2_DEV.transformer_inputs), \
+        (f"FAIL: the traced module was called with {seen['kwargs']}, but the graph "
+         f"is labelled {captured['input_names']} -- the wrapper used the wrong spec")
+    assert "guidance" in seen["kwargs"] and "pooled_projections" not in seen["kwargs"]
+    print("[spec]  OK export_transformer threads the spec into the wrapper too")
+
+
 if __name__ == "__main__":
     test_flux1_spec_reproduces_the_old_constants()
     test_flux2_spec_matches_the_checkpoint()
     test_both_generations_are_16_pixels_per_token()
     test_flux2_swaps_pooled_projections_for_guidance()
     test_profiles_cover_every_declared_input()
+    test_export_passes_the_spec_all_the_way_to_the_wrapper()
     print("\nALL FLUX SPEC TESTS PASSED")
