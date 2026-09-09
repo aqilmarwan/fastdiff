@@ -965,7 +965,8 @@ SCORE_PROMPTS = [
 @app.function(image=flux_build_image, gpu="L40S", secrets=[HF_SECRET],
               volumes={"/engines": engines, "/cache/hf": hf_cache}, timeout=5400)
 def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
-               height: int = 512, width: int = 512, seed: int = 1234) -> None:
+               height: int = 512, width: int = 512, seed: int = 1234,
+               prompts: int = 0) -> None:
     """Score each variant's quality against the first one as reference.
 
     Two numbers, because they answer different questions:
@@ -998,6 +999,7 @@ def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
     from transformers import CLIPModel, CLIPProcessor
 
     ids = [v.strip() for v in variants.split(",") if v.strip()]
+    todo = SCORE_PROMPTS[:prompts] if prompts else SCORE_PROMPTS
     backend = FluxTensorRTBackend(pathlib.Path("/engines"), max_resident=1)
     outdir = pathlib.Path("/engines/_scores") / f"{width}x{height}"
     outdir.mkdir(parents=True, exist_ok=True)
@@ -1023,8 +1025,8 @@ def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
                           blurb="scoring", licence="Apache-2.0")
         serving = Serving(engine=vid, precision=prec.lower(), architecture="flux")
 
-        sims, images, denoise = [], [], []
-        for i, prompt in enumerate(SCORE_PROMPTS):
+        sims, images, denoise, vram = [], [], [], []
+        for i, prompt in enumerate(todo):
             params = GenerationParams(prompt=prompt, variant_id=vid, steps=steps,
                                       seed=seed + i, width=width, height=height)
             out = backend.generate(variant, serving, params, lambda e: None)
@@ -1033,13 +1035,14 @@ def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
             images.append(img)
             sims.append(clip_sim(img, prompt))
             denoise.append(out.denoise_ms)
+            vram.append(out.vram_peak_gb)
             # Written out, not just scored. A CLIP score cannot tell a good image
             # from a plausible-but-wrong one, and the INT8 bring-up burned days on
             # exactly that gap between a healthy-looking metric and the picture.
             img.save(outdir / f"{vid}-{i:02d}.png")
-            print(f"[score] {vid} {i + 1}/{len(SCORE_PROMPTS)} clip={sims[-1]:.4f}", flush=True)
+            print(f"[score] {vid} {i + 1}/{len(todo)} clip={sims[-1]:.4f}", flush=True)
 
-        entry = {"clip": 100.0 * statistics.mean(sims),
+        entry = {"clip": 100.0 * statistics.mean(sims), "vram_gb": max(vram),
                  "denoise_ms": statistics.median(denoise), "images": images}
         if reference is None:
             reference = entry
@@ -1056,13 +1059,18 @@ def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
         torch.cuda.empty_cache()
 
     ref_clip = results[ids[0]]["clip"]
-    print(f"\n[score] {len(SCORE_PROMPTS)} prompts at {width}x{height}, {steps} steps", flush=True)
-    print(f"[score] {'variant':16s} {'CLIP':>7s} {'vs ref':>8s} {'pixelΔ':>8s} {'denoise':>9s}", flush=True)
+    print(f"\n[score] {len(todo)} prompts at {width}x{height}, {steps} steps", flush=True)
+    print(f"[score] {'variant':18s} {'CLIP':>7s} {'quality':>8s} {'pixel':>7s} "
+          f"{'denoise':>9s} {'steps/s':>8s} {'VRAM':>7s}", flush=True)
     for vid in ids:
         r = results[vid]
-        rel = 100.0 * r["clip"] / ref_clip if ref_clip else 0.0
-        print(f"[score] {vid:16s} {r['clip']:7.2f} {rel:7.1f}% {r['pixel_delta']:8.2f} "
-              f"{r['denoise_ms']:8.0f}ms", flush=True)
+        # The same 0-100 rescale build_flow applies to SDXL, so a FLUX quality
+        # number means what an SDXL one means: CLIP score relative to the
+        # baseline precision, which here is bf16 rather than fp16.
+        quality = min(100, round(100.0 * r["clip"] / ref_clip)) if ref_clip else 0
+        sps = steps / (r["denoise_ms"] / 1000.0) if r["denoise_ms"] else 0.0
+        print(f"[score] {vid:18s} {r['clip']:7.2f} {quality:8d} {r['pixel_delta']:7.2f} "
+              f"{r['denoise_ms']:8.0f}ms {sps:8.2f} {r['vram_gb']:6.2f}G", flush=True)
     print("[score] pixel delta is mean |Δ| per channel on 0-255; CLIP is the same "
           "metric build_flow uses for SDXL, so the numbers are comparable.", flush=True)
     engines.commit()

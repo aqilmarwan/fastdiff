@@ -17,18 +17,32 @@ base_label: FLUX.1 [schnell]
 max_resident: 1
 
 variants:
-  # bf16-schnell's numbers are MEASURED on an L40S at 512x512, 4 steps, warm:
-  # denoise 406-411 ms, text encode 36-39 ms (T5 in torch), VAE 38-39 ms, and a
-  # 23.8 GB transformer plan alongside a 0.21 GB VAE. `quality` is still 0 because
-  # nothing has scored it yet -- 0 means unmeasured, not bad, and it is filled in
-  # when FP8 is compared against this baseline.
-  # fp8-schnell is MEASURED too, and the honest result is that quantisation does not
-  # pay for speed here: FP8 renders correctly and saves ~11% VRAM but is ~38% slower
-  # than bf16 (531 ms vs 405 ms of denoise, at builder optimisation level 5;
-  # level 3 was 562 ms). An INT8 engine built by accident along
-  # the way measured 555 ms / 29.15 GB -- essentially identical -- so this is not an
-  # FP8-specific quirk. Verified genuinely FP8 at the engine level: 649 FP8 tensors,
-  # via `modal run serverless/modal_flux_build.py::inspect_engine`.
+  # MEASURED on an L40S at 1024x1024, 4 steps, warm, via
+  #   modal run serverless/modal_flux_build.py::score_flux \
+  #     --variants bf16-schnell-1024,fp8-schnell-1024 --height 1024 --width 1024
+  # over 8 prompts. `quality` is CLIP score rescaled against the bf16 baseline --
+  # the same metric and rescale build_flow applies to SDXL, so the two catalogs'
+  # numbers mean the same thing.
+  #
+  #   variant   CLIP    quality  pixel d  denoise   steps/s   VRAM     plan
+  #   bf16      32.95   100      0.00     1602 ms   2.50      35.9 GB  23.8 GB
+  #   fp8       32.75    99      14.08    3086 ms   1.30      34.5 GB  19.5 GB
+  #
+  # 1024x1024 is served rather than 512x512 because it matches the API default and
+  # SDXL's benchmark resolution. FLUX packs latents into a token sequence, so the
+  # image size *is* the sequence length -- 4096 image tokens here against 1024 at
+  # 512x512 -- and the engines are built per resolution. The 512 bundles are still
+  # on the volume: bf16 403 ms / 33.64 CLIP, fp8 563 ms / 33.51.
+  #
+  # The honest headline is that FP8 does not pay for itself on Ada here, and the
+  # penalty grows with sequence length: 1.40x slower than bf16 at 512x512, 1.93x at
+  # 1024x1024, for 4% less VRAM and 18% less plan. Quantisation is real and was
+  # verified at the engine level, not inferred -- 649 FP8 tensors, 11.7% of the
+  # graph, via `inspect_engine`. An INT8 engine built by accident along the way
+  # landed within 1% of FP8, and a builder-optimisation-level sweep (3 -> 5) moved
+  # 512x512 only 562 -> 531 ms, so neither the format nor tactic selection explains
+  # it. Prompt fidelity survives quantisation (99% of baseline) but the image does
+  # visibly move: 14/255 mean absolute pixel difference at the same seed.
   - id: bf16-schnell
     label: "BF16 - Base"
     precision: BF16
@@ -36,27 +50,27 @@ variants:
     blurb: "Reference FLUX.1-schnell. Four steps, no classifier-free guidance -- the baseline the FP8 engine is measured against."
     licence: "Apache-2.0"
     serving:
-      engine: bf16-schnell
+      engine: bf16-schnell-1024
       precision: bf16
     registry:
       sizeGB: 24.0
-      vramGB: 33.0
-      stepsPerSec: 9.8
-      quality: 0
+      vramGB: 35.9
+      stepsPerSec: 2.5
+      quality: 100
       defaultSteps: 4
 
   - id: fp8-schnell
     label: "FP8 - Base"
     precision: FP8
     style: Base
-    blurb: "FLUX.1-schnell quantised to FP8 on Ada tensor cores. Guidance is ignored: the model is guidance-distilled."
+    blurb: "FLUX.1-schnell quantised to FP8 on Ada tensor cores. Smaller, not faster -- and guidance is ignored, because the model is guidance-distilled."
     licence: "Apache-2.0"
     serving:
-      engine: fp8-schnell
+      engine: fp8-schnell-1024
       precision: fp8
     registry:
       sizeGB: 19.7
-      vramGB: 29.3
-      stepsPerSec: 7.5
-      quality: 0
+      vramGB: 34.5
+      stepsPerSec: 1.3
+      quality: 99
       defaultSteps: 4
