@@ -321,7 +321,7 @@ def _capture_flux_calibration(repo, height, width, out_dir, steps=4):
     return saved["n"]
 
 
-@app.function(image=flux_build_image, gpu="H100", secrets=[HF_SECRET],
+@app.function(image=flux_build_image, gpu="H200", secrets=[HF_SECRET],
               volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
               timeout=10800)
 def export_flux_onnx(precision: str = "bf16", height: int = 512, width: int = 512,
@@ -337,10 +337,17 @@ def export_flux_onnx(precision: str = "bf16", height: int = 512, width: int = 51
     and OOMs at 44 GB. It also means a rebuild -- another precision, another builder
     setting -- costs minutes rather than repeating this.
 
-    Defaults to 512x512 deliberately. The sequence length is fixed at build time
-    for this graph, so resolution is a build parameter, and 512 gives a correct
-    image at roughly a quarter of 1024's attention memory -- the right first target
-    on a 12B model with 24 GB of bf16 weights on a 44 GB card.
+    Runs on an H200 because of 1024x1024. The ONNX tracer keeps every intermediate
+    alive for the whole forward pass, so export memory scales with sequence length:
+    4352 tokens at 1024x1024 against 1280 at 512x512. FP8 at 1024 exhausted an
+    80 GB H100 inside `apply_rotary_emb`, which upcasts q/k to fp32 in all 57
+    blocks. 512x512 fits on an H100 and 1024x1024 does not, and since this step is
+    cached on the onnx volume and rarely rerun, one card that covers both beats a
+    size-dependent GPU choice.
+
+    The sequence length is fixed at build time for this graph, so resolution is a
+    build parameter rather than a request parameter, and each size needs its own
+    export and its own engine.
 
     The export is cached on the onnx volume and skipped if present, so a rebuild at
     a different precision or builder setting costs minutes rather than the export.
@@ -992,6 +999,8 @@ def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
 
     ids = [v.strip() for v in variants.split(",") if v.strip()]
     backend = FluxTensorRTBackend(pathlib.Path("/engines"), max_resident=1)
+    outdir = pathlib.Path("/engines/_scores") / f"{width}x{height}"
+    outdir.mkdir(parents=True, exist_ok=True)
 
     clip = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").to("cuda").eval()
     proc = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
@@ -1024,6 +1033,10 @@ def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
             images.append(img)
             sims.append(clip_sim(img, prompt))
             denoise.append(out.denoise_ms)
+            # Written out, not just scored. A CLIP score cannot tell a good image
+            # from a plausible-but-wrong one, and the INT8 bring-up burned days on
+            # exactly that gap between a healthy-looking metric and the picture.
+            img.save(outdir / f"{vid}-{i:02d}.png")
             print(f"[score] {vid} {i + 1}/{len(SCORE_PROMPTS)} clip={sims[-1]:.4f}", flush=True)
 
         entry = {"clip": 100.0 * statistics.mean(sims),
@@ -1052,3 +1065,5 @@ def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
               f"{r['denoise_ms']:8.0f}ms", flush=True)
     print("[score] pixel delta is mean |Δ| per channel on 0-255; CLIP is the same "
           "metric build_flow uses for SDXL, so the numbers are comparable.", flush=True)
+    engines.commit()
+    print(f"[score] images written to {outdir}", flush=True)
