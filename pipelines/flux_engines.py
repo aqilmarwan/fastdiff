@@ -288,10 +288,20 @@ def prepare_fp8_export(transformer) -> int:
 
 
 def convert_fp8_zero_points(onnx_path: Path) -> int:
-    """Rewrite the exported INT8 Q/DQ zero-points to FP8 E4M3. Returns the count.
+    """Point every Q/DQ zero-point at an FP8 E4M3 constant. Returns the count.
 
-    The second half of the workaround above (NVIDIA's convert_zp_fp8). Without it
-    TensorRT builds a real INT8 engine from a graph that was meant to be FP8.
+    The second half of the workaround in prepare_fp8_export, and the step that
+    actually decides what TensorRT builds: it reads the zero-point's dtype, so if
+    this misses them the builder produces a perfectly good INT8 engine and nothing
+    downstream says otherwise. That is not hypothetical -- it is what shipped to the
+    first 12B FP8 build, whose engine contained 0 FP8 tensors and 649 INT8 ones.
+
+    The exporter wires zero-points as `Constant -> Cast(to=INT8) -> QuantizeLinear`.
+    Rewriting the Constant alone leaves the Cast forcing INT8; rewriting the Cast's
+    `to` makes TensorRT reject the node outright ("Invalid Node ... Cast"). So the
+    Constant is rewritten to FP8 zeros and the Q/DQ is repointed straight at it,
+    leaving the Cast dead for cleanup. Direct Constant and initializer wirings are
+    handled too, since the shape differs between exports.
     """
     import onnx
     import onnx_graphsurgeon as gs
@@ -301,17 +311,63 @@ def convert_fp8_zero_points(onnx_path: Path) -> int:
     graph.cleanup().toposort()
     model = gs.export_onnx(graph)
 
-    zp = {n.input[2] for n in model.graph.node
-          if n.op_type == "QuantizeLinear" and len(n.input) > 2}
-    n = 0
-    for node in model.graph.node:
-        if node.output and node.output[0] in zp:
-            node.attribute[0].t.data_type = onnx.TensorProto.FLOAT8E4M3FN
-            n += 1
-    onnx.save(model, str(onnx_path), save_as_external_data=True,
+    FP8 = onnx.TensorProto.FLOAT8E4M3FN
+    by_out = {o: n for n in model.graph.node for o in n.output}
+    inits = {i.name: i for i in model.graph.initializer}
+
+    def as_fp8_zeros(tensor) -> None:
+        """Zeros keep the same byte width from INT8, so only the dtype changes."""
+        n_elems = 1
+        for d in tensor.dims:
+            n_elems *= d
+        tensor.data_type = FP8
+        tensor.raw_data = b"\x00" * max(n_elems, 1)
+        del tensor.int32_data[:]
+        del tensor.float_data[:]
+
+    converted = 0
+    qdq = [n for n in model.graph.node
+           if n.op_type in ("QuantizeLinear", "DequantizeLinear") and len(n.input) > 2]
+    for node in qdq:
+        zp = node.input[2]
+        producer = by_out.get(zp)
+        if producer is not None and producer.op_type == "Cast" and producer.input:
+            src = producer.input[0]
+            src_node = by_out.get(src)
+            if src_node is not None and src_node.op_type == "Constant":
+                for attr in src_node.attribute:
+                    if attr.name == "value":
+                        as_fp8_zeros(attr.t)
+                node.input[2] = src          # bypass the INT8 Cast
+                converted += 1
+                continue
+            if src in inits:
+                as_fp8_zeros(inits[src])
+                node.input[2] = src
+                converted += 1
+                continue
+        if producer is not None and producer.op_type == "Constant":
+            for attr in producer.attribute:
+                if attr.name == "value":
+                    as_fp8_zeros(attr.t)
+            converted += 1
+        elif zp in inits:
+            as_fp8_zeros(inits[zp])
+            converted += 1
+
+    if converted == 0:
+        raise RuntimeError(
+            f"no zero-points converted out of {len(qdq)} Q/DQ nodes. TensorRT would "
+            f"build INT8 rather than FP8 and nothing downstream would say so."
+        )
+
+    # Drop the now-dead Cast nodes.
+    graph = gs.import_onnx(model)
+    graph.cleanup().toposort()
+    onnx.save(gs.export_onnx(graph), str(onnx_path), save_as_external_data=True,
               all_tensors_to_one_file=True, location=onnx_path.name + "_data")
-    log.info("converted %d Q/DQ zero-points to FP8 E4M3", n)
-    return n
+    log.info("converted %d of %d Q/DQ zero-points to FP8 E4M3", converted, len(qdq))
+    return converted
 
 
 def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,

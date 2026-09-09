@@ -566,6 +566,15 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str, *,
     cfg = builder.create_builder_config()
     cfg.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 8 << 30)  # 8 GiB
 
+    # Keep the layer-precision and tactic metadata in the plan. Without it
+    # EngineInspector reports names only, and there is no way to answer "how much of
+    # this engine is actually running in the precision on the label" -- which for a
+    # project whose product is a precision-vs-latency comparison is the question.
+    # Costs a little plan size and nothing at runtime.
+    detailed = getattr(trt.ProfilingVerbosity, "DETAILED", None)
+    if detailed is not None:
+        cfg.profiling_verbosity = detailed
+
     def _set(flag_name: str) -> bool:
         # BuilderFlag member names vary slightly across TensorRT versions; resolve
         # by name and skip (with a warning) rather than crash on a missing attr.

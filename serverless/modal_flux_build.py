@@ -312,13 +312,21 @@ def _capture_flux_calibration(repo, height, width, out_dir, steps=4):
     return saved["n"]
 
 
-@app.function(image=flux_build_image, gpu="L40S", secrets=[HF_SECRET],
-              volumes={"/engines": engines, "/cache/hf": hf_cache, "/onnx": onnx_cache},
+@app.function(image=flux_build_image, gpu="H100", secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
               timeout=10800)
-def build_flux_variant(engine: str = "bf16-schnell", precision: str = "bf16",
-                       height: int = 512, width: int = 512, repo: str = SCHNELL,
-                       force_export: bool = False, publish: bool = False) -> None:
-    """Export and build one FLUX engine bundle.
+def export_flux_onnx(precision: str = "bf16", height: int = 512, width: int = 512,
+                     repo: str = SCHNELL, force_export: bool = False) -> str:
+    """Quantise (for FP8) and export the ONNX. Returns the export directory.
+
+    Split from the engine build and run on a larger card on purpose. ONNX is
+    device-agnostic; a TensorRT plan is not, and an H100 (SM90) plan will not
+    deserialise on an L40S (SM89), so a bigger GPU is only usable for this half.
+
+    The split is what makes FP8 possible at all here: bf16 export fits on an L40S at
+    24.4 GB of weights, but tracing through fake-quant ops adds roughly 19 GB more
+    and OOMs at 44 GB. It also means a rebuild -- another precision, another builder
+    setting -- costs minutes rather than repeating this.
 
     Defaults to 512x512 deliberately. The sequence length is fixed at build time
     for this graph, so resolution is a build parameter, and 512 gives a correct
@@ -330,23 +338,13 @@ def build_flux_variant(engine: str = "bf16-schnell", precision: str = "bf16",
     """
     import json
     import pathlib
-    import shutil
     import sys
 
     import torch
 
     sys.path.insert(0, "/root/pipelines")
-    from build_engines import _build_engine
     from diffusers import AutoencoderKL, FluxTransformer2DModel
-    from flux_engines import (
-        export_transformer,
-        export_vae_decoder,
-        vae_profiles,
-        scheduler_params_from_config,
-        seq_len_for,
-        transformer_profiles,
-        write_metadata,
-    )
+    from flux_engines import export_transformer, export_vae_decoder, seq_len_for
     from huggingface_hub import hf_hub_download
 
     def vram(tag):
@@ -445,8 +443,51 @@ def build_flux_variant(engine: str = "bf16-schnell", precision: str = "bf16",
         torch.cuda.empty_cache()
         onnx_cache.commit()
     vram("after export")
+    onnx_cache.commit()
+    return str(onnx_dir)
 
-    # Everything torch is gone; the builder gets the whole card.
+
+@app.function(image=flux_build_image, gpu="L40S", secrets=[HF_SECRET],
+              volumes={"/engines": engines, "/cache/hf": hf_cache, "/onnx": onnx_cache},
+              timeout=10800)
+def build_flux_engine(engine: str = "bf16-schnell", precision: str = "bf16",
+                      height: int = 512, width: int = 512, repo: str = SCHNELL) -> None:
+    """Build the TensorRT plans from a previously exported ONNX, on the serving GPU.
+
+    Must run on the same GPU architecture that serves, since plans are SM-specific.
+    """
+    import json
+    import pathlib
+    import shutil
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from build_engines import _build_engine
+    from flux_engines import (
+        scheduler_params_from_config,
+        seq_len_for,
+        transformer_profiles,
+        vae_profiles,
+        write_metadata,
+    )
+    from huggingface_hub import hf_hub_download
+
+    cfgs = {k: json.load(open(hf_hub_download(repo_id=repo, filename=f)))
+            for k, f in (("scheduler", "scheduler/scheduler_config.json"),
+                         ("vae", "vae/config.json"),
+                         ("transformer", "transformer/config.json"))}
+    joint_dim = cfgs["transformer"]["joint_attention_dim"]
+    pooled_dim = cfgs["transformer"]["pooled_projection_dim"]
+    txt_len = 256
+    seq = seq_len_for(height, width)
+    latent_hw = height // 8
+
+    onnx_dir = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}-{precision}"
+    if not (onnx_dir / "transformer.onnx").exists():
+        raise FileNotFoundError(
+            f"no export at {onnx_dir}; run export_flux_onnx for this precision first"
+        )
+
     bundle = pathlib.Path("/tmp/out") / engine
     bundle.mkdir(parents=True, exist_ok=True)
 
@@ -619,5 +660,273 @@ def smoke_flux_fp8() -> None:
     print(f"[fp8] engine out {tuple(out.shape)} finite={finite} "
           f"max|TRT_fp8 - bf16_torch|={eerr:.4f}", flush=True)
     assert finite, "FP8 engine produced non-finite output"
+
+    # The property that actually matters, not a proxy for it. The first version of
+    # this smoke asserted only that the engine ran, and passed happily on an engine
+    # TensorRT had built as INT8 -- which is exactly what shipped to the 12B run.
+    import json as _json
+    from collections import Counter as _Counter
+
+    insp = eng.create_engine_inspector()
+    seen = _Counter()
+    for i in range(eng.num_layers):
+        try:
+            rec = _json.loads(insp.get_layer_information(i, trt.LayerInformationFormat.JSON))
+        except Exception:
+            continue
+        for io in ("Inputs", "Outputs"):
+            for t in rec.get(io) or []:
+                if isinstance(t, dict) and "Format/Datatype" in t:
+                    seen[t["Format/Datatype"]] += 1
+    fp8_tensors = sum(v for k, v in seen.items() if "FP8" in k.upper() or "E4M3" in k.upper())
+    print(f"[fp8] engine tensor dtypes: {dict(seen.most_common(6))}", flush=True)
+    assert fp8_tensors, (
+        f"the engine contains no FP8 tensors ({dict(seen)}). TensorRT built this in "
+        f"another precision, so any speedup measured against it would be mislabelled."
+    )
+    print(f"[fp8] {fp8_tensors} FP8 tensors in the engine", flush=True)
+
     print(f"\n[fp8] VERDICT: FP8 toolchain OK -- ModelOpt PTQ, Q/DQ export, "
           f"strongly-typed build and {TRANSFORMER_OUTPUT} all work", flush=True)
+
+
+@app.local_entrypoint()
+def build(engine: str = "bf16-schnell", precision: str = "bf16",
+          height: int = 512, width: int = 512, force_export: bool = False):
+    """Export on a big card, build the plan on the serving card.
+
+        modal run serverless/modal_flux_build.py::build \
+            --engine fp8-schnell --precision fp8
+    """
+    where = export_flux_onnx.remote(precision=precision, height=height, width=width,
+                                    force_export=force_export)
+    print(f"[build] ONNX ready at {where}", flush=True)
+    build_flux_engine.remote(engine=engine, precision=precision,
+                             height=height, width=width)
+    print(f"[build] {engine} built", flush=True)
+
+
+@app.function(image=flux_build_image, gpu="L40S",
+              volumes={"/engines": engines}, timeout=1200)
+def inspect_engine(engine: str = "fp8-schnell", plan: str = "transformer") -> None:
+    """Report what precision the engine's layers actually ended up in.
+
+    An "FP8 engine" that is only fractionally FP8 looks identical from outside to
+    one that is not: it builds, it runs, it renders. The only difference is that the
+    latency number you publish means something. TensorRT's EngineInspector is the
+    ground truth, so this counts layers by precision rather than inferring it from
+    the plan's size.
+    """
+    import json
+    import pathlib
+    from collections import Counter
+
+    import tensorrt as trt
+
+    path = pathlib.Path("/engines") / engine / f"{plan}.plan"
+    logger = trt.Logger(trt.Logger.ERROR)
+    eng = trt.Runtime(logger).deserialize_cuda_engine(path.read_bytes())
+    insp = eng.create_engine_inspector()
+
+    n_layers = getattr(eng, "num_layers", 0)
+    print(f"[insp] engine reports num_layers={n_layers}", flush=True)
+
+    info = insp.get_engine_information(trt.LayerInformationFormat.JSON)
+    print(f"[insp] engine_information: {len(info)} chars, head: {info[:300]!r}", flush=True)
+
+    # Per-layer, not the engine summary: the summary is names only, and precision
+    # lives in the per-layer records (and only when the plan was built with
+    # DETAILED profiling verbosity).
+    layers = []
+    for i in range(n_layers):
+        raw = insp.get_layer_information(i, trt.LayerInformationFormat.JSON)
+        try:
+            rec = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(rec, dict):
+            layers.append(rec)
+    print(f"[insp] parsed {len(layers)} per-layer records", flush=True)
+    if layers:
+        print(f"[insp] sample keys: {sorted(layers[0])[:14]}", flush=True)
+
+    # Precision is not a top-level field: it lives on each layer's input and output
+    # tensor descriptors, so aggregate the datatypes actually flowing through.
+    sample = next((lay for lay in layers if lay.get("Outputs")), None)
+    if sample:
+        print(f"[insp] sample output descriptor: "
+              f"{json.dumps(sample['Outputs'][0])[:300]}", flush=True)
+
+    kinds = Counter()
+    dtypes = Counter()
+    for lay in layers:
+        kinds[str(lay.get("LayerType", "?"))] += 1
+        for io in ("Inputs", "Outputs"):
+            for t in lay.get(io) or []:
+                if not isinstance(t, dict):
+                    continue
+                for key in ("Format/Datatype", "Datatype", "Format", "dtype"):
+                    if key in t:
+                        dtypes[f"{io[:-1].lower()}:{t[key]}"] += 1
+                        break
+
+    total = len(layers)
+    print(f"[insp] {engine}/{plan}.plan -- {total} layers, "
+          f"{path.stat().st_size / 1e9:.2f} GB", flush=True)
+    print("[insp] layer types:", flush=True)
+    for k, n in kinds.most_common(8):
+        print(f"[insp]   {k:24s} {n:5d}  ({100 * n / max(total, 1):.1f}%)", flush=True)
+    print("[insp] tensor datatypes seen:", flush=True)
+    for k, n in dtypes.most_common(14):
+        print(f"[insp]   {k:34s} {n:6d}", flush=True)
+
+    fp8 = sum(n for k, n in dtypes.items() if "FP8" in k.upper() or "E4M3" in k.upper())
+    allt = sum(dtypes.values()) or 1
+    print(f"[insp] FP8/E4M3 tensors: {fp8} of {allt} ({100 * fp8 / allt:.1f}%)", flush=True)
+
+
+@app.function(image=flux_build_image, volumes={"/onnx": onnx_cache}, timeout=1800)
+def inspect_onnx(repo: str = SCHNELL, height: int = 512, width: int = 512,
+                 precision: str = "fp8") -> None:
+    """What is actually in a cached export: Q/DQ counts and zero-point dtypes.
+
+    The engine inspector reports what TensorRT built; this reports what it was
+    given. An INT8-typed zero-point here is the difference between an FP8 engine
+    and an INT8 one wearing the label.
+    """
+    import pathlib
+    from collections import Counter
+
+    import onnx
+
+    d = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}-{precision}"
+    print(f"[onnx] {d} exists={d.is_dir()}", flush=True)
+    if not d.is_dir():
+        print(f"[onnx] siblings: {[p.name for p in pathlib.Path('/onnx').iterdir()]}",
+              flush=True)
+        return
+    for f in sorted(d.iterdir()):
+        print(f"[onnx]   {f.name}  {f.stat().st_size / 1e9:.2f} GB", flush=True)
+
+    path = d / "transformer.onnx"
+    model = onnx.load(str(path), load_external_data=False)
+    ops = Counter(n.op_type for n in model.graph.node)
+    print(f"[onnx] QuantizeLinear={ops.get('QuantizeLinear', 0)} "
+          f"DequantizeLinear={ops.get('DequantizeLinear', 0)} "
+          f"total_nodes={sum(ops.values())}", flush=True)
+
+    # Zero-point dtype is what decides INT8 vs FP8 for the builder.
+    DT = {v: k for k, v in onnx.TensorProto.DataType.items()}
+    zp_names = {n.input[2] for n in model.graph.node
+                if n.op_type == "QuantizeLinear" and len(n.input) > 2}
+    from_const, from_init = Counter(), Counter()
+    for node in model.graph.node:
+        if node.output and node.output[0] in zp_names and node.op_type == "Constant":
+            from_const[DT.get(node.attribute[0].t.data_type, "?")] += 1
+    for init in model.graph.initializer:
+        if init.name in zp_names:
+            from_init[DT.get(init.data_type, "?")] += 1
+    print(f"[onnx] zero-points via Constant nodes: {dict(from_const)}", flush=True)
+    print(f"[onnx] zero-points via initializers:   {dict(from_init)}", flush=True)
+    print(f"[onnx] total zero-point tensors referenced: {len(zp_names)}", flush=True)
+
+    # Where do they actually come from? convert_fp8_zero_points only rewrites
+    # Constant nodes, so anything else is silently left as INT8 -- which is the
+    # difference between an FP8 engine and an INT8 one.
+    producers = Counter()
+    for node in model.graph.node:
+        for o in node.output:
+            if o in zp_names:
+                producers[node.op_type] += 1
+    init_names = {i.name for i in model.graph.initializer}
+    print(f"[onnx] zero-point producers: {dict(producers)}", flush=True)
+    print(f"[onnx] zp names that are initializers: "
+          f"{len(zp_names & init_names)} of {len(zp_names)}", flush=True)
+    example = sorted(zp_names)[:3]
+    print(f"[onnx] example zp names: {example}", flush=True)
+    # and what dtype does the scale use, for contrast
+    scale_names = {n.input[1] for n in model.graph.node
+                   if n.op_type == "QuantizeLinear" and len(n.input) > 1}
+    sc = Counter()
+    for init in model.graph.initializer:
+        if init.name in scale_names:
+            sc[DT.get(init.data_type, "?")] += 1
+    print(f"[onnx] scale dtypes (initializers): {dict(sc)}", flush=True)
+
+
+@app.function(image=flux_build_image, gpu="L40S", timeout=1200)
+def probe_qdq() -> None:
+    """Dump the exact Q/DQ subgraph shape around a zero-point on a tiny FLUX.
+
+    Rewriting the Cast's `to` to FP8 makes TensorRT reject the node, so the fix has
+    to match how the exporter actually wires zero-points rather than assume.
+    """
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import modelopt.torch.quantization as mtq
+    import onnx
+    from diffusers import FluxTransformer2DModel
+    from flux_engines import (
+        PACKED_FEATURES,
+        TRANSFORMER_INPUTS,
+        export_transformer,
+        prepare_fp8_export,
+        transformer_dummies,
+    )
+
+    JOINT, POOLED, TXT, SEQ = 64, 32, 16, 64
+    m = FluxTransformer2DModel(
+        patch_size=1, in_channels=PACKED_FEATURES, num_layers=1, num_single_layers=1,
+        attention_head_dim=32, num_attention_heads=2, joint_attention_dim=JOINT,
+        pooled_projection_dim=POOLED, guidance_embeds=False, axes_dims_rope=(8, 12, 12),
+    ).eval().to("cuda", torch.bfloat16)
+
+    def fwd(mm):
+        b = dict(zip(TRANSFORMER_INPUTS,
+                     transformer_dummies(SEQ, TXT, JOINT, POOLED, device="cuda",
+                                         dtype=torch.bfloat16)))
+        with torch.no_grad():
+            mm(hidden_states=b["hidden_states"], timestep=b["timestep"],
+               encoder_hidden_states=b["encoder_hidden_states"],
+               pooled_projections=b["pooled_projections"],
+               img_ids=b["img_ids"], txt_ids=b["txt_ids"], return_dict=False)
+
+    mtq.quantize(m, mtq.FP8_DEFAULT_CFG, fwd)
+    prepare_fp8_export(m)
+    d = pathlib.Path("/tmp/probe")
+    d.mkdir(parents=True, exist_ok=True)
+    path = export_transformer(m, d, seq_len=SEQ, txt_len=TXT, joint_dim=JOINT,
+                              pooled_dim=POOLED)
+
+    model = onnx.load(str(path), load_external_data=True)
+    DT = {v: k for k, v in onnx.TensorProto.DataType.items()}
+    by_out = {o: n for n in model.graph.node for o in n.output}
+    inits = {i.name: i for i in model.graph.initializer}
+
+    shown = 0
+    for node in model.graph.node:
+        if node.op_type != "QuantizeLinear" or len(node.input) < 3 or shown >= 2:
+            continue
+        shown += 1
+        print(f"\n[probe] QuantizeLinear {node.name}", flush=True)
+        for label, name in (("x", node.input[0]), ("scale", node.input[1]),
+                            ("zero_point", node.input[2])):
+            src = "initializer" if name in inits else (
+                f"{by_out[name].op_type} node" if name in by_out else "graph input")
+            extra = ""
+            if name in inits:
+                extra = f" dtype={DT.get(inits[name].data_type)} dims={list(inits[name].dims)}"
+            elif name in by_out and by_out[name].op_type in ("Cast", "Constant"):
+                p = by_out[name]
+                attrs = {a.name: (a.i if a.name == "to" else DT.get(a.t.data_type, "?"))
+                         for a in p.attribute}
+                extra = f" attrs={attrs} inputs={list(p.input)}"
+                for pin in p.input:
+                    if pin in inits:
+                        extra += (f" <- init dtype={DT.get(inits[pin].data_type)} "
+                                  f"dims={list(inits[pin].dims)}")
+            print(f"[probe]   {label:11s} {name}  [{src}]{extra}", flush=True)
