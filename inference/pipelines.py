@@ -261,7 +261,15 @@ class _ResidentBundles:
             return self._cache[variant.id], False, 0.0
 
         while len(self._cache) >= self.max_resident:
-            evicted_id, _ = self._cache.popitem(last=False)
+            evicted_id, evicted = self._cache.popitem(last=False)
+            # Drop the reference BEFORE freeing, and do not bind it to `_`.
+            # popitem hands the bundle back, so a live local keeps its TensorRT
+            # engines -- and their device memory -- alive through the whole free
+            # path. With one resident bundle that means the old engine is still
+            # on the card while the new one loads: switching between the two
+            # FLUX.2 variants (64.5 GB and 33 GB plans beside a 48 GB encoder)
+            # OOMed a 141 GB H200 that comfortably holds either alone.
+            del evicted
             log.info("Evicting %s to free VRAM", evicted_id)
             self._free()
 
@@ -274,6 +282,18 @@ class _ResidentBundles:
 
     @staticmethod
     def _free() -> None:
+        """Release whatever the evicted bundle was holding.
+
+        gc.collect() before empty_cache(), because refcounting alone is not enough
+        here: a bundle holds pybind-wrapped TensorRT engines and contexts, and
+        those participate in reference cycles that only the collector breaks.
+        Without it the device memory is released whenever the next collection
+        happens to run -- which is to say, after the replacement engine has
+        already tried to allocate.
+        """
+        import gc
+
+        gc.collect()
         try:
             import torch
 
