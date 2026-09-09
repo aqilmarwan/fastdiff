@@ -202,12 +202,12 @@ def test_conditioning_is_padded_to_the_engines_fixed_length():
     out short -- and a short feed against a static profile surfaced as a CUDA
     illegal memory access from inside the engine, naming nothing.
     """
-    from flux2_pipelines import Flux2TensorRTBackend as B
+    from flux2_pipelines import pad_to
 
     for have in (7, 512, 900):
         ids = torch.arange(have).unsqueeze(0)
         mask = torch.ones(1, have, dtype=torch.long)
-        out_ids, out_mask = B._pad_to(ids, mask, 512, pad_id=2)
+        out_ids, out_mask = pad_to(ids, mask, 512, pad_id=2)
         assert out_ids.shape == (1, 512) and out_mask.shape == (1, 512), \
             f"FAIL: {have} -> {tuple(out_ids.shape)}"
         if have < 512:

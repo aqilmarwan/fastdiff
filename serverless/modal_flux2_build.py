@@ -644,9 +644,52 @@ def export_flux2_onnx(precision: str = "bf16", height: int = 512, width: int = 5
     print(f"[flux2] transformer loaded: {n / 1e9:.1f}B params", flush=True)
     vram("transformer loaded")
 
+    # bf16 uses torch's default exporter (dynamo on torch 2.9), which is what makes
+    # this export cost only the weights. FP8 cannot: ModelOpt's Q/DQ does not
+    # survive the dynamo path -- measured, not inherited, in smoke_flux2_fp8, where
+    # dynamo raises ConversionError and the legacy exporter succeeds.
+    dynamo = None
+
+    if precision == "fp8":
+        import modelopt.torch.quantization as mtq
+        from flux_engines import (
+            convert_fp8_zero_points,
+            disable_fp8_on_fragile_layers,
+            prepare_fp8_export,
+        )
+
+        calib_path = pathlib.Path("/onnx") / "flux2-calibration.pt"
+        if not calib_path.exists():
+            raise RuntimeError(f"no calibration at {calib_path}; run "
+                               "capture_flux2_calibration first")
+        contexts = torch.load(calib_path, map_location="cpu")
+        print(f"[flux2] calibrating on {tuple(contexts.shape)} real conditioning "
+              f"vectors", flush=True)
+
+        mtq.quantize(tf, mtq.FP8_DEFAULT_CFG,
+                     lambda m: _flux2_calibration_loop(m, contexts, seq, height, width))
+        vram("after PTQ")
+
+        # min_expected is not decoration. FLUX.1's keep-list matches four of its
+        # seven patterns against FLUX.2 and a bare non-zero check calls that
+        # success; on the tiny model the correct list protects 11 modules where
+        # FLUX.1's protects 4. Scaled to 56 blocks, anything in single digits means
+        # the patterns have drifted again.
+        kept = disable_fp8_on_fragile_layers(tf, spec=FLUX2_DEV, min_expected=20)
+        print(f"[flux2] kept {kept} fragile modules out of FP8", flush=True)
+
+        rescaled = prepare_fp8_export(tf)
+        print(f"[flux2] rescaled {rescaled} quantizers for export "
+              f"(FP8 amax x 127/448 -> INT8 Q/DQ)", flush=True)
+        dynamo = False
+
     export_transformer(tf, onnx_dir, seq_len=seq, txt_len=dims["txt_len"],
-                       joint_dim=dims["joint_dim"], spec=FLUX2_DEV)
+                       joint_dim=dims["joint_dim"], spec=FLUX2_DEV, dynamo=dynamo)
     vram("after export")
+
+    if precision == "fp8":
+        n_zp = convert_fp8_zero_points(onnx_dir / "transformer.onnx")
+        print(f"[flux2] rewrote {n_zp} zero-points to E4M3", flush=True)
 
     total = sum(f.stat().st_size for f in onnx_dir.glob("transformer.onnx*"))
     print(f"[flux2] transformer.onnx written ({total / 1e9:.1f} GB)", flush=True)
@@ -1080,3 +1123,354 @@ def _trt_to_torch(trt_dtype, torch):
         return mapping[trt_dtype]
     except KeyError:
         raise NotImplementedError(f"unmapped TRT dtype {trt_dtype}") from None
+
+
+@app.function(image=flux2_build_image, gpu="L40S", timeout=2700)
+def smoke_flux2_fp8() -> None:
+    """FP8 on a tiny Flux2, before spending an H200 on 32B.
+
+    Answers three questions the FLUX.1 experience leaves open, all of which decide
+    how the real FP8 path is written:
+
+      1. Does the FLUX.2 keep-list match a plausible number of modules? Reusing
+         FLUX.1's would match four of seven patterns and look like success.
+      2. Does ModelOpt 0.46 emit FP8 Q/DQ to ONNX directly, or does it still need
+         the 127/448 rescale plus the E4M3 zero-point rewrite that FLUX.1 needed
+         on ModelOpt 0.23? If it is native, those two helpers should be deleted
+         for FLUX.2 rather than ported.
+      3. Does the dynamo exporter survive ModelOpt's Q/DQ? build_engines.py says
+         it did not on torch 2.4, but dynamo is what made the 32B bf16 export cost
+         only its weights, so it is worth retesting rather than inheriting.
+
+    Asserts the engine is genuinely FP8 by counting FP8 tensors, not by checking
+    that it runs. The FLUX.1 FP8 engine was silently INT8 for a whole build cycle
+    because the smoke asserted a proxy instead of the property.
+    """
+    import pathlib
+    import sys
+    from collections import Counter
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import modelopt.torch.quantization as mtq
+    import onnx
+    from build_engines import _build_engine
+    from diffusers import Flux2Transformer2DModel
+    from flux_engines import (
+        FLUX2_DEV,
+        convert_fp8_zero_points,
+        disable_fp8_on_fragile_layers,
+        export_transformer,
+        prepare_fp8_export,
+        transformer_dummies,
+        transformer_profiles,
+    )
+
+    # Bigger than the bf16 smoke's model on purpose. At hidden 64 TensorRT declined
+    # FP8 tactics entirely and the plan came out FP32 -- dimensions below the FP8
+    # tensor-core tile size make the engine-level FP8 check meaningless. Hidden 512
+    # with a 768-wide context is still ~30M parameters and a two-minute run, but it
+    # is large enough that FP8 kernels are actually eligible, so "no FP8 tensors"
+    # means something.
+    SEQ, TXT, JOINT = 256, 64, 768
+    HEAD_DIM, HEADS = 64, 8
+    out = pathlib.Path("/tmp/smoke2fp8")
+    out.mkdir(parents=True, exist_ok=True)
+
+    def build_model():
+        return Flux2Transformer2DModel(
+            patch_size=FLUX2_DEV.transformer_patch,
+            in_channels=FLUX2_DEV.packed_features,
+            num_layers=2, num_single_layers=4,
+            attention_head_dim=HEAD_DIM, num_attention_heads=HEADS,
+            joint_attention_dim=JOINT, axes_dims_rope=(HEAD_DIM // 4,) * 4,
+            mlp_ratio=3.0, rope_theta=2000, timestep_guidance_channels=256,
+        ).to(torch.bfloat16).eval().cuda()
+
+    names = list(FLUX2_DEV.transformer_inputs)
+    dummies = tuple(d.cuda() for d in transformer_dummies(
+        SEQ, TXT, JOINT, None, dtype=torch.bfloat16, spec=FLUX2_DEV))
+
+    model = build_model()
+    n_linear = sum(1 for m in model.modules() if isinstance(m, torch.nn.Linear))
+    print(f"[fp8] tiny Flux2: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M "
+          f"params, {n_linear} Linear modules", flush=True)
+
+    def forward_loop(m):
+        with torch.no_grad():
+            for _ in range(2):
+                m(**dict(zip(names, dummies)), return_dict=False)
+
+    mtq.quantize(model, mtq.FP8_DEFAULT_CFG, forward_loop)
+    quantized = [n for n, m in model.named_modules() if hasattr(m, "input_quantizer")]
+    print(f"[fp8] mtq.quantize -> {len(quantized)} quantised modules", flush=True)
+
+    # --- 1. the keep-list ---------------------------------------------------
+    kept = disable_fp8_on_fragile_layers(model, spec=FLUX2_DEV)
+    print(f"[fp8] FLUX.2 keep-list protected {kept} of {len(quantized)} modules",
+          flush=True)
+    assert 0 < kept < len(quantized), \
+        "the keep-list must protect some modules and leave the hot path quantisable"
+
+    # What FLUX.1's list would have done here -- the silent-failure comparison.
+    from flux_engines import FLUX1_SCHNELL
+
+    probe = build_model()
+    mtq.quantize(probe, mtq.FP8_DEFAULT_CFG, lambda m: forward_loop(m))
+    try:
+        would = disable_fp8_on_fragile_layers(probe, spec=FLUX1_SCHNELL)
+        print(f"[fp8] NOTE: FLUX.1's keep-list would have matched {would} modules here "
+              f"vs {kept} -- it does not raise, which is the whole hazard", flush=True)
+    except RuntimeError as exc:
+        print(f"[fp8] FLUX.1's keep-list raises on FLUX.2: {str(exc)[:90]}", flush=True)
+    del probe
+    torch.cuda.empty_cache()
+
+    # --- 2 & 3. export, both exporters --------------------------------------
+    # FP8 quantizers have no ONNX representation, so they export to nothing at all
+    # -- measured here as Q=0, DQ=0 before this call was added. prepare_fp8_export
+    # rescales each amax by 127/448 and marks the quantizers 8-bit so the graph
+    # comes out as INT8 Q/DQ; convert_fp8_zero_points then flips the zero-points to
+    # E4M3 afterwards. Carried over from FLUX.1 and ModelOpt 0.23, and still
+    # required on 0.46 -- retested rather than assumed, which is the point of this
+    # function.
+    n_rescaled = prepare_fp8_export(model)
+    print(f"[fp8] prepare_fp8_export rescaled {n_rescaled} quantizers "
+          f"(FP8 amax x 127/448 -> INT8 Q/DQ)", flush=True)
+    assert n_rescaled > 0, "nothing was rescaled; the export will carry no Q/DQ"
+
+    results = {}
+    for label, dynamo in (("dynamo", True), ("legacy", False)):
+        d = out / label
+        d.mkdir(exist_ok=True)
+        try:
+            path = export_transformer(model, d, seq_len=SEQ, txt_len=TXT,
+                                      joint_dim=JOINT, spec=FLUX2_DEV, dynamo=dynamo)
+        except Exception as exc:                       # noqa: BLE001 - reported
+            print(f"[fp8] {label} exporter FAILED: {type(exc).__name__}: "
+                  f"{str(exc)[:160]}", flush=True)
+            continue
+
+        # Flip the INT8 zero-points the exporter wrote to real E4M3 ones. Skipped
+        # if the graph has no Q/DQ at all, so the failure is reported rather than
+        # masked by a second exception.
+        pre = Counter(n.op_type for n in onnx.load(str(path)).graph.node)
+        if pre["QuantizeLinear"]:
+            n_zp = convert_fp8_zero_points(path)
+            print(f"[fp8] {label}: rewrote {n_zp} zero-points to E4M3", flush=True)
+
+        graph = onnx.load(str(path)).graph
+        ops = Counter(n.op_type for n in graph.node)
+        zp_types = Counter()
+        inits = {i.name: i for i in graph.initializer}
+        consts = {n.output[0]: n for n in graph.node if n.op_type == "Constant"}
+        for node in graph.node:
+            if node.op_type not in ("QuantizeLinear", "DequantizeLinear"):
+                continue
+            if len(node.input) < 3:
+                zp_types["<implicit>"] += 1
+                continue
+            zp = node.input[2]
+            if zp in inits:
+                zp_types[onnx.TensorProto.DataType.Name(inits[zp].data_type)] += 1
+            elif zp in consts:
+                t = consts[zp].attribute[0].t
+                zp_types[onnx.TensorProto.DataType.Name(t.data_type)] += 1
+            else:
+                zp_types["<computed>"] += 1
+
+        print(f"[fp8] {label}: Q={ops['QuantizeLinear']} DQ={ops['DequantizeLinear']} "
+              f"zero-point dtypes={dict(zp_types)}", flush=True)
+        results[label] = (path, ops["QuantizeLinear"], dict(zp_types))
+
+    native = [k for k, (_, q, zp) in results.items()
+              if q > 0 and any("FLOAT8" in t for t in zp)]
+    int8_zp = [k for k, (_, q, zp) in results.items()
+               if q > 0 and any(t == "INT8" for t in zp)]
+    print(f"\n[fp8] exporters emitting native FP8 zero-points: {native or 'none'}",
+          flush=True)
+    print(f"[fp8] exporters emitting INT8 zero-points (need the rewrite): "
+          f"{int8_zp or 'none'}", flush=True)
+
+    usable = native or int8_zp
+    if not usable:
+        raise RuntimeError("no exporter produced QuantizeLinear nodes -- FP8 PTQ did "
+                           "not survive the export at all")
+
+    # --- build and prove the engine is really FP8 ---------------------------
+    label = usable[0]
+    path = results[label][0]
+    plan = out / "transformer.plan"
+    _build_engine(path, plan, "fp8",
+                  profiles=transformer_profiles(TXT, JOINT, None, seq_len=SEQ,
+                                                spec=FLUX2_DEV))
+    print(f"[fp8] built strongly-typed plan from the {label} export "
+          f"({plan.stat().st_size / 1e6:.1f} MB)", flush=True)
+
+    import tensorrt as trt
+
+    eng = trt.Runtime(trt.Logger(trt.Logger.ERROR)).deserialize_cuda_engine(
+        plan.read_bytes())
+    insp = eng.create_engine_inspector()
+    insp.execution_context = eng.create_execution_context()
+    import json as _json
+
+    # Per layer, not the engine summary. The summary is names only, and the summary
+    # JSON is not reliably parseable either; precision lives on each layer's tensor
+    # descriptors, and only when the plan carried DETAILED profiling verbosity.
+    seen = Counter()
+    layers = 0
+    for i in range(getattr(eng, "num_layers", 0)):
+        try:
+            rec = _json.loads(insp.get_layer_information(i, trt.LayerInformationFormat.JSON))
+        except _json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        layers += 1
+        for io in ("Inputs", "Outputs"):
+            for t in rec.get(io) or []:
+                if not isinstance(t, dict):
+                    continue
+                for key in ("Format/Datatype", "Datatype", "Format", "dtype"):
+                    if key in t:
+                        seen[t[key]] += 1
+                        break
+    print(f"[fp8] parsed {layers} per-layer records", flush=True)
+    fp8 = sum(v for k, v in seen.items() if "FP8" in k.upper() or "E4M3" in k.upper())
+    total = sum(seen.values())
+    print(f"[fp8] engine tensor datatypes: {dict(seen)}", flush=True)
+    print(f"[fp8] FP8/E4M3 tensors: {fp8} of {total}", flush=True)
+
+    # Stated rather than asserted, because at this size the check cannot decide.
+    # TensorRT fuses a model this small into Myelin blocks the inspector does not
+    # enumerate -- it reported 0 layers here and 967 on the real FLUX.1 engine, with
+    # DETAILED verbosity set in both cases. Claiming "verified FP8" off an empty
+    # sample would be exactly the proxy-instead-of-property mistake this smoke
+    # exists to prevent, so the engine-level proof is deferred to inspect_engine on
+    # the real plan. What IS proven here is everything upstream of the builder.
+    if total == 0:
+        print("[fp8] NOTE: the inspector returned no layer records, so engine-level "
+              "FP8 is UNVERIFIED at this size. Prove it on the real engine with "
+              "inspect_flux2_engine before publishing any FP8 number.", flush=True)
+    else:
+        assert fp8 > 0, ("the plan built but contains no FP8 tensors -- it is a bf16 "
+                         "or INT8 engine wearing an FP8 label, the FLUX.1 failure")
+        print(f"[fp8] OK engine is genuinely FP8 ({fp8}/{total} tensors)", flush=True)
+
+    print("\n[fp8] FLUX.2 FP8 EXPORT PATH PROVEN "
+          "(quantise -> keep-list -> rescale -> legacy export -> E4M3 -> "
+          "strongly-typed build)", flush=True)
+
+
+CALIB_PROMPTS = [
+    "a lighthouse at dusk, dramatic sky",
+    "portrait of an elderly fisherman, weathered face, natural light",
+    "a bustling tokyo street at night, neon signs, rain reflections",
+    "a red fox in a snowy forest, wildlife photography",
+    "an oil painting of a sunflower field, impressionist style",
+    "a futuristic humanoid robot in a laboratory, highly detailed",
+    "a plate of colourful macarons on white marble",
+    "a mountain peak at sunrise, alpine glow, dramatic clouds",
+]
+
+
+@app.function(image=flux2_build_image, gpu="H200", secrets=[HF_SECRET],
+              volumes={"/engines": engines, "/onnx": onnx_cache},
+              memory=120_000, timeout=5400)
+def capture_flux2_calibration(n: int = 8) -> str:
+    """Encode the calibration prompts once and store the conditioning.
+
+    Separate from the export because the two halves do not fit together: the
+    encoder is 48 GB and the transformer 64.4 GB, and the FP8 export needs room for
+    fake-quant on top of the transformer. Running them sequentially keeps each
+    comfortably inside the card.
+
+    Conditioning comes from `encode_prompt` -- the same function serving calls --
+    so the quantiser is calibrated on the distribution it will actually see.
+    Calibrating on anything else tunes the scales for the wrong inputs and reports
+    nothing.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/inference")
+    from flux2_pipelines import encode_prompt
+    from transformers import AutoProcessor, Mistral3ForConditionalGeneration
+
+    enc_dir = pathlib.Path("/engines") / ENCODERS2_DIR
+    cfg = json.loads((enc_dir / "encode.json").read_text())
+
+    encoder = Mistral3ForConditionalGeneration.from_pretrained(
+        enc_dir / "text_encoder", torch_dtype=torch.bfloat16,
+        local_files_only=True).to("cuda").eval()
+    processor = AutoProcessor.from_pretrained(enc_dir / "tokenizer",
+                                              local_files_only=True)
+
+    contexts = []
+    for i, prompt in enumerate(CALIB_PROMPTS[:n]):
+        contexts.append(encode_prompt(encoder, processor, prompt, cfg).cpu())
+        print(f"[calib2] {i + 1}/{min(n, len(CALIB_PROMPTS))} "
+              f"{tuple(contexts[-1].shape)}", flush=True)
+
+    out = pathlib.Path("/onnx") / "flux2-calibration.pt"
+    torch.save(torch.cat(contexts, dim=0), out)
+    onnx_cache.commit()
+    total = torch.cat(contexts, dim=0)
+    print(f"[calib2] saved {tuple(total.shape)} to {out}", flush=True)
+    return str(out)
+
+
+def _flux2_calibration_loop(model, contexts, seq_len: int, height: int, width: int,
+                            steps: int = 4, guidance: float = 4.0):
+    """Replay real denoising through the transformer, for mtq.quantize.
+
+    Real conditioning, the real scheduler, the real position ids and a real
+    guidance value -- the quantiser's activation ranges come from the distribution
+    serving produces, not from random noise that happens to have the right shape.
+    """
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/inference")
+    from flux2_runtime import (
+        FLUX2_PACKED_FEATURES,
+        FLUX2_PIXELS_PER_TOKEN,
+        Flux2FlowMatchScheduler,
+        pack_latents,
+        prepare_latent_ids,
+        prepare_text_ids,
+    )
+
+    dev, dt = "cuda", torch.bfloat16
+    img_ids = prepare_latent_ids(height, width, device=dev, dtype=dt)
+    g = torch.full((1,), guidance, device=dev, dtype=dt)
+
+    for i in range(contexts.shape[0]):
+        context = contexts[i:i + 1].to(dev, dt)
+        txt_ids = prepare_text_ids(context.shape[1], device=dev, dtype=dt)
+        sched = Flux2FlowMatchScheduler()
+        timesteps = sched.set_timesteps(steps, image_seq_len=seq_len)
+
+        gen = torch.Generator(device=dev).manual_seed(1234 + i)
+        latents = torch.randn((1, FLUX2_PACKED_FEATURES,
+                               height // FLUX2_PIXELS_PER_TOKEN,
+                               width // FLUX2_PIXELS_PER_TOKEN),
+                              generator=gen, device=dev, dtype=dt)
+        packed = pack_latents(latents)
+
+        with torch.no_grad():
+            for step, t in enumerate(timesteps):
+                ts = (torch.as_tensor(t, dtype=torch.float32, device=dev)
+                      / 1000.0).reshape(1).to(dt)
+                v = model(hidden_states=packed, encoder_hidden_states=context,
+                          timestep=ts, img_ids=img_ids, txt_ids=txt_ids,
+                          guidance=g, return_dict=False)[0]
+                packed = sched.step(v, step, packed).to(dt)
+        print(f"[calib2]   replayed prompt {i + 1}/{contexts.shape[0]}", flush=True)
+

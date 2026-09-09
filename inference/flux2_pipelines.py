@@ -90,6 +90,82 @@ def denoise(transformer, packed, context, img_ids, txt_ids, guidance,
     return packed
 
 
+def pad_to(input_ids, mask, length: int, pad_id: int):
+    """Right-pad or truncate to exactly `length`, mask following suit.
+
+    Done here rather than by the processor: transformers 5.x stopped forwarding
+    `padding`/`max_length` through `apply_chat_template`'s **kwargs and only warns
+    about it, so asking the processor produced a variable-length batch -- which a
+    static engine profile rejects, and which surfaced as a CUDA illegal memory
+    access rather than a shape error. It is also simply correct, since the engine's
+    text axis is fixed at build time and not negotiable.
+    """
+    import torch
+
+    have = input_ids.shape[1]
+    if have == length:
+        return input_ids, mask
+    if have > length:
+        return input_ids[:, :length], mask[:, :length]
+    pad = torch.full((input_ids.shape[0], length - have), pad_id, dtype=input_ids.dtype)
+    zeros = torch.zeros((mask.shape[0], length - have), dtype=mask.dtype)
+    return torch.cat([input_ids, pad], dim=1), torch.cat([mask, zeros], dim=1)
+
+
+def encode_prompt(encoder, processor, prompt: str, cfg: dict | None = None):
+    """Prompt -> `[1, 512, 15360]` conditioning, the way Flux2Pipeline does it.
+
+    Module-level so the FP8 calibration pass and the serving path cannot drift:
+    calibrating a quantiser on conditioning that differs from what serving produces
+    would tune the scales for the wrong distribution, and nothing would report it.
+
+    Three details here are not guessable and all three are silent when wrong: the
+    prompt goes through the processor's *chat template* with a system message rather
+    than a plain tokenize; three specific hidden layers are read, not the last one;
+    and the result is padded to the engine's fixed length. The layer indices and the
+    system message are in no checkpoint file, so they travel with the staged encoder
+    in encode.json.
+    """
+    import torch
+
+    from flux2_runtime import (
+        FLUX2_HIDDEN_LAYERS,
+        FLUX2_MAX_SEQUENCE_LENGTH,
+        stack_hidden_states,
+    )
+
+    cfg = cfg or {}
+    layers = tuple(cfg.get("hidden_states_layers") or FLUX2_HIDDEN_LAYERS)
+    max_len = cfg.get("max_sequence_length") or FLUX2_MAX_SEQUENCE_LENGTH
+    system_message = cfg.get("system_message")
+
+    messages = [[
+        *([{"role": "system", "content": [{"type": "text", "text": system_message}]}]
+          if system_message else []),
+        {"role": "user", "content": [{"type": "text", "text": prompt}]},
+    ]]
+    inputs = processor.apply_chat_template(
+        messages, add_generation_prompt=False, tokenize=True, return_dict=True,
+        return_tensors="pt",
+    )
+
+    tok = getattr(processor, "tokenizer", processor)
+    pad_id = next((int(v) for v in (getattr(tok, "pad_token_id", None),
+                                    getattr(tok, "eos_token_id", None))
+                   if v is not None), 0)
+    input_ids, mask = pad_to(inputs["input_ids"], inputs["attention_mask"],
+                             max_len, pad_id)
+
+    device = next(encoder.parameters()).device
+    with torch.no_grad():
+        out = encoder(input_ids=input_ids.to(device), attention_mask=mask.to(device),
+                      output_hidden_states=True, use_cache=False)
+    context = stack_hidden_states(out.hidden_states, layers).to(torch.bfloat16)
+    assert context.shape[1] == max_len, (
+        f"conditioning is {context.shape[1]} tokens, engine expects {max_len}")
+    return context
+
+
 class Flux2TensorRTBackend(_ResidentBundles):
     """FLUX.2-dev from prebuilt TensorRT engines."""
 
@@ -170,82 +246,9 @@ class Flux2TensorRTBackend(_ResidentBundles):
                             processor=processor, meta=meta, encode_cfg=encode_cfg)
 
     def _encode(self, bundle: _Flux2Bundle, prompt: str):
-        """Prompt -> `[1, 512, 15360]` conditioning, the way Flux2Pipeline does it.
-
-        Three details here are not guessable and all three are silent when wrong:
-        the prompt goes through the processor's *chat template* with a system
-        message rather than a plain tokenize; three specific hidden layers are read,
-        not the last one; and they are laid out per token exactly as the reference
-        does it. The layer indices and the system message are not in any checkpoint
-        file, so they travel with the staged encoder in encode.json.
-        """
-        import torch
-
-        from flux2_runtime import (
-            FLUX2_HIDDEN_LAYERS,
-            FLUX2_MAX_SEQUENCE_LENGTH,
-            stack_hidden_states,
-        )
-
-        cfg = bundle.encode_cfg
-        layers = tuple(cfg.get("hidden_states_layers") or FLUX2_HIDDEN_LAYERS)
-        max_len = cfg.get("max_sequence_length") or FLUX2_MAX_SEQUENCE_LENGTH
-        system_message = cfg.get("system_message")
-
-        messages = [[
-            *([{"role": "system", "content": [{"type": "text", "text": system_message}]}]
-              if system_message else []),
-            {"role": "user", "content": [{"type": "text", "text": prompt}]},
-        ]]
-        inputs = bundle.processor.apply_chat_template(
-            messages, add_generation_prompt=False, tokenize=True, return_dict=True,
-            return_tensors="pt",
-        )
-        # Padded here rather than by the processor. transformers 5.x stopped
-        # forwarding `padding`/`max_length` through apply_chat_template's **kwargs
-        # and only warns about it, so asking the processor produced a
-        # variable-length batch -- which a static engine profile rejects, and which
-        # surfaced as a CUDA illegal memory access rather than a shape error.
-        # Doing it explicitly is also just correct: the engine's text axis is fixed
-        # at build time, so this length is not negotiable.
-        input_ids, mask = self._pad_to(
-            inputs["input_ids"], inputs["attention_mask"], max_len,
-            pad_id=self._pad_id(bundle))
-        with torch.no_grad():
-            out = bundle.encoder(
-                input_ids=input_ids.to("cuda"),
-                attention_mask=mask.to("cuda"),
-                output_hidden_states=True, use_cache=False,
-            )
-        context = stack_hidden_states(out.hidden_states, layers).to(torch.bfloat16)
-        assert context.shape[1] == max_len, (
-            f"conditioning is {context.shape[1]} tokens, engine expects {max_len}"
-        )
-        return context
-
-    @staticmethod
-    def _pad_id(bundle: _Flux2Bundle) -> int:
-        tok = getattr(bundle.processor, "tokenizer", bundle.processor)
-        for attr in ("pad_token_id", "eos_token_id"):
-            value = getattr(tok, attr, None)
-            if value is not None:
-                return int(value)
-        return 0
-
-    @staticmethod
-    def _pad_to(input_ids, mask, length: int, pad_id: int):
-        """Right-pad or truncate to exactly `length`, mask following suit."""
-        import torch
-
-        have = input_ids.shape[1]
-        if have == length:
-            return input_ids, mask
-        if have > length:
-            return input_ids[:, :length], mask[:, :length]
-        pad = torch.full((input_ids.shape[0], length - have), pad_id,
-                         dtype=input_ids.dtype)
-        zeros = torch.zeros((mask.shape[0], length - have), dtype=mask.dtype)
-        return torch.cat([input_ids, pad], dim=1), torch.cat([mask, zeros], dim=1)
+        """Prompt -> `[1, 512, 15360]` conditioning. See encode_prompt."""
+        return encode_prompt(bundle.encoder, bundle.processor, prompt,
+                             bundle.encode_cfg)
 
     def generate(self, variant: Variant, serving: Serving, params: GenerationParams,
                  emit) -> GenOutput:

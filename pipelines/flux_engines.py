@@ -498,7 +498,8 @@ def convert_fp8_zero_points(onnx_path: Path) -> int:
 def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
                        joint_dim: int, pooled_dim: Optional[int] = None,
                        opset: int = 20, fold: bool = False,
-                       spec: FluxSpec = FLUX1_SCHNELL) -> Path:
+                       spec: FluxSpec = FLUX1_SCHNELL,
+                       dynamo: bool | None = None) -> Path:
     """Trace the transformer to ONNX at one fixed sequence length.
 
     `seq_len` is the resolution this engine will serve: TensorRT pins the sequence
@@ -542,6 +543,13 @@ def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
         # dynamic only produces an ONNX whose flexibility the engine cannot honour.
         # The traced seq_len is the resolution this engine serves.
         opset_version=opset,
+        # Left to torch's default unless a caller insists. torch 2.9 made the
+        # dynamo exporter the default and it is why the 32B bf16 export cost only
+        # its own weights -- it traces symbolically instead of running a forward
+        # and retaining every activation. But build_engines.py records that
+        # dynamo mangled ModelOpt's Q/DQ back on torch 2.4, so the FP8 path needs
+        # to be able to pin the legacy exporter until that is retested.
+        **({} if dynamo is None else {"dynamo": dynamo}),
         # Folding materialises a second copy of every weight, which is what OOMed
         # the 2.6B SDXL export on a 44 GB card. TensorRT folds during the build
         # anyway, so nothing is lost.
