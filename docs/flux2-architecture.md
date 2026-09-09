@@ -1,56 +1,137 @@
-# FLUX.2 vs FLUX.1: what actually differs
+# FLUX.2-dev vs FLUX.1-schnell: what actually differs
 
-Read off the real checkpoints with
-`modal run serverless/modal_flux2_build.py::flux2_config`, not from documentation.
-Numbers below are from `black-forest-labs/FLUX.2-klein-4B` (ungated, Apache-2.0), which
-shares the FLUX.2 architecture with `FLUX.2-dev`. **Dev's own configs are still unread -
-its repo is gated and the account is not yet on the authorized list**, so anything marked
-*(dev TBD)* must be re-read before it is relied on.
+All of this is read off the real checkpoint and the real reference implementation, not
+from documentation:
+
+    modal run serverless/modal_flux2_build.py::flux2_config              # configs
+    modal run serverless/modal_flux2_build.py::inspect_pipeline          # signatures + source
+    modal run serverless/modal_flux2_build.py::inspect_pipeline_details  # mu, ids, decode
+
+Every difference below is one that renders a plausible image when it is wrong. None of
+them raises. That is why they were read rather than assumed - the FLUX.1 bring-up lost
+days to exactly this class of bug.
 
 ## The shape
 
-| | FLUX.1-schnell | FLUX.2 (klein-4B, measured) |
+| | FLUX.1-schnell | FLUX.2-dev (measured) |
 |---|---|---|
-| text encoder | T5-XXL 4.7B + CLIP | `Qwen3ForCausalLM`, hidden 2560 x 36 layers |
-| `joint_attention_dim` | 4096 | **7680 = 2560 x 3** - three hidden layers concatenated |
-| pooled projection | 768 (CLIP) | **absent** - no `pooled_projection_dim` key at all |
+| pipeline | `FluxPipeline` | `Flux2Pipeline` |
+| text encoder | T5-XXL 4.7B + CLIP | **`Mistral3ForConditionalGeneration`** (~24B, a VLM) |
+| tokenizer | `CLIPTokenizer` + `T5TokenizerFast` | **`PixtralProcessor`**, via `apply_chat_template` |
+| `joint_attention_dim` | 4096 | **15360 = 5120 x 3** |
+| pooled projection | 768 (CLIP) | **absent** - not a config key, not a forward argument |
+| `guidance` forward arg | absent (guidance-distilled) | **present, and always passed** |
 | `axes_dims_rope` | 3 axes | **4 axes** `[32,32,32,32]` |
+| position ids | rank 2 `[S, 3]` | **rank 3 `[B, S, 4]`** |
 | transformer `patch_size` | 2 | **1** |
-| transformer `in_channels` | 64 | **128** |
-| VAE | `AutoencoderKL`, 16 ch | `AutoencoderKLFlux2`, **32 ch**, own `patch_size: [2,2]` |
-| VAE spatial downsample | 8x | 8x, then its own 2x2 patchify |
-| pixels per token | 16 (8 x 2 in the loop) | **16 (8 x 2 in the VAE)** - same number, different place |
-| `vae_scaling_factor` | 0.3611 | **null** |
-| `vae_shift_factor` | 0.1159 | **null** |
-| blocks (dual + single) | 19 + 38 | 5 + 20 (klein-4B) |
-| `guidance_embeds` | false | false (klein-4B); *(dev TBD)* |
+| transformer `in_channels` | 64 | **128** (= 32 latent ch x 4) |
+| hidden / heads | 3072 / 24 | **6144 / 48** (head dim 128) |
+| blocks | 19 dual + 38 single | **8 dual + 48 single** |
+| params | 12B | **32.2B = 64.4 GB bf16** |
+| VAE | `AutoencoderKL`, 16 ch | `AutoencoderKLFlux2`, **32 ch**, own 2x2 patchify |
+| latent denorm | `(x / 0.3611) + 0.1159` | **per-channel BatchNorm statistics** (see below) |
+| scheduler shift | `shift 1.0`, dynamic off | **`shift 3.0`, `use_dynamic_shifting: true`** |
+| `max_sequence_length` | 256 | **512** |
+| steps | 4, distilled | **50 default**, `guidance_scale 4.0` |
 
-Sequence length works out the same - 1024 tokens at 512x512, 4096 at 1024x1024 - but by a
-different route. FLUX.1 packs 2x2 in the denoise loop; FLUX.2's VAE emits the packed
-layout directly and the transformer patch is 1. **`pack_latents`/`unpack_latents`
-(`inference/flux_runtime.py:149-166`) therefore do not apply to FLUX.2** and using them
-would silently transpose the image.
+## Sequence length: 16 pixels per token
 
-**The VAE has no scaling or shift factor.** FLUX.1 serving does
-`(latents / 0.3611) + 0.1159` before decode (`inference/flux_pipelines.py:259`). FLUX.2
-has neither constant in its config, so how `Flux2Pipeline` normalises latents must be read
-out of the reference pipeline before the VAE is wired up. Getting this wrong renders a
-plausible, wrongly-exposed image with nothing in the logs.
+Confirmed three independent ways - from the configs, from `prepare_latents`, and from the
+reference's own inline comments. `vae_scale_factor = 2**(len(block_out_channels)-1) = 8`,
+and `prepare_latents` does
+
+    height = 2 * (H // (vae_scale_factor * 2))      # H=1024 -> 128
+    shape  = (B, 32 * 4, height // 2, width // 2)   # (B, 128, 64, 64)
+    pack   -> (B, 64*64, 128)                       # 4096 tokens
+
+so **1024 tokens at 512x512 and 4096 at 1024x1024** - the same counts as FLUX.1, reached
+by a different route. FLUX.1 packs 2x2 inside the denoise loop; FLUX.2's VAE has already
+patchified, and `_pack_latents` is only a flatten-and-transpose:
+
+    latents.reshape(B, C, H*W).permute(0, 2, 1)     # [B,C,H,W] -> [B,H*W,C]
+
+**FLUX.1's `pack_latents`/`unpack_latents` (`inference/flux_runtime.py:149-166`) must not
+be reused.** Their 2x2 channel shuffle would silently scramble the image.
+
+## Latent denormalisation uses BatchNorm statistics, not a scalar
+
+FLUX.2's VAE config has neither `scaling_factor` nor `shift_factor`; it has
+`batch_norm_eps` and `batch_norm_momentum`. The reference denormalises per channel from
+the VAE's own running statistics, immediately before decode:
+
+    latents = self._unpack_latents_with_ids(latents, latent_ids)
+    mean = self.vae.bn.running_mean.view(1, -1, 1, 1)
+    std  = torch.sqrt(self.vae.bn.running_var.view(1, -1, 1, 1) + config.batch_norm_eps)
+    latents = latents * std + mean
+    latents = self._unpatchify_latents(latents)
+    image = self.vae.decode(latents, return_dict=False)[0]
+
+Two consequences for the bundle. The 128-long `running_mean` and `running_var` vectors are
+**checkpoint state, not config**, so they have to be written into `metadata.json` at build
+time or baked into the exported VAE graph - serving cannot recover them from a config file
+the way it recovers FLUX.1's two scalars. And `_unpatchify_latents` runs *before*
+`vae.decode`, so it belongs inside the exported decoder wrapper rather than in the
+serving loop.
+
+## Timestep shift: a different formula, and it depends on step count
+
+FLUX.1 uses `calculate_shift`, a linear interpolation in sequence length
+(`inference/flux_runtime.py:49-58`). **That function does not exist in the FLUX.2 module.**
+FLUX.2 uses `compute_empirical_mu(image_seq_len, num_steps)`, a piecewise fit that
+interpolates between a 10-step and a 200-step line and takes a different branch above 4300
+tokens:
+
+    a1, b1 = 8.73809524e-05, 1.89833333        # the 10-step line
+    a2, b2 = 0.00016927,     0.45666666        # the 200-step line
+    if image_seq_len > 4300: mu = a2*seq + b2
+    m_200, m_10 = a2*seq + b2, a1*seq + b1
+    a = (m_200 - m_10) / 190.0
+    mu = a*num_steps + (m_200 - 200.0*a)
+
+Note `mu` depends on the **step count**, which FLUX.1's never did. Reusing
+`calculate_shift` would shift the entire sigma schedule and change every image, with
+nothing in the logs.
+
+## Position ids: rank 3, four columns, and text differs from image
+
+    _prepare_latent_ids:  cartesian_prod([0], arange(H), arange(W), [0]) -> (B, H*W, 4)
+    _prepare_text_ids:    cartesian_prod([0], [0], [0], arange(L))       -> (B, L, 4)
+
+Image tokens vary along axes 1 and 2 (H, W); text tokens vary along axis 3 (L); axis 0 (T)
+is reserved for time and is zero for text-to-image. FLUX.1's all-zero rank-2 `[L, 3]`
+text ids have no FLUX.2 equivalent.
+
+## Text conditioning: three hidden layers, interleaved per token
+
+    hidden_states_layers = (10, 20, 30)                  # of 40
+    out = torch.stack([output.hidden_states[k] for k in layers], dim=1)   # [B,3,S,5120]
+    out.permute(0, 2, 1, 3).reshape(B, S, 3 * 5120)                       # [B,S,15360]
+
+The permute matters: the three layers are interleaved **within each token**, not
+concatenated layer-major. A plain `torch.cat` along the last axis produces the right shape
+and the wrong tensor.
+
+Prompts go through `tokenizer.apply_chat_template` with a `SYSTEM_MESSAGE` and
+`padding="max_length", max_length=512` - not a plain tokenizer call, so the staged encoder
+must carry the processor and that system message.
+
+**Layers 31-40 and the LM head are never read**, and neither is the Pixtral vision tower
+for text-to-image. Truncating the encoder to 31 layers is lossless and saves roughly 13 GB.
 
 ## Module names - and why the FP8 keep-list cannot be reused
 
-The FLUX.1 keep-list (`pipelines/flux_engines.py:214-224`) is
-`x_embedder`, `context_embedder`, `proj_out` exact, plus `time_text_embed`,
-`norm_out.linear`, `norm1.linear`, `norm1_context.linear` by substring. Against FLUX.2's
-real `named_modules()`, **three of those seven patterns match nothing**:
+The FLUX.1 keep-list (`pipelines/flux_engines.py:214-224`) is `x_embedder`,
+`context_embedder`, `proj_out` exact, plus `time_text_embed`, `norm_out.linear`,
+`norm1.linear`, `norm1_context.linear` by substring. Against FLUX.2's real
+`named_modules()`, **three of those seven match nothing**:
 
-| FLUX.1 pattern | FLUX.2 |
+| FLUX.1 pattern | FLUX.2-dev |
 |---|---|
 | `x_embedder`, `context_embedder`, `proj_out`, `norm_out.linear` | present |
 | `time_text_embed` | **renamed `time_guidance_embed`** |
 | `norm1.linear`, `norm1_context.linear` | **gone** - `transformer_blocks.N.norm1` has no `.linear` child |
 
-FLUX.2 hoists modulation out of the blocks to the top level:
+FLUX.2 hoists modulation to the top level and *shares it across blocks*:
 `double_stream_modulation_img.linear`, `double_stream_modulation_txt.linear`,
 `single_stream_modulation.linear`. So the FLUX.2 keep-list is
 
@@ -59,49 +140,63 @@ FLUX.2 hoists modulation out of the blocks to the top level:
   `double_stream_modulation_img.linear`, `double_stream_modulation_txt.linear`,
   `single_stream_modulation.linear`
 
-This is the failure mode `disable_fp8_on_fragile_layers` cannot catch: its guard
-(`pipelines/flux_engines.py:245-250`) only raises when **zero** layers match. Four of
-seven matching looks like success and renders as quality loss. The FLUX.2 filter must
-assert a plausible count, not a non-zero one.
+`disable_fp8_on_fragile_layers` only raises when **zero** layers match
+(`pipelines/flux_engines.py:245-250`), so four-of-seven looks like success and ships as
+quality loss. The FLUX.2 filter must assert a plausible count, not a non-zero one.
 
-Attention is also restructured - single blocks fuse to `attn.to_qkv_mlp_proj` rather than
-separate q/k/v - so any layer-name-based logic needs rechecking, not porting.
+Because the modulation is shared rather than per-block, keeping it out of FP8 costs almost
+nothing here - unlike FLUX.1, where `norm1.linear` is `d -> 6d` in every block and the
+keep-list is a large part of why FP8 only shrank the plan by 18%.
+
+Attention is also restructured: single blocks fuse q/k/v and the MLP into
+`attn.to_qkv_mlp_proj`. Any layer-name logic needs rechecking, not porting.
+
+## Transformer inputs
+
+FLUX.1's six were `hidden_states, timestep, encoder_hidden_states, pooled_projections,
+img_ids, txt_ids`. FLUX.2's forward drops `pooled_projections` and adds `guidance`, which
+the pipeline always passes (`torch.full([1], guidance_scale)`, expanded to batch):
+
+    hidden_states, encoder_hidden_states, timestep, img_ids, txt_ids, guidance
+
+`_add_explicit_profile` (`pipelines/build_engines.py:622-641`) raises `KeyError` on any
+network input missing from the profile table, so a forgotten `guidance` fails at build
+time rather than silently. That tripwire is worth keeping.
+
+The forward also takes `kv_cache`, `kv_cache_mode`, `num_ref_tokens` and
+`ref_fixed_timestep` for image-reference editing; none is needed for text-to-image.
 
 ## Toolchain
 
-Verified importable together by
-`modal run serverless/modal_flux2_build.py::check_deps`:
+Verified importable together by `check_deps`:
 
     torch 2.9.1+cu128   diffusers 0.40.0   transformers 5.14.1
     nvidia-modelopt 0.46.0   tensorrt 10.7.0 (FP8 DataType present)
 
 The FLUX.1 build image caps `transformers<4.52` because ModelOpt 0.23-0.30 imports
-`transformers.modeling_utils.Conv1D`. That cap is far too old for Qwen3. ModelOpt 0.46
-*requires* `transformers>=4.57` and `torch>=2.8`, so moving the whole stack forward
-resolves the conflict instead of fighting it - which is why FLUX.2 gets its own image
-rather than an edit to FLUX.1's.
+`transformers.modeling_utils.Conv1D`. ModelOpt 0.46 *requires* `transformers>=4.57` and
+`torch>=2.8`, so moving the whole stack forward resolves the conflict instead of fighting
+it - which is why FLUX.2 gets its own image rather than an edit to FLUX.1's.
 
-## Unresolved for dev, and it is a 40 GB question
+## Sizing, and why H100 does not fit
 
-klein-4B's `model_index.json` names `Qwen3ForCausalLM` as the text encoder, with
-`joint_attention_dim 7680 = 2560 x 3`. **That is klein's `Flux2KleinPipeline`, and dev
-uses `Flux2Pipeline`, which may not be the same encoder.** Secondary sources describe
-dev's encoder as Mistral Small 3.1 24B with `joint_attention_dim 15360 = 5120 x 3`, which
-would be 48 GB resident in bf16 rather than a 4B Qwen3's 8 GB.
+Transformer 32.2B = **64.4 GB** bf16, read from dev's own config. Mistral3 at hidden 5120 x
+40 layers with intermediate 32768 and 8 KV heads is ~24B = **~48 GB** bf16 (~35 GB
+truncated to the 31 layers actually read). Serving totals at 1024x1024:
 
-That difference decides whether dev can be served on an 80 GB H100 at all, so it is not
-something to design around either way until the gate opens and `flux2_config` reads dev's
-own `model_index.json` and `text_encoder/config.json`.
+| config | plan | encoder | other | total | H100 80 GB | H200 141 GB |
+|---|---|---|---|---|---|---|
+| bf16, encoder resident | 64.4 | 48 | ~4 | **116** | no | yes |
+| bf16, encoder truncated | 64.4 | 35 | ~4 | **103** | no | yes |
+| fp8 (x0.82 measured), truncated | 52.8 | 35 | ~4 | **92** | no | yes |
+| bf16, encoder in its own container | 64.4 | 0 | ~4 | **68** | **yes** | yes |
 
-Note klein-4B's `vae/config.json` carries `_name_or_path: black-forest-labs/FLUX.2-dev`,
-so the VAE at least is shared and the 16-pixels-per-token figure should hold for dev.
+**No configuration with a resident text encoder fits an 80 GB H100 - not even FP8.** Either
+serve on H200, or move the encoder into its own container, which is cheap in bandwidth: the
+conditioning tensor is `[1, 512, 15360]` bf16 = **15.7 MB**.
 
-## Sizing
-
-`Flux2Transformer2DModel` on the meta device from diffusers' **default** config is
-32.2B parameters, 64.4 GB in bf16 - consistent with FLUX.2-dev's announced 32B, though it
-is diffusers' default rather than dev's own config and is *(dev TBD)* until the gate opens.
-klein-4B's transformer is 3.9B / 7.8 GB.
-
-At 64.4 GB of bf16 weights plus a resident Qwen3 encoder, **dev does not fit an 80 GB
-H100 in bf16**; FP8 at ~32 GB does. See the plan's Phase 4.
+Note the FP8 ratio: FLUX.1 measured 19.5/23.8 = **0.82**, not the 0.5 a naive
+"FP8 is half of bf16" would suggest, because a Q/DQ graph carries full-precision weights and
+only 11.7% of tensors ended up FP8. FLUX.2 should do better - its keep-list is cheap
+because modulation is shared - but 0.82 is the only ratio this toolchain has produced, so
+it is what the table budgets.

@@ -284,3 +284,127 @@ def flux2_config(repo: str = FLUX2_DEV) -> dict:
     print(f"\n[cfg] === FINDINGS ===\n{json.dumps(findings, indent=2, default=str)}",
           flush=True)
     return out
+
+
+@app.function(image=flux2_build_image, timeout=1800)
+def inspect_pipeline() -> None:
+    """Read the reference implementation, rather than inferring it from configs.
+
+    Three things decide whether a FLUX.2 engine renders the right image, and none
+    of them is in a config file:
+
+      1. Does the transformer's forward take a `guidance` argument? That is a 7th
+         TensorRT binding or not, and `_add_explicit_profile` raises on a missing
+         one, so it must be known before the profile table is written.
+      2. How does Flux2Pipeline build `encoder_hidden_states` from a Mistral3 VLM?
+         `joint_attention_dim` is 15360 = 5120 x 3, so three hidden layers are
+         concatenated -- but *which* three is not derivable, and picking wrong
+         gives a fluent, wrongly-conditioned image.
+      3. How are latents normalised? FLUX.2's VAE config carries neither
+         `scaling_factor` nor `shift_factor`, so FLUX.1's `(x / 0.3611) + 0.1159`
+         has no FLUX.2 equivalent and copying it would be silently wrong.
+
+    Every one of these fails by rendering something plausible. None raises.
+    """
+    import inspect
+    import re
+
+    from diffusers import Flux2Pipeline, Flux2Transformer2DModel
+
+    print("=" * 70, flush=True)
+    print("1. Flux2Transformer2DModel.forward signature", flush=True)
+    print("=" * 70, flush=True)
+    sig = inspect.signature(Flux2Transformer2DModel.forward)
+    for name, p in sig.parameters.items():
+        if name == "self":
+            continue
+        print(f"  {name:32s} default={p.default!r}", flush=True)
+    has_guidance = "guidance" in sig.parameters
+    print(f"\n  -> guidance argument present: {has_guidance}", flush=True)
+    print(f"  -> pooled_projections present: {'pooled_projections' in sig.parameters}",
+          flush=True)
+
+    src = inspect.getsource(Flux2Pipeline)
+
+    print("\n" + "=" * 70, flush=True)
+    print("2. how the text encoder is read (encode_prompt / _get_*_embeds)", flush=True)
+    print("=" * 70, flush=True)
+    for name, member in inspect.getmembers(Flux2Pipeline, inspect.isfunction):
+        if "prompt" in name or "embed" in name:
+            print(f"\n--- {name} ---", flush=True)
+            print(inspect.getsource(member), flush=True)
+
+    print("\n" + "=" * 70, flush=True)
+    print("3. latent normalisation, packing, and ids", flush=True)
+    print("=" * 70, flush=True)
+    # The lines that actually touch latents, VAE scaling, ids and guidance.
+    wanted = re.compile(r"latent|scal|shift|pack|_ids|guidance|vae_|sigma|mu\b")
+    for i, line in enumerate(src.splitlines()):
+        if wanted.search(line):
+            print(f"  {i:5d}| {line}", flush=True)
+
+    print("\n" + "=" * 70, flush=True)
+    print("4. helper methods worth reading in full", flush=True)
+    print("=" * 70, flush=True)
+    for name in ("_prepare_latent_image_ids", "_pack_latents", "_unpack_latents",
+                 "prepare_latents"):
+        member = getattr(Flux2Pipeline, name, None)
+        if member is None:
+            print(f"\n--- {name}: NOT PRESENT on Flux2Pipeline ---", flush=True)
+            continue
+        print(f"\n--- {name} ---", flush=True)
+        print(inspect.getsource(member), flush=True)
+
+
+@app.function(image=flux2_build_image, timeout=1800)
+def inspect_pipeline_details() -> None:
+    """The last four things that fail silently, read from the reference source.
+
+    `inspect_pipeline` established the transformer's signature, the Mistral layer
+    stack and the packing. These four remain, and each renders a plausible image
+    when wrong:
+
+      * `compute_empirical_mu` -- FLUX.2 does NOT use FLUX.1's linear
+        `calculate_shift` (`inference/flux_runtime.py:49-58`). A wrong mu shifts
+        the whole sigma schedule and changes the image without erroring.
+      * `_prepare_latent_ids` / `_prepare_text_ids` -- the call site comments
+        `img_ids` as `B, image_seq_len, 4`, i.e. rank 3 with four columns, where
+        FLUX.1 is rank 2 with three. Wrong ids scramble RoPE.
+      * `_unpack_latents_with_ids` -- there is no plain `_unpack_latents`.
+      * the VAE decode call -- FLUX.2's VAE config has neither `scaling_factor`
+        nor `shift_factor` but does carry `batch_norm_eps`/`batch_norm_momentum`,
+        which suggests it normalises internally and needs no rescale at all.
+        FLUX.1's `(x / 0.3611) + 0.1159` would then be actively wrong.
+    """
+    import inspect
+
+    import diffusers.pipelines.flux2.pipeline_flux2 as mod
+    from diffusers import AutoencoderKLFlux2, Flux2Pipeline
+
+    for fn in ("compute_empirical_mu", "calculate_shift", "format_input"):
+        obj = getattr(mod, fn, None)
+        print(f"\n{'=' * 70}\nmodule-level {fn}\n{'=' * 70}", flush=True)
+        print(inspect.getsource(obj) if obj else "  NOT PRESENT", flush=True)
+
+    print(f"\n{'=' * 70}\nSYSTEM_MESSAGE\n{'=' * 70}", flush=True)
+    print(repr(getattr(mod, "SYSTEM_MESSAGE", None)), flush=True)
+
+    for name in ("_prepare_latent_ids", "_prepare_text_ids", "_prepare_image_ids",
+                 "_unpack_latents_with_ids", "_encode_vae_image"):
+        member = getattr(Flux2Pipeline, name, None)
+        print(f"\n{'=' * 70}\nFlux2Pipeline.{name}\n{'=' * 70}", flush=True)
+        print(inspect.getsource(member) if member else "  NOT PRESENT", flush=True)
+
+    # The decode path: is there any rescale between the loop and the VAE?
+    print(f"\n{'=' * 70}\nthe tail of __call__ (decode)\n{'=' * 70}", flush=True)
+    src = inspect.getsource(Flux2Pipeline.__call__).splitlines()
+    tail = [line for line in src if any(k in line for k in
+            ("decode", "vae", "unpack", "image_processor", "postprocess", "latents ="))]
+    for line in tail:
+        print(f"  {line}", flush=True)
+
+    print(f"\n{'=' * 70}\nAutoencoderKLFlux2.decode / _decode\n{'=' * 70}", flush=True)
+    for name in ("decode", "_decode"):
+        member = getattr(AutoencoderKLFlux2, name, None)
+        if member:
+            print(f"--- {name} ---\n{inspect.getsource(member)}", flush=True)
