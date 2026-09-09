@@ -592,6 +592,75 @@ def export_vae_decoder(vae, onnx_dir: Path, latent_hw: int, dtype=None,
     return path
 
 
+def flux2_vae_profiles(latent_hw: int, spec: FluxSpec = FLUX2_DEV) -> dict:
+    """Static profile for the FLUX.2 decoder, which takes the PACKED latent.
+
+    `latent_hw` is H // 16 -- the transformer's own grid -- not H // 8, because the
+    graph does its own unpatchify. See export_flux2_vae_decoder.
+    """
+    return {"latent": ((1, spec.packed_features, latent_hw, latent_hw),) * 3}
+
+
+def export_flux2_vae_decoder(vae, onnx_dir: Path, latent_hw: int, dtype=None) -> Path:
+    """Export denormalise -> unpatchify -> decode as one graph.
+
+    FLUX.2 has three steps between the denoise loop and an image, and only the last
+    is `vae.decode`:
+
+        latents = latents * bn_std + bn_mean     # per-channel, from the VAE's own
+                                                 # BatchNorm running statistics
+        latents = unpatchify(latents)            # 128 ch, HxW -> 32 ch, 2Hx2W
+        image   = vae.decode(latents)
+
+    All three are baked in here rather than left to serving. The BatchNorm vectors
+    are *checkpoint state*, not config -- FLUX.2's VAE config has no
+    `scaling_factor` or `shift_factor` at all -- so leaving them out would mean
+    shipping two 128-long tensors through metadata.json and trusting every serving
+    path to apply them in the right order. Getting that wrong is a plausible,
+    wrongly-exposed image with nothing in the logs, which is precisely the failure
+    FLUX.1's VAE shift already cost us once.
+
+    Consequence: this engine's input is the packed `[1, 128, H/16, W/16]` latent
+    straight out of the denoise loop, so serving hands the transformer's output
+    over unmodified.
+    """
+    import torch
+
+    path = onnx_dir / "vae_decoder.onnx"
+    vae = vae.eval()
+    dtype = dtype or next(vae.parameters()).dtype
+    device = next(vae.parameters()).device
+
+    class _Wrap(torch.nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+            bn, eps = m.bn, m.config.batch_norm_eps
+            # Cloned into buffers so they are baked as constants in the graph.
+            self.register_buffer("bn_mean", bn.running_mean.view(1, -1, 1, 1).clone())
+            self.register_buffer(
+                "bn_std", torch.sqrt(bn.running_var.view(1, -1, 1, 1) + eps).clone())
+
+        def forward(self, latent):
+            x = latent * self.bn_std.to(latent.dtype) + self.bn_mean.to(latent.dtype)
+            b, c, h, w = x.shape
+            # Flux2Pipeline._unpatchify_latents, verbatim.
+            x = x.reshape(b, c // 4, 2, 2, h, w)
+            x = x.permute(0, 1, 4, 2, 5, 3)
+            x = x.reshape(b, c // 4, h * 2, w * 2)
+            return self.m.decode(x, return_dict=False)[0]
+
+    latent = torch.randn(1, FLUX2_DEV.packed_features, latent_hw, latent_hw,
+                         device=device, dtype=dtype)
+    log.info("exporting FLUX.2 VAE decoder (bn+unpatchify+decode), latent %dx%d",
+             latent_hw, latent_hw)
+    torch.onnx.export(
+        _Wrap(vae).to(device), (latent,), str(path),
+        input_names=["latent"], output_names=["images"], opset_version=18,
+    )
+    return path
+
+
 def write_metadata(bundle: Path, *, engine: str, precision: str, base_model: str,
                    height: int, width: int, vae_cfg: dict, scheduler_cfg: dict,
                    max_sequence_length: int, t5_backend: str = "torch") -> None:

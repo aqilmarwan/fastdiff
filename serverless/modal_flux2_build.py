@@ -75,7 +75,11 @@ flux2_build_image = (
 
 HF_SECRET = modal.Secret.from_name("huggingface-secret")
 
-FLUX2_DEV = "black-forest-labs/FLUX.2-dev"
+FLUX2_DEV_REPO = "black-forest-labs/FLUX.2-dev"
+# Text encoder and processor are staged separately from the engines, on their
+# own path: FLUX.2 uses a Mistral3 VLM where FLUX.1 used T5+CLIP, so the two
+# families cannot share _flux-encoders/.
+ENCODERS2_DIR = "_flux2-encoders"
 # Ungated and Apache-2.0. Useful as a stand-in whenever the question is about the
 # FLUX.2 *architecture* rather than about dev specifically, because it needs no
 # gate acceptance and downloads in a fraction of the time.
@@ -160,7 +164,7 @@ def check_deps() -> dict:
 
 @app.function(image=flux2_build_image, secrets=[HF_SECRET],
               volumes={"/cache/hf": hf_cache}, timeout=1800)
-def flux2_config(repo: str = FLUX2_DEV) -> dict:
+def flux2_config(repo: str = FLUX2_DEV_REPO) -> dict:
     """Read FLUX.2's real shape off the checkpoint. Download no weights.
 
     Every number the build and serving code needs comes from here rather than
@@ -528,3 +532,193 @@ def smoke_flux2() -> None:
     assert err < 0.5, f"engine disagrees with torch by {err}"
 
     print("\n[smoke2] FLUX.2 TOOLCHAIN SMOKE PASSED", flush=True)
+
+
+@app.function(image=flux2_build_image, timeout=900)
+def inspect_unpatchify() -> None:
+    """The last unread step between the denoise loop and the VAE.
+
+    The plan is to bake BatchNorm denormalisation, unpatchify and decode all into
+    the exported VAE graph, so serving does no latent arithmetic at all and cannot
+    get the checkpoint's BN statistics wrong. That requires knowing exactly what
+    unpatchify does -- a 2x2 pixel-shuffle has several plausible orderings and the
+    wrong one is a subtly scrambled image, not an error.
+    """
+    import inspect
+
+    from diffusers import Flux2Pipeline
+
+    for name in ("_unpatchify_latents", "_patchify_latents",
+                 "_unpack_latents_with_ids"):
+        member = getattr(Flux2Pipeline, name, None)
+        print(f"\n{'=' * 70}\n{name}\n{'=' * 70}", flush=True)
+        print(inspect.getsource(member) if member else "  NOT PRESENT", flush=True)
+
+
+def _flux2_dims(repo: str) -> dict:
+    """Shapes read from the checkpoint's configs, in one place.
+
+    Read rather than assumed, and read once rather than in both the export and the
+    build -- FLUX.1 hardcoded `txt_len = 256` in two functions, which is a drift
+    waiting to happen between an ONNX and the engine built from it.
+    """
+    import json
+
+    from flux_engines import FLUX2_DEV
+    from huggingface_hub import hf_hub_download
+
+    tcfg = json.load(open(hf_hub_download(repo_id=repo,
+                                          filename="transformer/config.json")))
+    return {
+        "joint_dim": tcfg["joint_attention_dim"],       # 15360 = Mistral 5120 x 3
+        "txt_len": FLUX2_DEV.txt_len,                   # 512, the pipeline's default
+        "in_channels": tcfg["in_channels"],
+    }
+
+
+@app.function(image=flux2_build_image, gpu="H200", secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=200_000, timeout=14400)
+def export_flux2_onnx(precision: str = "bf16", height: int = 512, width: int = 512,
+                      repo: str = FLUX2_DEV_REPO, force_export: bool = False) -> str:
+    """Trace FLUX.2-dev to ONNX. Device-agnostic, so it runs on the biggest card.
+
+    H200 rather than H100 because the transformer alone is 64.4 GB in bf16 and the
+    ONNX tracer keeps every intermediate of the forward pass alive on top of that.
+    The FLUX.1 equivalent needed 141 GB at 12B and 4352 tokens; this is 32B, which
+    is why 512x512 (1024 tokens) is the first target rather than 1024x1024.
+
+    `memory=` is set explicitly. No function in this repo set it before, and the
+    export writes a ~64 GB ONNX -- host RAM is as likely to be the wall as VRAM.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    from diffusers import AutoencoderKLFlux2, Flux2Transformer2DModel
+    from flux_engines import FLUX2_DEV, export_flux2_vae_decoder, export_transformer
+
+    def vram(tag: str) -> None:
+        free, total = torch.cuda.mem_get_info()
+        print(f"[flux2] {tag}: {(total - free) / 1e9:.1f} GB of {total / 1e9:.1f} GB",
+              flush=True)
+
+    dims = _flux2_dims(repo)
+    seq = FLUX2_DEV.seq_len_for(height, width)
+    latent_hw = height // FLUX2_DEV.pixels_per_token
+    print(f"[flux2] {repo} at {height}x{width} -> {seq} tokens "
+          f"(latent {latent_hw}x{latent_hw}), txt {dims['txt_len']}, "
+          f"joint {dims['joint_dim']}", flush=True)
+
+    onnx_dir = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}-{precision}"
+    onnx_dir.mkdir(parents=True, exist_ok=True)
+
+    # --- VAE decoder: seconds, always redone --------------------------------
+    vae = AutoencoderKLFlux2.from_pretrained(repo, subfolder="vae",
+                                             torch_dtype=torch.bfloat16).to("cuda").eval()
+    vram("vae loaded")
+    export_flux2_vae_decoder(vae, onnx_dir, latent_hw=latent_hw)
+    print("[flux2] vae_decoder.onnx written (bn + unpatchify + decode)", flush=True)
+    del vae
+    torch.cuda.empty_cache()
+
+    # --- transformer: the expensive half, cached ----------------------------
+    tf_onnx = onnx_dir / "transformer.onnx"
+    if tf_onnx.exists() and not force_export:
+        print(f"[flux2] transformer.onnx already exported, reusing {onnx_dir}", flush=True)
+        onnx_cache.commit()
+        return str(onnx_dir)
+
+    tf = Flux2Transformer2DModel.from_pretrained(repo, subfolder="transformer",
+                                                 torch_dtype=torch.bfloat16).to("cuda").eval()
+    n = sum(p.numel() for p in tf.parameters())
+    print(f"[flux2] transformer loaded: {n / 1e9:.1f}B params", flush=True)
+    vram("transformer loaded")
+
+    export_transformer(tf, onnx_dir, seq_len=seq, txt_len=dims["txt_len"],
+                       joint_dim=dims["joint_dim"], spec=FLUX2_DEV)
+    vram("after export")
+
+    total = sum(f.stat().st_size for f in onnx_dir.glob("transformer.onnx*"))
+    print(f"[flux2] transformer.onnx written ({total / 1e9:.1f} GB)", flush=True)
+    (onnx_dir / "dims.json").write_text(json.dumps({**dims, "seq_len": seq,
+                                                    "latent_hw": latent_hw,
+                                                    "height": height, "width": width}))
+    onnx_cache.commit()
+    return str(onnx_dir)
+
+
+@app.function(image=flux2_build_image, gpu="H200", secrets=[HF_SECRET],
+              volumes={"/engines": engines, "/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=250_000, timeout=21600)
+def build_flux2_engine(engine: str = "bf16-flux2-dev", precision: str = "bf16",
+                       height: int = 512, width: int = 512,
+                       repo: str = FLUX2_DEV_REPO,
+                       opt_level: int | None = None) -> None:
+    """Build the plans. Must run on the architecture that serves them.
+
+    TensorRT plans are SM-specific, so this is pinned to the serving card. H100 and
+    H200 are both compute capability 9.0, so a plan built here loads on either --
+    unlike the SM89/SM90 split that kept the FLUX.1 build on an L40S.
+    """
+    import json
+    import pathlib
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from build_engines import _build_engine
+    from flux_engines import (
+        FLUX2_DEV,
+        flux2_vae_profiles,
+        transformer_profiles,
+    )
+
+    onnx_dir = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}-{precision}"
+    if not (onnx_dir / "transformer.onnx").exists():
+        raise RuntimeError(f"no export at {onnx_dir}; run export_flux2_onnx first")
+    dims = json.loads((onnx_dir / "dims.json").read_text())
+
+    bundle = pathlib.Path("/engines") / engine
+    bundle.mkdir(parents=True, exist_ok=True)
+
+    plans = (
+        ("vae_decoder", "bf16", flux2_vae_profiles(dims["latent_hw"])),
+        ("transformer", precision,
+         transformer_profiles(dims["txt_len"], dims["joint_dim"], None,
+                              seq_len=dims["seq_len"], spec=FLUX2_DEV)),
+    )
+    for name, prec, profiles in plans:
+        _build_engine(onnx_dir / f"{name}.onnx", bundle / f"{name}.plan", prec,
+                      profiles=profiles, opt_level=opt_level)
+        print(f"[flux2] {name}.plan built", flush=True)
+        engines.commit()
+
+    meta = {
+        "architecture": "flux2",
+        "engine": engine,
+        "precision": precision,
+        "base_model": repo,
+        "resolution": height,
+        "width": width,
+        "engines": ["transformer", "vae_decoder"],
+        "seq_len": dims["seq_len"],
+        "latent_hw": dims["latent_hw"],
+        "latent_channels": FLUX2_DEV.latent_channels,
+        "packed_features": FLUX2_DEV.packed_features,
+        "pixels_per_token": FLUX2_DEV.pixels_per_token,
+        "joint_dim": dims["joint_dim"],
+        "max_sequence_length": dims["txt_len"],
+        "transformer_inputs": list(FLUX2_DEV.transformer_inputs),
+        # Denormalisation is baked into vae_decoder.plan, so serving must NOT
+        # rescale latents. Recorded so that stays a decision rather than a
+        # coincidence.
+        "vae_denorm": "baked-into-engine",
+        "encoders_dir": ENCODERS2_DIR,
+        "text_encoder": "mistral3",
+    }
+    (bundle / "metadata.json").write_text(json.dumps(meta, indent=2))
+    engines.commit()
+    print(f"[flux2] wrote metadata.json for {engine}", flush=True)
