@@ -121,11 +121,55 @@ def test_raises_when_it_matches_nothing():
         disable_fp8_on_fragile_layers(model, exact=("conv_in",),
                                       contains=("time_emb_proj", "add_embedding"))
     except RuntimeError as exc:
-        assert "matched no quantised modules" in str(exc)
+        assert "matched 0 quantised modules" in str(exc)
         print("[filter]   OK the SDXL keep-list raises here rather than silently "
               "quantising everything")
         return
     raise AssertionError("FAIL: an SDXL keep-list on a DiT must raise, not pass")
+
+
+def test_raises_when_it_matches_too_few():
+    """Partial matches are the real danger, and zero-checking cannot see them.
+
+    Reusing FLUX.1's keep-list against FLUX.2 matches four of its seven patterns:
+    x_embedder, context_embedder, proj_out and norm_out.linear all exist there,
+    while time_text_embed is renamed and the two norm1 modulators are gone. A
+    non-zero guard calls that success. Only an expected count catches it.
+    """
+    model = tiny_flux()
+    attach_fake_quantizers(model)
+    full = disable_fp8_on_fragile_layers(model)
+
+    model = tiny_flux()
+    attach_fake_quantizers(model)
+    try:
+        disable_fp8_on_fragile_layers(
+            model,
+            exact=("x_embedder",),               # a real but incomplete subset
+            contains=(),
+            min_expected=full,
+        )
+    except RuntimeError as exc:
+        assert "expected at least" in str(exc)
+        print(f"[filter]   OK a partial match (1 of {full}) raises rather than passing")
+        return
+    raise AssertionError("FAIL: an incomplete keep-list must raise when a count is given")
+
+
+def test_flux2_spec_keeps_what_flux1_would_miss():
+    """The FLUX.2 keep-list must name modules FLUX.1's patterns do not reach."""
+    from flux_engines import FLUX1_SCHNELL, FLUX2_DEV
+
+    only_f2 = set(FLUX2_DEV.keep_contains) - set(FLUX1_SCHNELL.keep_contains)
+    assert "time_guidance_embed" in only_f2, \
+        "FAIL: FLUX.2 renamed time_text_embed; the spec must say so"
+    assert any("modulation" in k for k in only_f2), \
+        "FAIL: FLUX.2 hoisted the norm1 modulators to shared *_modulation modules"
+    # And the reverse: FLUX.1's per-block modulators must not be carried over.
+    assert "norm1.linear" not in FLUX2_DEV.keep_contains, \
+        "FAIL: transformer_blocks.N.norm1 has no .linear child in FLUX.2"
+    print(f"[filter]   OK the FLUX.2 keep-list adds {sorted(only_f2)} "
+          "and drops FLUX.1's per-block modulators")
 
 
 def test_scales_with_depth():
@@ -142,5 +186,7 @@ def test_scales_with_depth():
 if __name__ == "__main__":
     test_keep_list_matches_real_modules_and_spares_the_hot_path()
     test_raises_when_it_matches_nothing()
+    test_raises_when_it_matches_too_few()
+    test_flux2_spec_keeps_what_flux1_would_miss()
     test_scales_with_depth()
     print("\nALL FLUX FP8 FILTER TESTS PASSED")

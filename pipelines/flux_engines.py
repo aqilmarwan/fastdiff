@@ -29,88 +29,204 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 log = logging.getLogger("studio.flux_engines")
 
-# Packing: the VAE downsamples 8x and the transformer patchifies 2x2 on top, so a
-# token covers 16 pixels and carries 16 latent channels * 4 = 64 features.
-PATCH = 2
-VAE_DOWNSAMPLE = 8
-LATENT_CHANNELS = 16
-PACKED_FEATURES = LATENT_CHANNELS * PATCH * PATCH  # 64
+@dataclass(frozen=True)
+class FluxSpec:
+    """Everything that differs between FLUX generations, in one place.
 
-# The engine's input names. These are the contract with
-# inference/flux_pipelines.denoise, which feeds exactly these keys, and
-# pipelines/tests/test_flux_backend.py pins them from the serving side.
-TRANSFORMER_INPUTS = ("hidden_states", "timestep", "encoder_hidden_states",
-                      "pooled_projections", "img_ids", "txt_ids")
+    These started as module constants, which was right while schnell was the only
+    FLUX. FLUX.2 changes almost all of them -- a 32-channel VAE that patchifies
+    itself, a transformer patch of 1, four position-id columns, `guidance` in place
+    of `pooled_projections` -- and the failure mode for every one is a plausible
+    image rather than an error. A spec makes the difference explicit and lets the
+    same export and quantisation code serve both, instead of a second copy that
+    drifts.
+
+    See docs/flux2-architecture.md for where each FLUX.2 value was read from.
+    """
+
+    name: str
+    latent_channels: int          # VAE latent channels
+    vae_downsample: int           # VAE spatial compression
+    vae_patch: int                # patchify inside the VAE (FLUX.2 does its own 2x2)
+    transformer_patch: int        # patchify in the denoise loop (FLUX.1's 2x2)
+    transformer_inputs: tuple     # ONNX input names, in the wrapper's argument order
+    id_columns: int               # position-id width: 3 axes for FLUX.1, 4 for FLUX.2
+    id_rank: int                  # 2 for FLUX.1's [S,C]; 3 for FLUX.2's [B,S,C]
+    txt_len: int                  # tokenizer sequence length
+    keep_exact: tuple             # FP8 keep-list, matched by exact module name
+    keep_contains: tuple          # FP8 keep-list, matched by substring
+
+    @property
+    def pixels_per_token(self) -> int:
+        """Image pixels per transformer token, along one axis.
+
+        16 for both generations, but reached differently: FLUX.1 is 8x in the VAE
+        and 2x2 in the loop, FLUX.2 is 8x and 2x2 both inside the VAE.
+        """
+        return self.vae_downsample * self.vae_patch * self.transformer_patch
+
+    @property
+    def packed_features(self) -> int:
+        """Channel count of one packed token. 64 for FLUX.1, 128 for FLUX.2."""
+        return self.latent_channels * (self.vae_patch ** 2) * (self.transformer_patch ** 2)
+
+    def seq_len_for(self, height: int, width: int) -> int:
+        return (height // self.pixels_per_token) * (width // self.pixels_per_token)
+
+
+# Modules kept out of FP8 -- see the long rationale above FLUX1_SCHNELL's
+# keep-lists below. EXACT vs CONTAINS matters: `proj_out` as a substring also
+# catches single_transformer_blocks.N.proj_out, which is ordinary hot-path compute.
+FLUX1_SCHNELL = FluxSpec(
+    name="flux1-schnell",
+    latent_channels=16,
+    vae_downsample=8,
+    vae_patch=1,
+    transformer_patch=2,
+    transformer_inputs=("hidden_states", "timestep", "encoder_hidden_states",
+                        "pooled_projections", "img_ids", "txt_ids"),
+    id_columns=3,
+    id_rank=2,
+    txt_len=256,                  # schnell's documented length (the tokenizer allows 512)
+    keep_exact=(
+        "x_embedder",             # packed latents -> hidden, the entry point
+        "context_embedder",       # T5 context -> hidden
+        "proj_out",               # hidden -> packed latents, the model's exit point
+    ),
+    keep_contains=(
+        "time_text_embed",        # timestep + pooled CLIP conditioning
+        "norm_out.linear",        # final AdaLN, scales the whole stream
+        "norm1.linear",           # AdaLayerNormZero modulators, per block
+        "norm1_context.linear",
+    ),
+)
+
+# FLUX.2 drops `pooled_projections` (there is no CLIP and no pooled vector) and
+# adds `guidance`, which Flux2Pipeline always passes. Three of FLUX.1's seven
+# keep-list patterns match nothing here: `time_text_embed` is renamed, and the
+# per-block norm1 modulators were hoisted to shared top-level modules. Since
+# disable_fp8_on_fragile_layers only raises at *zero* matches, reusing FLUX.1's
+# list would have looked like success and shipped as quality loss.
+FLUX2_DEV = FluxSpec(
+    name="flux2-dev",
+    latent_channels=32,
+    vae_downsample=8,
+    vae_patch=2,                  # AutoencoderKLFlux2 patchifies internally
+    transformer_patch=1,
+    transformer_inputs=("hidden_states", "encoder_hidden_states", "timestep",
+                        "img_ids", "txt_ids", "guidance"),
+    id_columns=4,                 # axes_dims_rope has four entries
+    id_rank=3,                    # [B, S, 4]
+    txt_len=512,
+    keep_exact=(
+        "x_embedder",
+        "context_embedder",
+        "proj_out",
+        "pos_embed",
+    ),
+    keep_contains=(
+        "time_guidance_embed",    # FLUX.1's time_text_embed, renamed
+        "norm_out.linear",
+        # Shared across blocks in FLUX.2 rather than per-block, so keeping these
+        # out of FP8 costs far less than FLUX.1's norm1.linear did.
+        "double_stream_modulation_img.linear",
+        "double_stream_modulation_txt.linear",
+        "single_stream_modulation.linear",
+    ),
+)
+
+# Module-level aliases, kept so existing FLUX.1 callers and tests read unchanged.
+PATCH = FLUX1_SCHNELL.transformer_patch
+VAE_DOWNSAMPLE = FLUX1_SCHNELL.vae_downsample
+LATENT_CHANNELS = FLUX1_SCHNELL.latent_channels
+PACKED_FEATURES = FLUX1_SCHNELL.packed_features            # 64
+TRANSFORMER_INPUTS = FLUX1_SCHNELL.transformer_inputs
 TRANSFORMER_OUTPUT = "output"
 
 
-def seq_len_for(height: int, width: int) -> int:
+def seq_len_for(height: int, width: int, spec: FluxSpec = FLUX1_SCHNELL) -> int:
     """Packed token count for an image size: one token per 16x16 pixels."""
-    return (height // (VAE_DOWNSAMPLE * PATCH)) * (width // (VAE_DOWNSAMPLE * PATCH))
+    return spec.seq_len_for(height, width)
 
 
 class _TransformerWrap:
     """Positional-argument wrapper for ONNX export.
 
-    torch.onnx.export traces positionally, but FluxTransformer2DModel takes
-    keywords and returns a dataclass, so the wrapper fixes an argument order (the
-    one TRANSFORMER_INPUTS declares) and unwraps `.sample`. `guidance` is
-    deliberately absent: schnell is built with guidance_embeds=False and passing
-    one would change the graph.
+    torch.onnx.export traces positionally, but the transformer takes keywords and
+    returns a dataclass, so the wrapper fixes an argument order -- the one
+    `spec.transformer_inputs` declares -- and unwraps `.sample`.
+
+    The order is the spec's rather than hardcoded because the two generations do
+    not share it: FLUX.1 passes `pooled_projections` and no `guidance` (it is
+    guidance-distilled), FLUX.2 the reverse. Passing the wrong set does not fail
+    at export -- it produces an engine with the wrong bindings.
     """
 
-    def __new__(cls, model):
+    def __new__(cls, model, spec: FluxSpec = FLUX1_SCHNELL):
         import torch
+
+        names = tuple(spec.transformer_inputs)
 
         class _Wrap(torch.nn.Module):
             def __init__(self, m):
                 super().__init__()
                 self.m = m
 
-            def forward(self, hidden_states, timestep, encoder_hidden_states,
-                        pooled_projections, img_ids, txt_ids):
-                return self.m(
-                    hidden_states=hidden_states,
-                    timestep=timestep,
-                    encoder_hidden_states=encoder_hidden_states,
-                    pooled_projections=pooled_projections,
-                    img_ids=img_ids,
-                    txt_ids=txt_ids,
-                    return_dict=False,
-                )[0]
+            def forward(self, *args):
+                assert len(args) == len(names), (
+                    f"{spec.name} expects {len(names)} inputs {names}, got {len(args)}"
+                )
+                return self.m(**dict(zip(names, args)), return_dict=False)[0]
 
         return _Wrap(model)
 
 
-def transformer_dummies(seq_len: int, txt_len: int, joint_dim: int, pooled_dim: int,
-                        device="cpu", dtype=None):
-    """One dummy per TRANSFORMER_INPUTS, in that order.
+def transformer_dummies(seq_len: int, txt_len: int, joint_dim: int,
+                        pooled_dim: Optional[int] = None, device="cpu", dtype=None,
+                        spec: FluxSpec = FLUX1_SCHNELL, guidance: float = 4.0):
+    """One dummy per `spec.transformer_inputs`, in that order.
 
-    img_ids/txt_ids are rank 2 `[S, 3]`, matching diffusers 0.31. They were
-    `[B, S, 3]` in other versions and the wrong rank is a scrambled image rather
-    than an error, so the export asserts it.
+    Position-id rank and width are the spec's: FLUX.1 is rank 2 `[S, 3]` (diffusers
+    0.31), FLUX.2 is rank 3 `[B, S, 4]`. The wrong rank is a scrambled image rather
+    than an error, so the export asserts it against the spec.
     """
     import torch
 
     dtype = dtype or torch.bfloat16
     kw = {"device": device, "dtype": dtype}
-    return (
-        torch.randn(1, seq_len, PACKED_FEATURES, **kw),   # hidden_states
-        torch.tensor([0.5], **kw),                        # timestep, already 0..1
-        torch.randn(1, txt_len, joint_dim, **kw),         # encoder_hidden_states (T5)
-        torch.randn(1, pooled_dim, **kw),                 # pooled_projections (CLIP)
-        torch.zeros(seq_len, 3, **kw),                    # img_ids
-        torch.zeros(txt_len, 3, **kw),                    # txt_ids
-    )
+
+    def ids(length: int):
+        shape = (length, spec.id_columns)
+        if spec.id_rank == 3:
+            shape = (1, *shape)
+        return torch.zeros(*shape, **kw)
+
+    available = {
+        "hidden_states": lambda: torch.randn(1, seq_len, spec.packed_features, **kw),
+        "timestep": lambda: torch.tensor([0.5], **kw),
+        "encoder_hidden_states": lambda: torch.randn(1, txt_len, joint_dim, **kw),
+        "pooled_projections": lambda: torch.randn(1, pooled_dim or 0, **kw),
+        "img_ids": lambda: ids(seq_len),
+        "txt_ids": lambda: ids(txt_len),
+        # Flux2Pipeline builds this as torch.full([1], guidance_scale) expanded to
+        # the batch, so it is a per-sample scalar rather than a schedule.
+        "guidance": lambda: torch.full((1,), guidance, **kw),
+    }
+    missing = [n for n in spec.transformer_inputs if n not in available]
+    if missing:
+        raise NotImplementedError(f"no dummy defined for {missing}")
+    return tuple(available[n]() for n in spec.transformer_inputs)
 
 
-def transformer_profiles(txt_len: int, joint_dim: int, pooled_dim: int,
-                         seq_len: int) -> dict:
+def transformer_profiles(txt_len: int, joint_dim: int,
+                         pooled_dim: Optional[int] = None, seq_len: int = 0,
+                         spec: FluxSpec = FLUX1_SCHNELL) -> dict:
     """TensorRT (min, opt, max) shapes keyed by input name. All static.
 
     **One engine serves one resolution.** The ONNX carries a dynamic sequence axis
@@ -130,15 +246,20 @@ def transformer_profiles(txt_len: int, joint_dim: int, pooled_dim: int,
     than one resolution means one engine per resolution, which the bundle format
     already allows, with the size recorded in metadata.json.
     """
-    img = (1, seq_len, PACKED_FEATURES)
-    return {
-        "hidden_states": (img,) * 3,
-        "timestep": ((1,),) * 3,
-        "encoder_hidden_states": ((1, txt_len, joint_dim),) * 3,
-        "pooled_projections": ((1, pooled_dim),) * 3,
-        "img_ids": ((seq_len, 3),) * 3,
-        "txt_ids": ((txt_len, 3),) * 3,
+    def ids(length: int):
+        shape = (length, spec.id_columns)
+        return (1, *shape) if spec.id_rank == 3 else shape
+
+    available = {
+        "hidden_states": (1, seq_len, spec.packed_features),
+        "timestep": (1,),
+        "encoder_hidden_states": (1, txt_len, joint_dim),
+        "pooled_projections": (1, pooled_dim or 0),
+        "img_ids": ids(seq_len),
+        "txt_ids": ids(txt_len),
+        "guidance": (1,),
     }
+    return {name: (available[name],) * 3 for name in spec.transformer_inputs}
 
 
 def patch_norms_for_export(module) -> int:
@@ -211,27 +332,29 @@ def patch_norms_for_export(module) -> int:
 # catches single_transformer_blocks.N.proj_out -- 38 of them in the real model --
 # which is ordinary hot-path compute and does not meet the rationale above.
 # Excluding those would quietly hand back most of what FP8 is for.
-FLUX_KEEP_EXACT = (
-    "x_embedder",          # packed latents -> hidden, the entry point
-    "context_embedder",    # T5 context -> hidden
-    "proj_out",            # hidden -> packed latents, the model's exit point
-)
-FLUX_KEEP_CONTAINS = (
-    "time_text_embed",     # timestep + pooled CLIP conditioning
-    "norm_out.linear",     # final AdaLN, scales the whole stream
-    "norm1.linear",        # AdaLayerNormZero modulators, per block
-    "norm1_context.linear",
-)
+FLUX_KEEP_EXACT = FLUX1_SCHNELL.keep_exact
+FLUX_KEEP_CONTAINS = FLUX1_SCHNELL.keep_contains
 
 
-def disable_fp8_on_fragile_layers(transformer, exact=FLUX_KEEP_EXACT,
-                                  contains=FLUX_KEEP_CONTAINS) -> int:
+def disable_fp8_on_fragile_layers(transformer, exact=None, contains=None,
+                                  spec: FluxSpec = FLUX1_SCHNELL,
+                                  min_expected: int = 1) -> int:
     """Turn the quantizers off on the fragile modules. Returns how many.
 
-    Called after mtq.quantize and before the export. Raises if it matches nothing,
-    because that is indistinguishable from success at build time and only shows up
-    as a ruined image an hour later.
+    Called after mtq.quantize and before the export. The keep-list comes from the
+    spec because the two generations share almost none of it: FLUX.1's
+    `time_text_embed` is `time_guidance_embed` in FLUX.2, and FLUX.1's per-block
+    `norm1.linear`/`norm1_context.linear` modulators became shared top-level
+    `*_modulation.linear` modules.
+
+    `min_expected` exists because the old zero-check is too weak. Matching *nothing*
+    raises, but so should matching implausibly few: reusing FLUX.1's list against
+    FLUX.2 matches four of seven patterns, which looks like success at build time
+    and only shows up as a degraded image an hour later. Callers that know how many
+    modules to expect should say so.
     """
+    exact = tuple(spec.keep_exact if exact is None else exact)
+    contains = tuple(spec.keep_contains if contains is None else contains)
     n = 0
     for name, module in transformer.named_modules():
         hit = name in exact or any(k in name for k in contains)
@@ -242,13 +365,15 @@ def disable_fp8_on_fragile_layers(transformer, exact=FLUX_KEEP_EXACT,
             if quantizer is not None:
                 quantizer.disable()
         n += 1
-    if n == 0:
+    if n < max(1, min_expected):
         raise RuntimeError(
-            "the FP8 keep-list matched no quantised modules. That would quantise the "
-            "embeddings and modulators and render noise, with nothing failing at "
-            "build time. Check the module names against this diffusers version."
+            f"the {spec.name} FP8 keep-list matched {n} quantised modules, expected at "
+            f"least {max(1, min_expected)}. Too few means the embeddings or modulators "
+            "get quantised, which builds a valid engine and renders a degraded or noisy "
+            f"image with nothing failing at build time. exact={exact} contains={contains} "
+            "-- check these against this checkpoint's named_modules()."
         )
-    log.info("kept %d fragile modules out of FP8", n)
+    log.info("kept %d fragile modules out of FP8 (%s)", n, spec.name)
     return n
 
 
@@ -411,7 +536,7 @@ def export_transformer(transformer, onnx_dir: Path, seq_len: int, txt_len: int,
     return path
 
 
-def vae_profiles(latent_hw: int) -> dict:
+def vae_profiles(latent_hw: int, spec: FluxSpec = FLUX1_SCHNELL) -> dict:
     """Static (min, opt, max) for the VAE decoder's single input.
 
     Needed for the same reason the transformer needs one: without an explicit
@@ -420,10 +545,11 @@ def vae_profiles(latent_hw: int) -> dict:
     `set_input_shape` then fails for a real one, the output shape stays -1, and the
     first generation dies allocating [1, 3, -1, -1].
     """
-    return {"latent": ((1, LATENT_CHANNELS, latent_hw, latent_hw),) * 3}
+    return {"latent": ((1, spec.latent_channels, latent_hw, latent_hw),) * 3}
 
 
-def export_vae_decoder(vae, onnx_dir: Path, latent_hw: int, dtype=None) -> Path:
+def export_vae_decoder(vae, onnx_dir: Path, latent_hw: int, dtype=None,
+                       spec: FluxSpec = FLUX1_SCHNELL) -> Path:
     """FLUX VAE decoder: 16 latent channels, unlike build_engines' hardcoded 4.
 
     Static spatial dims, matching the transformer: one engine, one resolution.
@@ -433,7 +559,7 @@ def export_vae_decoder(vae, onnx_dir: Path, latent_hw: int, dtype=None) -> Path:
     path = onnx_dir / "vae_decoder.onnx"
     vae = vae.eval()
     dtype = dtype or next(vae.parameters()).dtype
-    latent = torch.randn(1, LATENT_CHANNELS, latent_hw, latent_hw,
+    latent = torch.randn(1, spec.latent_channels, latent_hw, latent_hw,
                          device=next(vae.parameters()).device, dtype=dtype)
 
     class _Wrap(torch.nn.Module):
