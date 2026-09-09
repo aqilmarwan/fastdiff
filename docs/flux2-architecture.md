@@ -178,10 +178,37 @@ The FLUX.1 build image caps `transformers<4.52` because ModelOpt 0.23-0.30 impor
 `torch>=2.8`, so moving the whole stack forward resolves the conflict instead of fighting
 it - which is why FLUX.2 gets its own image rather than an edit to FLUX.1's.
 
+## Measured: the export is weights-dominated, not token-dominated
+
+bf16 export of the 32B transformer at 512x512, on an H200:
+
+    transformer loaded:  65.3 GB of 150.1 GB
+    after export:        65.3 GB of 150.1 GB
+    transformer.onnx:    64.5 GB
+
+Peak VRAM never rose above the weights. That is a **qualitative** change from
+FLUX.1, where FP8 export at 4352 tokens needed ~64 GB of retained intermediates on
+top of 24 GB of weights and OOMed an 80 GB H100. The cause is torch 2.9, which
+makes the dynamo exporter the default: `torch.export` traces symbolically over
+FakeTensors instead of running a real forward and holding every activation, so
+export cost collapses to roughly weights plus graph.
+
+Consequences worth planning around rather than re-deriving:
+
+* Export memory barely scales with sequence length, so **1024x1024 should export as
+  easily as 512x512** - the opposite of the FLUX.1 experience, where resolution was
+  the binding constraint.
+* The H200 was chosen for export headroom that turned out not to be needed. An
+  80 GB H100 would likely have exported this too.
+* FP8's fake-quant trace was the other half of FLUX.1's export cost. Symbolic
+  tracing should remove most of that as well, but ModelOpt's quantizers have to
+  survive `torch.export` for it to matter - and the FLUX.1-era note in
+  `flux_engines.py` says dynamo mangled ModelOpt Q/DQ back on torch 2.4. That is
+  now the open question for FP8, and it is one `smoke_flux2` can answer cheaply.
+
 ## Sizing, and why H100 does not fit
 
-Transformer 32.2B = **64.4 GB** bf16, read from dev's own config. Mistral3 at hidden 5120 x
-40 layers with intermediate 32768 and 8 KV heads is ~24B = **~48 GB** bf16 (~35 GB
+Transformer 32.2B = **64.4 GB** bf16, read from dev's own config. Mistral3 measures **24.0B = 48.0 GB** bf16 (counted at staging, not estimated) (~35 GB
 truncated to the 31 layers actually read). Serving totals at 1024x1024:
 
 | config | plan | encoder | other | total | H100 80 GB | H200 141 GB |

@@ -46,6 +46,9 @@ flux2_build_image = (
         # ModelOpt 0.46 requires torch>=2.8; the cu128 wheels ship their own CUDA
         # runtime alongside the container's 12.6, which TensorRT keeps using.
         "torch>=2.8,<2.10",
+        # PixtralProcessor - FLUX.2's tokenizer is a VLM processor and refuses
+        # to instantiate without it, even for text-only prompts.
+        "torchvision",
         "diffusers>=0.40",               # Flux2Pipeline, AutoencoderKLFlux2
         "transformers>=4.57,<5.15",      # Qwen3ForCausalLM; also ModelOpt 0.46's own floor
         "accelerate>=1.0",
@@ -67,7 +70,10 @@ flux2_build_image = (
     .env({
         "HF_HOME": "/cache/hf",
         "PYTHONPATH": "/root/pipelines",
+        # torch 2.9 renamed this; both are set so the setting applies whichever
+        # torch the resolver picks, rather than being silently ignored.
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        "PYTORCH_ALLOC_CONF": "expandable_segments:True",
     })
     .add_local_dir("pipelines", "/root/pipelines", copy=True)
     .add_local_dir("inference", "/root/inference", copy=True)
