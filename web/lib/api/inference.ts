@@ -21,19 +21,32 @@ const CATALOG_TIMEOUT_MS = 10_000;
  * The GPU services, in priority order.
  *
  * There is more than one because TensorRT plans are not portable across
- * versions: the FLUX engines are built on TRT 10.7 and the SDXL ones on 10.3, so
- * one process genuinely cannot serve both. That is a hardware-shaped constraint
- * leaking into the API layer, and merging the catalogs here is what keeps it
- * from leaking any further -- callers of /v1/variants see one list.
+ * versions, and the architectures do not even share a container: SDXL is built
+ * on TRT 10.3, FLUX.1 and FLUX.2 on 10.7, and FLUX.2 wants an H200 rather than
+ * an L40S. One process genuinely cannot serve them, so the split is hardware
+ * shaped. Merging the catalogs here is what stops it leaking further -- callers
+ * of /v1/variants see one list.
  *
- * FLUX is optional. Without FLUX_INFERENCE_URL the app behaves exactly as it did
- * with a single backend, which is what makes this safe to deploy before the
- * second GPU is up.
+ * INFERENCE_URLS is a comma-separated list, because the count keeps growing and
+ * a named variable per architecture would mean editing this file every time a
+ * model family lands. INFERENCE_URL and FLUX_INFERENCE_URL are still read so
+ * existing deployments keep working unchanged.
  */
 function backends(): string[] {
-  return [process.env.INFERENCE_URL, process.env.FLUX_INFERENCE_URL]
-    .filter((url): url is string => Boolean(url))
-    .map((url) => url.replace(/\/$/, ""));
+  const raw = [
+    ...(process.env.INFERENCE_URLS ?? "").split(","),
+    process.env.INFERENCE_URL,
+    process.env.FLUX_INFERENCE_URL,
+  ];
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  for (const entry of raw) {
+    const url = (entry ?? "").trim().replace(/\/$/, "");
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    urls.push(url);
+  }
+  return urls;
 }
 
 function baseUrl(): string {
@@ -114,14 +127,22 @@ export async function fetchVariants(): Promise<InferenceVariant[]> {
  */
 async function backendFor(variantId: string): Promise<string> {
   const urls = backends();
-  for (const url of urls) {
-    try {
-      const catalog = await catalogOf(url);
-      if (catalog.some((variant) => variant.id === variantId)) return url;
-    } catch {
-      // A backend that cannot answer cannot own the variant either.
-    }
-  }
+  // Probed in parallel, not in sequence. A stopped app burns the full catalog
+  // timeout before it answers, and asking them one at a time would add that to
+  // every generation for each backend that happens to be asleep -- which, with
+  // one app per architecture, is the normal state rather than the exception.
+  const owners = await Promise.all(
+    urls.map(async (url) => {
+      try {
+        const catalog = await catalogOf(url);
+        return catalog.some((variant) => variant.id === variantId) ? url : null;
+      } catch {
+        return null; // A backend that cannot answer cannot own the variant.
+      }
+    }),
+  );
+  const owner = owners.find((url): url is string => url !== null);
+  if (owner) return owner;
   // Unknown id: let the primary reject it, so the caller sees the backend's own
   // "unknown model/variant 'x'; served variants: ..." rather than a vaguer one.
   return baseUrl();

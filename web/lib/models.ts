@@ -16,7 +16,13 @@
  * quietly disagreeing with the backend.
  */
 
-const SYNCED_ENGINES = new Set(["fp16-base", "int8-base", "bf16-schnell"]);
+const SYNCED_ENGINES = new Set([
+  "fp16-base",
+  "int8-base",
+  "bf16-schnell",
+  "bf16-flux2-dev",
+  "fp8-flux2-dev",
+]);
 
 export function servable(variant: { id: string; available?: boolean }): boolean {
   // The backend knows better than we do, whenever it chooses to tell us.
