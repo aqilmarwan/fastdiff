@@ -81,6 +81,21 @@ The FLUX.1 build image caps `transformers<4.52` because ModelOpt 0.23-0.30 impor
 resolves the conflict instead of fighting it - which is why FLUX.2 gets its own image
 rather than an edit to FLUX.1's.
 
+## Unresolved for dev, and it is a 40 GB question
+
+klein-4B's `model_index.json` names `Qwen3ForCausalLM` as the text encoder, with
+`joint_attention_dim 7680 = 2560 x 3`. **That is klein's `Flux2KleinPipeline`, and dev
+uses `Flux2Pipeline`, which may not be the same encoder.** Secondary sources describe
+dev's encoder as Mistral Small 3.1 24B with `joint_attention_dim 15360 = 5120 x 3`, which
+would be 48 GB resident in bf16 rather than a 4B Qwen3's 8 GB.
+
+That difference decides whether dev can be served on an 80 GB H100 at all, so it is not
+something to design around either way until the gate opens and `flux2_config` reads dev's
+own `model_index.json` and `text_encoder/config.json`.
+
+Note klein-4B's `vae/config.json` carries `_name_or_path: black-forest-labs/FLUX.2-dev`,
+so the VAE at least is shared and the 16-pixels-per-token figure should hold for dev.
+
 ## Sizing
 
 `Flux2Transformer2DModel` on the meta device from diffusers' **default** config is
