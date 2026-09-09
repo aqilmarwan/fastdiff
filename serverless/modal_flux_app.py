@@ -19,6 +19,7 @@ import modal
 app = modal.App("fastdiff-flux-inference")
 
 ENGINE_MOUNT = "/engines"
+CATALOG = "/root/inference/flux.yaml"
 engines = modal.Volume.from_name("fastdiff-engines", create_if_missing=True)
 
 # NGC TensorRT 24.12 (TRT 10.7) to match modal_flux_build.py. transformers is not
@@ -48,7 +49,7 @@ serve_image = (
             "PYTHONPATH": "/root/inference",
             "STUDIO_ENGINE_DIR": ENGINE_MOUNT,
             # FLUX only: this app serves one architecture, on one TRT version.
-            "STUDIO_CATALOGS": "/root/inference/flux.yaml",
+            "STUDIO_CATALOGS": CATALOG,
             "STUDIO_MAX_RESIDENT": "1",
             "STUDIO_CORS_ORIGINS": "https://fastdiff.vercel.app,http://localhost:3000",
         }
@@ -81,27 +82,34 @@ class FluxInference:
         from fastapi.testclient import TestClient
 
         from main import app as fastapi_app
+        from warmup import warmup_request
 
         self._app = fastapi_app
+
+        # Was a hardcoded 512x512 with variantId bf16-schnell. The engines were
+        # rebuilt at 1024, so every warm-up had been failing the resolution guard
+        # and landing in the except below -- silently, since a skipped warm-up
+        # still starts the container. The size now comes from the bundle.
+        body = warmup_request(CATALOG, ENGINE_MOUNT, steps=4)
+        if body is None:
+            print("warm-up skipped: no built bundle for the first catalog variant "
+                  "-- the first request will pay the cold start")
+            return
+
+        print(f"warming {body['variantId']} at {body['width']}x{body['height']} ...")
         try:
             client = TestClient(fastapi_app)
-            with client.stream(
-                "POST",
-                "/generate",
-                json={
-                    "prompt": "warmup",
-                    "variantId": "bf16-schnell",
-                    "steps": 4,
-                    "seed": 1,
-                    "width": 512,
-                    "height": 512,
-                },
-            ) as r:
+            with client.stream("POST", "/generate", json=body) as r:
+                if r.status_code != 200:
+                    raise RuntimeError(f"HTTP {r.status_code}")
                 for _ in r.iter_lines():
                     pass
-            print("warm-up generation complete; FLUX engines resident")
+            print(f"warm-up complete; {body['variantId']} resident")
         except Exception as exc:  # noqa: BLE001 - warm-up is best-effort
-            print(f"warm-up skipped: {exc}")
+            # Loud, and naming the request: a silent warm-up failure is how this
+            # app came to claim a warm p95 it was not delivering.
+            print(f"WARNING: warm-up FAILED for {body} -- the first real request "
+                  f"will pay a cold start: {type(exc).__name__}: {exc}")
 
     @modal.asgi_app()
     def serve(self):
