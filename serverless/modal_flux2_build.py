@@ -722,3 +722,74 @@ def build_flux2_engine(engine: str = "bf16-flux2-dev", precision: str = "bf16",
     (bundle / "metadata.json").write_text(json.dumps(meta, indent=2))
     engines.commit()
     print(f"[flux2] wrote metadata.json for {engine}", flush=True)
+
+
+@app.function(image=flux2_build_image, secrets=[HF_SECRET],
+              volumes={"/engines": engines, "/cache/hf": hf_cache},
+              memory=120_000, timeout=7200)
+def stage_encoders_flux2(repo: str = FLUX2_DEV_REPO) -> None:
+    """Stage the Mistral3 text encoder and its processor onto the engine volume.
+
+    Serving is HF-free by design: everything it needs travels in the bundle, so a
+    request never depends on huggingface.co being up or on a gate still being
+    accepted. FLUX.1 stages CLIP + T5 into `_flux-encoders/`; FLUX.2 needs its own
+    directory because the stack is entirely different - one Mistral3 VLM and a
+    PixtralProcessor rather than two encoders and two tokenizers.
+
+    The processor matters as much as the weights here. FLUX.2 does not tokenize the
+    prompt directly: it goes through `apply_chat_template` with a system message,
+    so a bundle carrying only a tokenizer would produce different conditioning from
+    the reference for the same prompt.
+
+    Kept whole for now. Only hidden layers 10, 20 and 30 are ever read, so layers
+    31-40, the LM head and the Pixtral vision tower are dead weight - about 13 GB -
+    but that is an optimisation, and it comes after an image that is known correct.
+    """
+    import json
+    import pathlib
+    import shutil
+
+    import torch
+    from transformers import AutoProcessor, Mistral3ForConditionalGeneration
+
+    dest = pathlib.Path("/engines") / ENCODERS2_DIR
+    if (dest / "text_encoder" / "config.json").exists():
+        print(f"[stage2] {dest} already staged", flush=True)
+        return
+    tmp = pathlib.Path("/tmp/stage2")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+
+    print(f"[stage2] downloading the {repo} text encoder ...", flush=True)
+    enc = Mistral3ForConditionalGeneration.from_pretrained(
+        repo, subfolder="text_encoder", torch_dtype=torch.bfloat16)
+    n = sum(p.numel() for p in enc.parameters())
+    print(f"[stage2] text encoder: {n / 1e9:.1f}B params, "
+          f"{n * 2 / 1e9:.1f} GB in bf16", flush=True)
+    enc.save_pretrained(tmp / "text_encoder", safe_serialization=True)
+    del enc
+
+    proc = AutoProcessor.from_pretrained(repo, subfolder="tokenizer")
+    proc.save_pretrained(tmp / "tokenizer")
+    print(f"[stage2] processor: {type(proc).__name__}", flush=True)
+
+    # The system message is part of the conditioning contract, and it lives in the
+    # diffusers source rather than in any checkpoint file -- so it is captured here
+    # instead of being restated in the serving code, where it could drift.
+    import diffusers.pipelines.flux2.pipeline_flux2 as mod
+
+    (tmp / "encode.json").write_text(json.dumps({
+        "system_message": getattr(mod, "SYSTEM_MESSAGE", None),
+        "hidden_states_layers": [10, 20, 30],
+        "max_sequence_length": 512,
+        "processor_class": type(proc).__name__,
+        "encoder_class": "Mistral3ForConditionalGeneration",
+        "encoder_params": n,
+    }, indent=2))
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.move(str(tmp), str(dest))
+    engines.commit()
+    size = sum(f.stat().st_size for f in dest.rglob("*") if f.is_file())
+    print(f"[stage2] staged {dest} ({size / 1e9:.1f} GB)", flush=True)
