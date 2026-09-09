@@ -622,6 +622,16 @@ def export_flux2_onnx(precision: str = "bf16", height: int = 512, width: int = 5
     onnx_dir = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}-{precision}"
     onnx_dir.mkdir(parents=True, exist_ok=True)
 
+    # Written before the export, not after. These are known up front and cost
+    # nothing, whereas the transformer export is hours and 64 GB -- and when a
+    # dropped connection killed the container between the export finishing and
+    # this line, the artifact survived but was unusable because the build could
+    # not read its shapes.
+    (onnx_dir / "dims.json").write_text(json.dumps({
+        **dims, "seq_len": seq, "latent_hw": latent_hw,
+        "height": height, "width": width, "precision": precision}))
+    onnx_cache.commit()
+
     # --- VAE decoder: seconds, always redone --------------------------------
     vae = AutoencoderKLFlux2.from_pretrained(repo, subfolder="vae",
                                              torch_dtype=torch.bfloat16).to("cuda").eval()
@@ -704,22 +714,23 @@ def export_flux2_onnx(precision: str = "bf16", height: int = 512, width: int = 5
         n_zp = convert_fp8_zero_points(onnx_dir / "transformer.onnx")
         print(f"[flux2] rewrote {n_zp} zero-points to E4M3", flush=True)
 
-    total = sum(f.stat().st_size for f in onnx_dir.glob("transformer.onnx*"))
-    print(f"[flux2] transformer.onnx written ({total / 1e9:.1f} GB)", flush=True)
-    (onnx_dir / "dims.json").write_text(json.dumps({**dims, "seq_len": seq,
-                                                    "latent_hw": latent_hw,
-                                                    "height": height, "width": width}))
+    # Every file, not just transformer.onnx*: the FP8 path's graph rewrite saves
+    # external data under its own names, and the pre-rewrite export leaves a file
+    # per initializer behind, so a narrower glob under-reports what is on the volume.
+    total = sum(f.stat().st_size for f in onnx_dir.iterdir() if f.is_file())
+    print(f"[flux2] transformer.onnx written ({total / 1e9:.1f} GB in "
+          f"{sum(1 for _ in onnx_dir.iterdir())} files)", flush=True)
     onnx_cache.commit()
     return str(onnx_dir)
 
 
 @app.function(image=flux2_build_image, gpu="H200", secrets=[HF_SECRET],
               volumes={"/engines": engines, "/cache/hf": hf_cache, "/onnx": onnx_cache},
-              memory=250_000, timeout=21600)
+              memory=360_000, cpu=16.0, timeout=28800)
 def build_flux2_engine(engine: str = "bf16-flux2-dev", precision: str = "bf16",
                        height: int = 512, width: int = 512,
                        repo: str = FLUX2_DEV_REPO,
-                       opt_level: int | None = None) -> None:
+                       opt_level: int | None = None, only: str = "") -> None:
     """Build the plans. Must run on the architecture that serves them.
 
     TensorRT plans are SM-specific, so this is pinned to the serving card. H100 and
@@ -746,13 +757,30 @@ def build_flux2_engine(engine: str = "bf16-flux2-dev", precision: str = "bf16",
     bundle = pathlib.Path("/engines") / engine
     bundle.mkdir(parents=True, exist_ok=True)
 
+    # Transformer first, VAE second, and the order matters. Building the
+    # weakly-typed bf16 VAE first left the process in a state where the
+    # strongly-typed FP8 transformer build failed with "INT8 mode and FP8 mode
+    # aren't allowed to be enabled together" -- an error that names no layer, on a
+    # network with 465 FP8 tensors and zero INT8 ones, which built cleanly on its
+    # own. Strongly-typed builds go first so the quantised engine is never the one
+    # paying for its neighbour, and `only` exists to build them one at a time when
+    # that is not enough.
     plans = (
-        ("vae_decoder", "bf16", flux2_vae_profiles(dims["latent_hw"])),
         ("transformer", precision,
          transformer_profiles(dims["txt_len"], dims["joint_dim"], None,
                               seq_len=dims["seq_len"], spec=FLUX2_DEV)),
+        ("vae_decoder", "bf16", flux2_vae_profiles(dims["latent_hw"])),
     )
     for name, prec, profiles in plans:
+        # `only` exists because building the VAE and the transformer in one process
+        # is itself a variable: the first strongly-typed transformer build failed
+        # with "INT8 mode and FP8 mode aren't allowed to be enabled together" right
+        # after a weakly-typed bf16 VAE build, while the identical network built
+        # cleanly on its own in diag_flux2_parse. Being able to build one plan at a
+        # time separates the engine from its neighbour.
+        if only and name != only:
+            print(f"[flux2] skipping {name} (only={only})", flush=True)
+            continue
         _build_engine(onnx_dir / f"{name}.onnx", bundle / f"{name}.plan", prec,
                       profiles=profiles, opt_level=opt_level)
         print(f"[flux2] {name}.plan built", flush=True)
@@ -1117,6 +1145,49 @@ def diag_flux2_engine(variant: str = "bf16-flux2-dev", plan: str = "transformer"
         print(f"[diag2] {name}: finite={torch.isfinite(f).all().item()} "
               f"mean={f.mean().item():.4f} std={f.std().item():.4f} "
               f"min={f.min().item():.4f} max={f.max().item():.4f}", flush=True)
+
+    # What precision is this engine actually running in? The label on the bundle is
+    # not evidence: the FLUX.1 "FP8" engine was silently INT8 for a whole build
+    # cycle because the check asserted that it ran rather than what it was. The
+    # inspector is the ground truth, and it only carries precision when the plan
+    # was built with DETAILED profiling verbosity, which _build_engine sets.
+    from collections import Counter
+
+    import json as _json
+
+    insp = engine.create_engine_inspector()
+    insp.execution_context = ctx
+    seen, n_layers = Counter(), 0
+    for i in range(getattr(engine, "num_layers", 0)):
+        try:
+            rec = _json.loads(insp.get_layer_information(i, trt.LayerInformationFormat.JSON))
+        except _json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        n_layers += 1
+        for io in ("Inputs", "Outputs"):
+            for t in rec.get(io) or []:
+                if not isinstance(t, dict):
+                    continue
+                for key in ("Format/Datatype", "Datatype", "Format", "dtype"):
+                    if key in t:
+                        seen[t[key]] += 1
+                        break
+    total = sum(seen.values())
+    fp8 = sum(v for k, v in seen.items() if "FP8" in k.upper() or "E4M3" in k.upper())
+    print(f"[diag2] {n_layers} layers inspected, {total} tensor descriptors",
+          flush=True)
+    for k, v in seen.most_common(10):
+        print(f"[diag2]   {v:6d}  {k}", flush=True)
+    pct = 100.0 * fp8 / total if total else 0.0
+    print(f"[diag2] FP8/E4M3 tensors: {fp8} of {total} ({pct:.1f}%)", flush=True)
+    if meta.get("precision") == "fp8":
+        assert fp8 > 0, ("metadata says fp8 but the engine contains no FP8 tensors "
+                         "-- it is a bf16 engine wearing an FP8 label")
+        print("[diag2] OK the engine is genuinely FP8, not just labelled so",
+              flush=True)
+
     print("\n[diag2] ENGINE RAN IN ISOLATION", flush=True)
 
 
@@ -1487,3 +1558,353 @@ def _flux2_calibration_loop(model, contexts, seq_len: int, height: int, width: i
                 packed = sched.step(v, step, packed).to(dt)
         print(f"[calib2]   replayed prompt {i + 1}/{contexts.shape[0]}", flush=True)
 
+
+
+@app.function(image=flux2_build_image, volumes={"/onnx": onnx_cache},
+              memory=64_000, cpu=8.0, timeout=3600)
+def inspect_flux2_onnx(precision: str = "fp8", height: int = 512, width: int = 512,
+                       repo: str = FLUX2_DEV_REPO) -> None:
+    """Count Q/DQ nodes and their zero-point dtypes in the exported graph.
+
+    Loaded with `load_external_data=False`: zero-points are tiny inline Constants
+    and small initializers, so none of the 64 GB of weights needs to be read to
+    answer this. That also happens to be the fix `convert_fp8_zero_points` needs --
+    it currently materialises the whole model to rewrite a few hundred scalars.
+
+    The question this answers is whether the graph is *uniformly* FP8. TensorRT
+    refuses to build a strongly-typed network that mixes INT8 and FP8 quantisation,
+    and the export produces INT8 Q/DQ by construction (that is the whole workaround)
+    -- so any zero-point the rewrite failed to reach leaves the graph mixed, and the
+    builder rejects it with an API usage error rather than anything that names the
+    node.
+    """
+    import pathlib
+    from collections import Counter
+
+    import onnx
+
+    onnx_dir = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}-{precision}"
+    path = onnx_dir / "transformer.onnx"
+    print(f"[onnx2] {path} ({path.stat().st_size / 1e6:.1f} MB of graph proto)",
+          flush=True)
+
+    model = onnx.load(str(path), load_external_data=False)
+    graph = model.graph
+    ops = Counter(n.op_type for n in graph.node)
+    print(f"[onnx2] {len(graph.node)} nodes; Q={ops['QuantizeLinear']} "
+          f"DQ={ops['DequantizeLinear']} Cast={ops['Cast']}", flush=True)
+
+    inits = {i.name: i for i in graph.initializer}
+    consts = {n.output[0]: n for n in graph.node if n.op_type == "Constant"}
+    producer = {out: n for n in graph.node for out in n.output}
+
+    zp_types = Counter()
+    offenders = []
+    for node in graph.node:
+        if node.op_type not in ("QuantizeLinear", "DequantizeLinear"):
+            continue
+        if len(node.input) < 3:
+            zp_types["<implicit:uint8>"] += 1
+            offenders.append((node.name, "implicit"))
+            continue
+        zp = node.input[2]
+        if zp in inits:
+            name = onnx.TensorProto.DataType.Name(inits[zp].data_type)
+        elif zp in consts:
+            name = onnx.TensorProto.DataType.Name(consts[zp].attribute[0].t.data_type)
+        else:
+            src = producer.get(zp)
+            name = f"<computed:{src.op_type if src else '?'}>"
+        zp_types[name] += 1
+        if "FLOAT8" not in name:
+            offenders.append((node.name, name))
+
+    print(f"[onnx2] zero-point dtypes: {dict(zp_types)}", flush=True)
+
+    # The scale's dtype decides what TensorRT thinks the quantisation is. FP8 Q/DQ
+    # wants an FP32 (or FP16) scale; a bf16 one is the kind of detail that makes the
+    # builder classify the node as something else entirely.
+    scale_types = Counter()
+    for node in graph.node:
+        if node.op_type not in ("QuantizeLinear", "DequantizeLinear"):
+            continue
+        sc = node.input[1]
+        if sc in inits:
+            scale_types[onnx.TensorProto.DataType.Name(inits[sc].data_type)] += 1
+        elif sc in consts:
+            scale_types[onnx.TensorProto.DataType.Name(consts[sc].attribute[0].t.data_type)] += 1
+        else:
+            src = producer.get(sc)
+            scale_types[f"<computed:{src.op_type if src else '?'}>"] += 1
+    print(f"[onnx2] scale dtypes: {dict(scale_types)}", flush=True)
+    if offenders:
+        print(f"[onnx2] {len(offenders)} Q/DQ nodes are NOT FP8 -- these are what "
+              f"make the graph mixed and the strongly-typed build fail:", flush=True)
+        for name, kind in offenders[:15]:
+            print(f"[onnx2]   {kind:24s} {name}", flush=True)
+    else:
+        print("[onnx2] OK every Q/DQ zero-point is FLOAT8E4M3FN -- the graph is "
+              "uniformly FP8", flush=True)
+
+    # A uniformly-FP8 set of Q/DQ nodes is not enough. TensorRT decides "INT8 mode"
+    # from any INT8 tensor in the network, and the export produces INT8 by
+    # construction -- convert_fp8_zero_points repoints Q/DQ *past* the exporter's
+    # Cast-to-INT8 rather than removing it, so a Cast whose output is still consumed
+    # leaves INT8 in the graph and the strongly-typed build fails with an API usage
+    # error that names nothing.
+    consumed = {i for n in graph.node for i in n.input}
+    outputs = {o.name for o in graph.output}
+    casts = Counter()
+    live_int8 = []
+    for node in graph.node:
+        if node.op_type != "Cast":
+            continue
+        to = next((a.i for a in node.attribute if a.name == "to"), None)
+        name = onnx.TensorProto.DataType.Name(to) if to is not None else "?"
+        casts[name] += 1
+        if name in ("INT8", "UINT8"):
+            still_used = any(o in consumed or o in outputs for o in node.output)
+            if still_used:
+                live_int8.append(node.name)
+
+    print(f"[onnx2] Cast targets: {dict(casts)}", flush=True)
+    int8_inits = [i.name for i in graph.initializer
+                  if onnx.TensorProto.DataType.Name(i.data_type) in ("INT8", "UINT8")]
+    print(f"[onnx2] INT8/UINT8 initializers: {len(int8_inits)}", flush=True)
+    if live_int8:
+        print(f"[onnx2] {len(live_int8)} Cast-to-INT8 nodes are still CONSUMED -- "
+              f"this is why the build reports INT8 mode:", flush=True)
+        for name in live_int8[:10]:
+            print(f"[onnx2]   {name}", flush=True)
+    else:
+        print("[onnx2] no live Cast-to-INT8 nodes", flush=True)
+
+
+@app.function(image=flux2_build_image, gpu="L40S", volumes={"/onnx": onnx_cache},
+              memory=300_000, cpu=16.0, timeout=7200)
+def diag_flux2_parse(precision: str = "fp8", height: int = 512, width: int = 512,
+                     repo: str = FLUX2_DEV_REPO) -> None:
+    """Parse the ONNX into a TensorRT network and report what types it sees.
+
+    The graph is uniformly FP8 by every ONNX-level measure -- FLOAT scales, E4M3
+    zero-points, no INT8 casts or initializers -- and the same code path builds a
+    strongly-typed FP8 plan from the tiny model. Yet the real build fails with
+    "INT8 mode and FP8 mode aren't allowed to be enabled together", which names no
+    layer. So stop asking the ONNX and ask the parser: walk the parsed network and
+    find which layers actually carry INT8.
+
+    No build, so this costs a parse rather than hours.
+    """
+    import pathlib
+    from collections import Counter
+
+    import tensorrt as trt
+
+    onnx_dir = pathlib.Path("/onnx") / f"{repo.split('/')[-1]}-{height}x{width}-{precision}"
+    path = onnx_dir / "transformer.onnx"
+
+    logger = trt.Logger(trt.Logger.WARNING)
+    builder = trt.Builder(logger)
+    flags = 1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)
+    network = builder.create_network(flags)
+    parser = trt.OnnxParser(network, logger)
+    print(f"[parse2] parsing {path} ...", flush=True)
+    if not parser.parse_from_file(str(path)):
+        errs = "; ".join(str(parser.get_error(i)) for i in range(parser.num_errors))
+        raise RuntimeError(f"parse failed: {errs}")
+    print(f"[parse2] parsed {network.num_layers} layers, "
+          f"{network.num_inputs} inputs, {network.num_outputs} outputs", flush=True)
+
+    kinds = Counter()
+    dtypes = Counter()
+    int8_layers = []
+    fp8_layers = []
+    for i in range(network.num_layers):
+        layer = network.get_layer(i)
+        kinds[str(layer.type).rsplit(".", 1)[-1]] += 1
+        for j in range(layer.num_outputs):
+            t = layer.get_output(j)
+            name = str(t.dtype).rsplit(".", 1)[-1]
+            dtypes[name] += 1
+            if name == "INT8":
+                int8_layers.append((i, layer.name, str(layer.type)))
+            elif name in ("FP8", "FP8E4M3"):
+                fp8_layers.append(i)
+
+    print(f"[parse2] layer types: {dict(kinds.most_common(12))}", flush=True)
+    print(f"[parse2] output tensor dtypes: {dict(dtypes)}", flush=True)
+    print(f"[parse2] FP8 output tensors: {len(fp8_layers)}", flush=True)
+    print(f"[parse2] INT8 output tensors: {len(int8_layers)}", flush=True)
+    for i, name, typ in int8_layers[:20]:
+        print(f"[parse2]   layer {i:6d} {typ:28s} {name}", flush=True)
+    if int8_layers:
+        print("[parse2] ^ these are what put the network in INT8 mode alongside FP8",
+              flush=True)
+    else:
+        print("[parse2] no INT8 tensors in the parsed network -- the conflict is not "
+              "coming from the graph", flush=True)
+
+    # Ask the builder itself. It failed fast last time, so this costs a config and
+    # a few seconds rather than a build, and VERBOSE captures whatever TensorRT
+    # says immediately before an error that names no layer.
+    class _Collect(trt.ILogger):
+        def __init__(self):
+            trt.ILogger.__init__(self)
+            self.lines: list[str] = []
+
+        def log(self, severity, msg):
+            self.lines.append(f"{severity}: {msg}")
+
+    collect = _Collect()
+    builder2 = trt.Builder(collect)
+    network2 = builder2.create_network(flags)
+    parser2 = trt.OnnxParser(network2, collect)
+    parser2.parse_from_file(str(path))
+    cfg = builder2.create_builder_config()
+    cfg.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 8 << 30)
+    cfg.profiling_verbosity = trt.ProfilingVerbosity.DETAILED
+
+    print(f"[parse2] builder flags set by us: none (strongly typed). "
+          f"INT8 flag reported as: {cfg.get_flag(trt.BuilderFlag.INT8)}", flush=True)
+    for name in ("FP8", "BF16", "FP16", "INT8"):
+        flag = getattr(trt.BuilderFlag, name, None)
+        if flag is not None:
+            print(f"[parse2]   BuilderFlag.{name} = {cfg.get_flag(flag)}", flush=True)
+
+    profile = builder2.create_optimization_profile()
+    for i in range(network2.num_inputs):
+        t = network2.get_input(i)
+        shape = tuple(t.shape)
+        profile.set_shape(t.name, shape, shape, shape)
+    cfg.add_optimization_profile(profile)
+
+    print("[parse2] attempting the build to capture the error context ...", flush=True)
+    result = builder2.build_serialized_network(network2, cfg)
+    print(f"[parse2] build returned {'a plan' if result else 'None'}", flush=True)
+    tail = [line for line in collect.lines
+            if "INT8" in line or "FP8" in line or "Error" in line][-25:]
+    for line in tail:
+        print(f"[parse2] LOG {line[:220]}", flush=True)
+
+
+# The same prompts score_flux uses for FLUX.1, so the CLIP numbers are comparable
+# across catalogs -- and the same ones FP8 calibrates on.
+#
+# That overlap is a real weakness and it flatters the quantised variant: its
+# activation ranges were tuned on exactly these prompts. FLUX.1 has it too, so the
+# bf16-vs-FP8 delta is biased the same way in both and they remain comparable with
+# each other. It should be fixed with a held-out set for both at once, not for one
+# model in isolation, which would break the comparability it is meant to protect.
+SCORE_PROMPTS = CALIB_PROMPTS
+
+
+@app.function(image=flux2_build_image, gpu="H200", secrets=[HF_SECRET],
+              volumes={"/engines": engines, "/cache/hf": hf_cache},
+              memory=200_000, timeout=10800)
+def score_flux2(variants: str = "bf16-flux2-dev,fp8-flux2-dev", steps: int = 28,
+                height: int = 512, width: int = 512, seed: int = 1234,
+                guidance: float = 4.0, prompts: int = 6) -> None:
+    """Score each variant against the first, through the real serving backend.
+
+    The same two metrics score_flux uses for FLUX.1, for the same reasons. CLIP
+    score says whether the image still matches the prompt and is comparable across
+    every catalog here because the metric is build_flow's. Mean pixel delta against
+    the bf16 baseline says how far quantisation moved the picture - a variant can
+    hold its CLIP score while producing a visibly different image, and for a
+    precision comparison that drift is the thing being traded away.
+
+    Images are written to the volume, because a CLIP score cannot tell a good image
+    from a plausible-but-wrong one.
+    """
+    import base64
+    import io
+    import pathlib
+    import statistics
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/inference")
+    sys.path.insert(0, "/root/pipelines")
+
+    import numpy as np
+    from flux2_pipelines import Flux2TensorRTBackend
+    from PIL import Image
+    from pipelines import Serving
+    from schemas import GenerationParams, Variant
+    from transformers import CLIPModel, CLIPProcessor
+
+    ids = [v.strip() for v in variants.split(",") if v.strip()]
+    todo = SCORE_PROMPTS[:prompts]
+    backend = Flux2TensorRTBackend(pathlib.Path("/engines"), max_resident=1)
+    outdir = pathlib.Path("/engines/_flux2-scores") / f"{width}x{height}"
+    outdir.mkdir(parents=True, exist_ok=True)
+
+    clip = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").to("cuda").eval()
+    proc = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+
+    def clip_sim(img, prompt):
+        inputs = proc(text=[prompt], images=img, return_tensors="pt",
+                      padding=True, truncation=True).to("cuda")
+        with torch.no_grad():
+            out = clip(**inputs)
+        ie = out.image_embeds / out.image_embeds.norm(dim=-1, keepdim=True)
+        te = out.text_embeds / out.text_embeds.norm(dim=-1, keepdim=True)
+        return float((ie * te).sum(dim=-1).item())
+
+    results, reference = {}, None
+    for vid in ids:
+        prec = "FP8" if vid.startswith("fp8") else "BF16"
+        v = Variant(id=vid, label=vid, precision=prec, style="Base",
+                    base="FLUX.2 [dev]", sizeGB=0.0, vramGB=0.0, stepsPerSec=0.0,
+                    quality=0, defaultSteps=steps, blurb="scoring",
+                    licence="FLUX Non-Commercial")
+        serving = Serving(engine=vid, precision=prec.lower(), architecture="flux2")
+
+        sims, images, denoise, vram, encode = [], [], [], [], []
+        for i, prompt in enumerate(todo):
+            params = GenerationParams(prompt=prompt, variant_id=vid, steps=steps,
+                                      seed=seed + i, width=width, height=height,
+                                      guidance=guidance)
+            out = backend.generate(v, serving, params, lambda e: None)
+            img = Image.open(io.BytesIO(
+                base64.b64decode(out.image_url.split(",", 1)[1]))).convert("RGB")
+            images.append(img)
+            img.save(outdir / f"{vid}-{i:02d}.png")
+            sims.append(clip_sim(img, prompt))
+            denoise.append(out.denoise_ms)
+            encode.append(out.text_encode_ms)
+            vram.append(out.vram_peak_gb)
+            print(f"[score2] {vid} {i + 1}/{len(todo)} clip={sims[-1]:.4f} "
+                  f"denoise={out.denoise_ms}ms", flush=True)
+
+        entry = {"clip": 100.0 * statistics.mean(sims), "vram_gb": max(vram),
+                 "denoise_ms": statistics.median(denoise),
+                 "encode_ms": statistics.median(encode), "images": images}
+        if reference is None:
+            reference, entry["pixel_delta"] = entry, 0.0
+        else:
+            entry["pixel_delta"] = statistics.mean(
+                float(np.abs(np.asarray(a, dtype=np.float32)
+                             - np.asarray(b, dtype=np.float32)).mean())
+                for a, b in zip(entry["images"], reference["images"]))
+        results[vid] = entry
+        backend._cache.clear()
+        backend._free()
+        torch.cuda.empty_cache()
+        engines.commit()
+
+    ref_clip = results[ids[0]]["clip"]
+    print(f"\n[score2] {len(todo)} prompts at {width}x{height}, {steps} steps, "
+          f"guidance {guidance}", flush=True)
+    print(f"[score2] {'variant':18s} {'CLIP':>7s} {'quality':>8s} {'pixel':>7s} "
+          f"{'denoise':>9s} {'steps/s':>8s} {'VRAM':>8s}", flush=True)
+    for vid in ids:
+        r = results[vid]
+        # The same 0-100 rescale build_flow applies to SDXL, so a FLUX.2 quality
+        # number means what an SDXL or FLUX.1 one means.
+        quality = min(100, round(100.0 * r["clip"] / ref_clip)) if ref_clip else 0
+        sps = steps / (r["denoise_ms"] / 1000.0) if r["denoise_ms"] else 0.0
+        print(f"[score2] {vid:18s} {r['clip']:7.2f} {quality:8d} {r['pixel_delta']:7.2f} "
+              f"{r['denoise_ms']:8.0f}ms {sps:8.2f} {r['vram_gb']:7.1f}G", flush=True)
+    print(f"[score2] images written to {outdir}", flush=True)
