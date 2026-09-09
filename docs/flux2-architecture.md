@@ -147,6 +147,12 @@ FLUX.2 hoists modulation to the top level and *shares it across blocks*:
 (`pipelines/flux_engines.py:245-250`), so four-of-seven looks like success and ships as
 quality loss. The FLUX.2 filter must assert a plausible count, not a non-zero one.
 
+**The keep-list count does not scale with depth.** Because modulation is shared rather
+than per-block, the list matches the same ~11 modules on a 6-block toy and on the real
+56-block model - measured on both. FLUX.1's list, whose `norm1.linear` is per block, grows
+with depth. So a `min_expected` for FLUX.2 must be a fixed number (10), not one scaled from
+a small model; guessing 20 by extrapolation failed on the real checkpoint.
+
 Because the modulation is shared rather than per-block, keeping it out of FP8 costs almost
 nothing here - unlike FLUX.1, where `norm1.linear` is `d -> 6d` in every block and the
 keep-list is a large part of why FP8 only shrank the plan by 18%.

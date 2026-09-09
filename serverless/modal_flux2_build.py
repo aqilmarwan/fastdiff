@@ -584,7 +584,7 @@ def _flux2_dims(repo: str) -> dict:
 
 @app.function(image=flux2_build_image, gpu="H200", secrets=[HF_SECRET],
               volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
-              memory=200_000, timeout=14400)
+              memory=360_000, cpu=16.0, timeout=28800)
 def export_flux2_onnx(precision: str = "bf16", height: int = 512, width: int = 512,
                       repo: str = FLUX2_DEV_REPO, force_export: bool = False) -> str:
     """Trace FLUX.2-dev to ONNX. Device-agnostic, so it runs on the biggest card.
@@ -670,18 +670,31 @@ def export_flux2_onnx(precision: str = "bf16", height: int = 512, width: int = 5
                      lambda m: _flux2_calibration_loop(m, contexts, seq, height, width))
         vram("after PTQ")
 
-        # min_expected is not decoration. FLUX.1's keep-list matches four of its
-        # seven patterns against FLUX.2 and a bare non-zero check calls that
-        # success; on the tiny model the correct list protects 11 modules where
-        # FLUX.1's protects 4. Scaled to 56 blocks, anything in single digits means
-        # the patterns have drifted again.
-        kept = disable_fp8_on_fragile_layers(tf, spec=FLUX2_DEV, min_expected=20)
+        # 10, and it does NOT scale with depth. FLUX.2 hoists modulation to three
+        # shared top-level modules instead of one pair per block, so the keep-list
+        # matches the same ~11 modules on a 6-block toy and on this 56-block model
+        # -- measured on both. FLUX.1's list matches 4 here, so the threshold still
+        # discriminates; an earlier value of 20, guessed by scaling from the toy,
+        # was wrong for exactly the reason that makes FLUX.2's keep-list cheap.
+        kept = disable_fp8_on_fragile_layers(tf, spec=FLUX2_DEV, min_expected=10)
         print(f"[flux2] kept {kept} fragile modules out of FP8", flush=True)
 
         rescaled = prepare_fp8_export(tf)
         print(f"[flux2] rescaled {rescaled} quantizers for export "
               f"(FP8 amax x 127/448 -> INT8 Q/DQ)", flush=True)
         dynamo = False
+
+        # Calibrate on the GPU, trace on the CPU. The legacy exporter runs a real
+        # forward and keeps every intermediate alive, which is the cost dynamo
+        # avoids for bf16 -- on this model it needed ~74 GB on top of 64.4 GB of
+        # weights and OOMed a 140 GB H200 outright. Host RAM is the only tank big
+        # enough, and torch.onnx does not need CUDA to trace. Slower, but the
+        # export is cached on the volume and paid once.
+        print("[flux2] moving the model to CPU for the trace (the legacy exporter "
+              "retains activations and will not fit on the card)", flush=True)
+        tf = tf.to("cpu")
+        torch.cuda.empty_cache()
+        vram("after moving to CPU")
 
     export_transformer(tf, onnx_dir, seq_len=seq, txt_len=dims["txt_len"],
                        joint_dim=dims["joint_dim"], spec=FLUX2_DEV, dynamo=dynamo)
