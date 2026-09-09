@@ -24,7 +24,8 @@ variants:
   # when FP8 is compared against this baseline.
   # fp8-schnell is MEASURED too, and the honest result is that quantisation does not
   # pay for speed here: FP8 renders correctly and saves ~11% VRAM but is ~38% slower
-  # than bf16 (562 ms vs 405 ms of denoise). An INT8 engine built by accident along
+  # than bf16 (531 ms vs 405 ms of denoise, at builder optimisation level 5;
+  # level 3 was 562 ms). An INT8 engine built by accident along
   # the way measured 555 ms / 29.15 GB -- essentially identical -- so this is not an
   # FP8-specific quirk. Verified genuinely FP8 at the engine level: 649 FP8 tensors,
   # via `modal run serverless/modal_flux_build.py::inspect_engine`.
@@ -56,6 +57,6 @@ variants:
     registry:
       sizeGB: 19.7
       vramGB: 29.3
-      stepsPerSec: 7.1
+      stepsPerSec: 7.5
       quality: 0
       defaultSteps: 4
