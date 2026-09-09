@@ -160,6 +160,65 @@ def test_denoise_feeds_exactly_the_engine_bindings():
     print(f"[f2]    OK denoise feeds {seen['keys']}, timestep scaled to 0..1")
 
 
+def test_denoise_builds_the_timestep_on_the_latents_device():
+    """A host-side feed binds silently and faults inside the engine.
+
+    This scheduler returns plain Python floats, so `torch.as_tensor(t)` builds a
+    CPU tensor. TensorRT takes its data_ptr as a device address, accepts it, and
+    then reads unmapped memory -- an illegal memory access that names no input.
+    Cheap to assert, expensive to debug: it cost a full H200 run to find.
+    """
+    from flux2_pipelines import denoise
+
+    seen = {}
+
+    class _FakeEngine:
+        def infer(self, feeds):
+            seen["devices"] = {k: v.device.type for k, v in feeds.items()}
+            return {"output": torch.zeros_like(feeds["hidden_states"])}
+
+    sched = Flux2FlowMatchScheduler()
+    ts = sched.set_timesteps(2, image_seq_len=64)
+    assert all(isinstance(t, float) for t in ts), \
+        "FAIL: the premise -- set_timesteps returns Python floats, not tensors"
+
+    packed = torch.randn(1, 64, 128)
+    denoise(_FakeEngine(), packed, torch.randn(1, 8, 15360),
+            prepare_latent_ids(128, 128, device="cpu", dtype=torch.float32),
+            prepare_text_ids(8, device="cpu", dtype=torch.float32),
+            torch.full((1,), 4.0), sched, ts)
+
+    off = {k: d for k, d in seen["devices"].items() if d != packed.device.type}
+    assert not off, f"FAIL: {off} not on the latents' device {packed.device.type}"
+    print(f"[f2]    OK every feed lands on the latents' device "
+          f"({packed.device.type}), timestep included")
+
+
+def test_conditioning_is_padded_to_the_engines_fixed_length():
+    """The engine's text axis is static, so this length is not negotiable.
+
+    Wrong version: trusting the processor's padding kwargs. transformers 5.x stopped
+    forwarding them through apply_chat_template and only warns, so the batch came
+    out short -- and a short feed against a static profile surfaced as a CUDA
+    illegal memory access from inside the engine, naming nothing.
+    """
+    from flux2_pipelines import Flux2TensorRTBackend as B
+
+    for have in (7, 512, 900):
+        ids = torch.arange(have).unsqueeze(0)
+        mask = torch.ones(1, have, dtype=torch.long)
+        out_ids, out_mask = B._pad_to(ids, mask, 512, pad_id=2)
+        assert out_ids.shape == (1, 512) and out_mask.shape == (1, 512), \
+            f"FAIL: {have} -> {tuple(out_ids.shape)}"
+        if have < 512:
+            assert out_ids[0, have:].eq(2).all(), "FAIL: padding must use the pad id"
+            assert out_mask[0, have:].eq(0).all(), "FAIL: padding must be masked out"
+            assert out_mask[0, :have].eq(1).all(), "FAIL: real tokens must stay attended"
+        elif have > 512:
+            assert torch.equal(out_ids[0], ids[0, :512]), "FAIL: truncate from the right"
+    print("[f2]    OK conditioning padded/truncated to exactly 512, mask follows")
+
+
 if __name__ == "__main__":
     torch.manual_seed(0)
     test_pack_is_a_transpose_and_round_trips()
@@ -168,4 +227,6 @@ if __name__ == "__main__":
     test_mu_uses_step_count_and_switches_branch_above_4300()
     test_scheduler_ends_at_zero_and_steps_along_the_flow()
     test_denoise_feeds_exactly_the_engine_bindings()
+    test_denoise_builds_the_timestep_on_the_latents_device()
+    test_conditioning_is_padded_to_the_engines_fixed_length()
     print("\nALL FLUX.2 LOGIC TESTS PASSED")

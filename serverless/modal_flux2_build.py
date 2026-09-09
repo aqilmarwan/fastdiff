@@ -958,3 +958,125 @@ def generate_flux2(variant: str = "bf16-flux2-dev", prompt: str = "", steps: int
         engines.commit()
 
     print(f"\n[gen2] wrote {len(prompts)} images to {outdir}", flush=True)
+
+
+@app.function(image=flux2_build_image, gpu="H200",
+              volumes={"/engines": engines}, memory=120_000, timeout=3600)
+def diag_flux2_engine(variant: str = "bf16-flux2-dev", plan: str = "transformer") -> None:
+    """Run one plan in isolation on synthetic inputs.
+
+    The generate path faulted inside the engine with the shapes all accepted, which
+    leaves two very different causes: the plan itself is bad, or it is fine and the
+    48 GB text encoder resident alongside it left no room. This separates them by
+    loading nothing but the plan.
+
+    Deliberately allocates every buffer from the engine's own declared dtype and
+    shape. Assuming an output dtype is what produced a false NaN on the INT8
+    bring-up and sent that investigation chasing a non-existent engine bug for
+    about fifteen build cycles.
+    """
+    import json
+    import pathlib
+
+    import tensorrt as trt
+    import torch
+
+    def vram(tag: str) -> None:
+        free, total = torch.cuda.mem_get_info()
+        print(f"[diag2] {tag}: {(total - free) / 1e9:.1f} GB used, "
+              f"{free / 1e9:.1f} GB free of {total / 1e9:.1f}", flush=True)
+
+    d = pathlib.Path("/engines") / variant
+    meta = json.loads((d / "metadata.json").read_text())
+    path = d / f"{plan}.plan"
+    print(f"[diag2] {path} ({path.stat().st_size / 1e9:.1f} GB)", flush=True)
+    vram("before load")
+
+    logger = trt.Logger(trt.Logger.WARNING)
+    engine = trt.Runtime(logger).deserialize_cuda_engine(path.read_bytes())
+    if engine is None:
+        raise RuntimeError("deserialize returned None")
+    vram("after deserialize")
+
+    dev_mem = getattr(engine, "device_memory_size_v2", None) or engine.device_memory_size
+    print(f"[diag2] engine wants {dev_mem / 1e9:.2f} GB of activation memory",
+          flush=True)
+
+    ctx = engine.create_execution_context()
+    if ctx is None:
+        raise RuntimeError("create_execution_context returned None -- no room for "
+                           "the engine's activation memory")
+    vram("after context")
+
+    seq, txt = meta["seq_len"], meta["max_sequence_length"]
+    joint, feats = meta["joint_dim"], meta["packed_features"]
+    shapes = {
+        "hidden_states": (1, seq, feats),
+        "encoder_hidden_states": (1, txt, joint),
+        "timestep": (1,),
+        "img_ids": (1, seq, 4),
+        "txt_ids": (1, txt, 4),
+        "guidance": (1,),
+        "latent": (1, feats, meta["latent_hw"], meta["latent_hw"]),
+    }
+
+    feeds = {}
+    for i in range(engine.num_io_tensors):
+        name = engine.get_tensor_name(i)
+        if engine.get_tensor_mode(name) != trt.TensorIOMode.INPUT:
+            continue
+        dtype = _trt_to_torch(engine.get_tensor_dtype(name), torch)
+        shape = shapes[name]
+        t = (torch.randn(shape, device="cuda", dtype=dtype)
+             if dtype.is_floating_point else torch.zeros(shape, device="cuda", dtype=dtype))
+        feeds[name] = t.contiguous()
+        ok = ctx.set_input_shape(name, shape)
+        print(f"[diag2]   in  {name:24s} {dtype} {shape} set_input_shape={ok}",
+              flush=True)
+        if not ok:
+            raise RuntimeError(f"engine rejected {name} at {shape}")
+        ctx.set_tensor_address(name, feeds[name].data_ptr())
+
+    outs = {}
+    for i in range(engine.num_io_tensors):
+        name = engine.get_tensor_name(i)
+        if engine.get_tensor_mode(name) != trt.TensorIOMode.OUTPUT:
+            continue
+        shape = tuple(ctx.get_tensor_shape(name))
+        dtype = _trt_to_torch(engine.get_tensor_dtype(name), torch)
+        print(f"[diag2]   out {name:24s} {dtype} {shape}", flush=True)
+        if any(dim < 0 for dim in shape):
+            raise RuntimeError(f"output {name} has unresolved shape {shape}")
+        outs[name] = torch.empty(shape, dtype=dtype, device="cuda")
+        ctx.set_tensor_address(name, outs[name].data_ptr())
+
+    vram("before execute")
+    ok = ctx.execute_async_v3(torch.cuda.current_stream().cuda_stream)
+    torch.cuda.current_stream().synchronize()
+    print(f"[diag2] execute_async_v3 -> {ok}", flush=True)
+    vram("after execute")
+
+    for name, t in outs.items():
+        f = t.float()
+        print(f"[diag2] {name}: finite={torch.isfinite(f).all().item()} "
+              f"mean={f.mean().item():.4f} std={f.std().item():.4f} "
+              f"min={f.min().item():.4f} max={f.max().item():.4f}", flush=True)
+    print("\n[diag2] ENGINE RAN IN ISOLATION", flush=True)
+
+
+def _trt_to_torch(trt_dtype, torch):
+    """Engine binding dtype -> torch dtype, raising on anything unmapped."""
+    import tensorrt as trt
+
+    mapping = {trt.DataType.FLOAT: torch.float32, trt.DataType.HALF: torch.float16,
+               trt.DataType.INT32: torch.int32, trt.DataType.INT8: torch.int8}
+    for trt_name, torch_name in (("BF16", "bfloat16"), ("INT64", "int64"),
+                                 ("BOOL", "bool"), ("FP8", "float8_e4m3fn")):
+        member = getattr(trt.DataType, trt_name, None)
+        dtype = getattr(torch, torch_name, None)
+        if member is not None and dtype is not None:
+            mapping[member] = dtype
+    try:
+        return mapping[trt_dtype]
+    except KeyError:
+        raise NotImplementedError(f"unmapped TRT dtype {trt_dtype}") from None

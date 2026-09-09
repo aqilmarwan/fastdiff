@@ -85,10 +85,27 @@ class TRTEngine:
             # Cast each input to the binding's expected dtype before binding (defensive:
             # a wrong-dtype tensor makes TRT reinterpret raw bytes -> garbage). Cheap
             # no-op when the dtype already matches.
+            # Device as well as dtype. A feed that is accidentally on the host --
+            # a scheduler returning Python floats, a constant built without
+            # device= -- binds fine and then faults inside the engine as an
+            # illegal memory access naming nothing. Same reasoning as the dtype
+            # cast beside it: make the one choke point enforce what the engine
+            # requires, rather than trusting every call site to remember.
             want = _torch_dtype(self.engine.get_tensor_dtype(name), torch)
-            t = feeds[name].to(want).contiguous()
+            t = feeds[name].to(device="cuda", dtype=want).contiguous()
             pinned.append(t)
-            self.context.set_input_shape(name, tuple(t.shape))
+            # Checked, not assumed. These engines carry static profiles, so a feed
+            # of the wrong length is rejected here -- and an unchecked rejection
+            # leaves the binding at its old shape, which the engine then reads past
+            # into an illegal memory access with no clue which input was wrong.
+            if not self.context.set_input_shape(name, tuple(t.shape)):
+                want = tuple(self.engine.get_tensor_shape(name))
+                raise ValueError(
+                    f"engine rejected shape {tuple(t.shape)} for input '{name}' "
+                    f"(the engine declares {want}). These engines are built for one "
+                    f"fixed shape per input; feeding another is a build/serving "
+                    f"mismatch, not something TensorRT can adapt to."
+                )
             self.context.set_tensor_address(name, t.data_ptr())
 
         results: dict[str, torch.Tensor] = {}

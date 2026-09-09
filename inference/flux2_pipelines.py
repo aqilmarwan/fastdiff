@@ -70,7 +70,11 @@ def denoise(transformer, packed, context, img_ids, txt_ids, guidance,
 
     dtype = packed.dtype
     for i, t in enumerate(timesteps):
-        timestep = (torch.as_tensor(t, dtype=torch.float32) / 1000.0).reshape(1).to(dtype)
+        # device=packed.device, not the default: this scheduler returns plain
+        # Python floats, so as_tensor would build a CPU tensor whose data_ptr is a
+        # host address. TensorRT binds it without complaint and faults reading it.
+        timestep = (torch.as_tensor(t, dtype=torch.float32, device=packed.device)
+                    / 1000.0).reshape(1).to(dtype)
         velocity = transformer.infer({
             "hidden_states": packed,
             "encoder_hidden_states": context,
@@ -195,16 +199,53 @@ class Flux2TensorRTBackend(_ResidentBundles):
         ]]
         inputs = bundle.processor.apply_chat_template(
             messages, add_generation_prompt=False, tokenize=True, return_dict=True,
-            return_tensors="pt", padding="max_length", truncation=True,
-            max_length=max_len,
+            return_tensors="pt",
         )
+        # Padded here rather than by the processor. transformers 5.x stopped
+        # forwarding `padding`/`max_length` through apply_chat_template's **kwargs
+        # and only warns about it, so asking the processor produced a
+        # variable-length batch -- which a static engine profile rejects, and which
+        # surfaced as a CUDA illegal memory access rather than a shape error.
+        # Doing it explicitly is also just correct: the engine's text axis is fixed
+        # at build time, so this length is not negotiable.
+        input_ids, mask = self._pad_to(
+            inputs["input_ids"], inputs["attention_mask"], max_len,
+            pad_id=self._pad_id(bundle))
         with torch.no_grad():
             out = bundle.encoder(
-                input_ids=inputs["input_ids"].to("cuda"),
-                attention_mask=inputs["attention_mask"].to("cuda"),
+                input_ids=input_ids.to("cuda"),
+                attention_mask=mask.to("cuda"),
                 output_hidden_states=True, use_cache=False,
             )
-        return stack_hidden_states(out.hidden_states, layers).to(torch.bfloat16)
+        context = stack_hidden_states(out.hidden_states, layers).to(torch.bfloat16)
+        assert context.shape[1] == max_len, (
+            f"conditioning is {context.shape[1]} tokens, engine expects {max_len}"
+        )
+        return context
+
+    @staticmethod
+    def _pad_id(bundle: _Flux2Bundle) -> int:
+        tok = getattr(bundle.processor, "tokenizer", bundle.processor)
+        for attr in ("pad_token_id", "eos_token_id"):
+            value = getattr(tok, attr, None)
+            if value is not None:
+                return int(value)
+        return 0
+
+    @staticmethod
+    def _pad_to(input_ids, mask, length: int, pad_id: int):
+        """Right-pad or truncate to exactly `length`, mask following suit."""
+        import torch
+
+        have = input_ids.shape[1]
+        if have == length:
+            return input_ids, mask
+        if have > length:
+            return input_ids[:, :length], mask[:, :length]
+        pad = torch.full((input_ids.shape[0], length - have), pad_id,
+                         dtype=input_ids.dtype)
+        zeros = torch.zeros((mask.shape[0], length - have), dtype=mask.dtype)
+        return torch.cat([input_ids, pad], dim=1), torch.cat([mask, zeros], dim=1)
 
     def generate(self, variant: Variant, serving: Serving, params: GenerationParams,
                  emit) -> GenOutput:

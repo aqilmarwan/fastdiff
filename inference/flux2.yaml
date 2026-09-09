@@ -18,16 +18,24 @@ base_label: FLUX.2 [dev]
 max_resident: 1
 
 variants:
-  # NOT YET MEASURED. quality 0 means unmeasured, and the latency and VRAM figures
-  # below are placeholders until score_flux2 has run -- publishing a guess as a
-  # benchmark number is worse than publishing nothing.
+  # MEASURED on an H200 at 512x512, 28 steps, guidance 4.0, warm:
+  #   cold load 127 s | text encode 46 ms | denoise 4361 ms (6.4 steps/s)
+  #   VAE 14 ms | peak VRAM 107.0 GB | 64.5 GB transformer plan + 201 MB VAE
+  # Images verified by looking at them, not by checking the latents were finite.
   #
-  # What is already measured: 32.2B parameters, a 64.5 GB ONNX export that peaked
-  # at 65.3 GB of VRAM on an H200, and a 64456 MB transformer plan alongside a
-  # 201 MB VAE decoder. The encoder counts 24.0B / 48.0 GB.
+  # `quality` is still 0, which means unmeasured rather than bad - there is no FP8
+  # engine yet to measure it against, and a bf16 baseline scored against itself is
+  # not a number worth publishing.
   #
-  # Unlike schnell, FLUX.2-dev is not step-distilled: it wants 28-50 steps with
-  # guidance around 4, so a single image is seconds rather than half a second.
+  # 107 GB of peak VRAM is the headline operational fact: a 64.4 GB transformer
+  # plan beside a 48 GB Mistral3 encoder does not fit an 80 GB H100 in any
+  # precision, so this plane requires a 141 GB H200. FP8 would take the plan to
+  # roughly 53 GB on FLUX.1's measured 0.82 ratio, which still does not fit H100
+  # with the encoder resident.
+  #
+  # Unlike schnell this model is not step-distilled: 28 steps at guidance 4, so a
+  # single image is seconds rather than half a second. The two are not comparable
+  # on latency and the catalog should not imply they are.
   - id: bf16-flux2-dev
     label: "BF16 - Base"
     precision: BF16
@@ -39,7 +47,7 @@ variants:
       precision: bf16
     registry:
       sizeGB: 64.7
-      vramGB: 0.0
-      stepsPerSec: 0.0
+      vramGB: 107.0
+      stepsPerSec: 6.4
       quality: 0
       defaultSteps: 28
