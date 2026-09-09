@@ -57,6 +57,10 @@ PLATES = [
     ("fp16-lora", "Am386 DX-DXL-40 + i387DX 16-33.jpg", (0.05, 0.18, 0.95, 0.78), 1.20, 1.00),
     ("fp8-lora", "Bitfury-flower-HD.jpg", (0.05, 0.10, 0.95, 0.68), 1.20, 0.85),
     ("bf16-schnell", "../flux.jpg", (0.00, 0.16, 1.00, 0.785), 1.15, 1.00),
+    # Same FLUX.1 render, a different crop: fp8-schnell is the same model at a
+    # lower precision, so sharing the source and changing the framing says that
+    # more honestly than giving it an unrelated photograph would.
+    ("fp8-schnell", "../flux.jpg", (0.10, 0.30, 0.95, 0.83), 1.20, 1.00),
     # FLUX.2 plates are each model's own output, rendered on the H200 and kept
     # under scripts/plates/ so this stays reproducible without a live GPU.
     ("bf16-flux2-dev", "./scripts/plates/bf16-flux2-dev.jpg", (0.00, 0.10, 1.00, 0.725), 1.15, 1.00),

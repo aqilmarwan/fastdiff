@@ -115,6 +115,14 @@ await section("models are public, and lead through sign-in", async () => {
   // FLUX is served now, from its own backend on its own TensorRT version.
   // Asserting it here is what proves the two catalogs are actually merged.
   check("flux is listed alongside sdxl", body.includes("bf16-schnell"));
+  // Every tile must have artwork. A missing plate is a 404 inside an <img>,
+  // which renders as a broken icon and is otherwise completely silent.
+  const plates = [...home.body.matchAll(/\/models\/([a-z0-9-]+)\.png/g)].map((m) => m[1]);
+  const missing = [];
+  for (const id of [...new Set(plates)]) {
+    if ((await get(`/models/${id}.png`)).status !== 200) missing.push(id);
+  }
+  check("every tile has its plate", missing.length === 0, missing.join(", "));
   check("landing lists every engine, backend up or not",
         ["fp16-base", "int8-base", "fp8-base", "fp16-lora", "fp8-lora"]
           .every((id) => body.includes(id)));
