@@ -19,7 +19,10 @@ from pydantic.alias_generators import to_camel
 
 import config
 
-Precision = Literal["FP16", "INT8", "FP8"]
+# BF16 is the FLUX baseline precision. This is a pydantic Literal, so a catalog
+# declaring a precision missing from this list 500s GET /variants rather than
+# degrading, which is why it is widened before any FLUX catalog is added.
+Precision = Literal["FP16", "BF16", "INT8", "FP8"]
 Style = Literal["Base", "LoRA"]
 
 
@@ -84,6 +87,11 @@ class LatencyBreakdown(_Camel):
     denoise: int
     vae_decode: int
     total: int
+    # Text encoding, when a plane measures it separately. Optional because the SDXL
+    # plane folds its two small CLIP engines into the request and has never
+    # reported them; FLUX runs a 4.7B T5 in torch, which is far too large to leave
+    # out of a latency number.
+    text_encode: Optional[int] = None
 
 
 class Metrics(_Camel):

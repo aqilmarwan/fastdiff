@@ -1,6 +1,7 @@
 """Every backend must satisfy the `Backend` protocol Registry programs against.
 
-DemoBackend, TensorRTBackend, and DiffusersBackend are selected at startup from
+DemoBackend, TensorRTBackend, DiffusersBackend and FluxTensorRTBackend are selected
+at startup from
 the environment, so a signature that drifted on one of them would not surface
 until a request hit that plane -- on a GPU, in production, which is the one
 place this repo cannot test. These assertions are structural and need neither a
@@ -14,9 +15,10 @@ import inspect
 
 import pytest
 
+from flux_pipelines import FluxTensorRTBackend
 from pipelines import Backend, DemoBackend, DiffusersBackend, TensorRTBackend
 
-BACKENDS = [DemoBackend, TensorRTBackend, DiffusersBackend]
+BACKENDS = [DemoBackend, TensorRTBackend, DiffusersBackend, FluxTensorRTBackend]
 
 # The members Registry actually reaches for: `plane` in main.py's health and
 # root routes, `generate` in Registry.run, `is_resident` for cold/warm.

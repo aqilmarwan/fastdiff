@@ -28,7 +28,12 @@
   /* brand / generation accent */
   --color-accent: #3ecf8e;   /* emerald highlight */
 
-  /* precision palette (the headline) — analogous green scale, still distinct */
+  /* precision palette (the headline) — analogous green scale, still distinct.
+     BF16 sits outside that scale on purpose: fp16/int8/fp8 are points on one
+     speed-quality curve for the same SDXL weights, and FLUX is a different
+     model family rather than a fourth point on it. A cool blue reads as
+     "different thing" instead of "faster or slower than the greens". */
+  --color-bf16: #38bdf8; /* sky   — FLUX, a separate family */
   --color-fp16: #2dd4bf; /* teal  — full quality, slowest */
   --color-int8: #4ade80; /* green — balanced */
   --color-fp8: #a3e635; /* lime  — fastest, lightest */

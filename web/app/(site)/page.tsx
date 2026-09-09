@@ -4,9 +4,10 @@ import { ArrowRight } from "lucide-react";
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { ModelCard } from "@/components/models/ModelCard";
 import { Container } from "@/components/site/Container";
-import { LinkButton, PrecisionBadge, TextLink } from "@/components/ui";
+import { LinkButton, TextLink } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
 import { FALLBACK_VARIANTS } from "@/lib/catalog";
+import { ANNOUNCED, galleryModels } from "@/lib/models";
 
 export const metadata: Metadata = {
   title: "fastdiff — SDXL image generation API with measured metrics",
@@ -32,10 +33,6 @@ const RESPONSE = `{
 }`;
 
 /**
- * Live catalog. Hidden entirely when the inference service is unreachable -- a
- * page claiming engines that aren't serving is worse than one that says nothing.
- */
-/**
  * The catalog, live when possible and static when not.
  *
  * This page used to render nothing where the models should be whenever the
@@ -50,11 +47,21 @@ const RESPONSE = `{
  * detail, and the landing page is a shop window, not a status board.
  */
 async function variants(): Promise<InferenceVariant[]> {
+  let live: InferenceVariant[] = [];
   try {
-    return await fetchVariants();
+    live = await fetchVariants();
   } catch {
-    return FALLBACK_VARIANTS;
+    // Every backend unreachable. The snapshot alone still fills the page.
   }
+
+  // Union, live winning on id. Not "live if any, else snapshot": the catalog is
+  // served by two GPUs now, and either can be asleep independently. Preferring
+  // whatever came back would quietly delete five SDXL models from the gallery
+  // the moment their app scaled down and only FLUX answered -- a page that
+  // loses half its products because a machine is idle.
+  const byId = new Map(FALLBACK_VARIANTS.map((variant) => [variant.id, variant]));
+  for (const variant of live) byId.set(variant.id, variant);
+  return [...byId.values()];
 }
 
 /**
@@ -77,8 +84,6 @@ function Section({ title, children }: { title?: string; children: React.ReactNod
 
 export default async function LandingPage() {
   const catalog = await variants();
-  const fastest = catalog?.reduce((a, b) => (b.stepsPerSec > a.stepsPerSec ? b : a));
-  const slowest = catalog?.reduce((a, b) => (b.stepsPerSec < a.stepsPerSec ? b : a));
 
   return (
     <>
@@ -117,22 +122,6 @@ export default async function LandingPage() {
               <TextLink href="/docs">Read the docs</TextLink>
             </div>
 
-            {/* The rest of the five-second read: three precisions, and the top
-                number they buy. Hidden when the catalog is unreachable, for the
-                same reason the engines table is. */}
-            {fastest ? (
-              <p className="mt-10 flex flex-wrap items-center gap-2 text-sm text-muted">
-                <PrecisionBadge precision="fp16" />
-                <PrecisionBadge precision="int8" />
-                <PrecisionBadge precision="fp8" />
-                <span className="ml-1">
-                  up to{" "}
-                  <span className="font-mono tabular-nums text-fg">
-                    {fastest.stepsPerSec.toFixed(1)} steps/s
-                  </span>
-                </span>
-              </p>
-            ) : null}
           </div>
         </Container>
       </section>
@@ -156,25 +145,8 @@ export default async function LandingPage() {
         </p>
       </Section>
 
-      {catalog && catalog.length > 0 && fastest && slowest ? (
+      {catalog.length > 0 ? (
         <Section title="Available engines">
-          {slowest.id !== fastest.id ? (
-            <div className="mb-10 max-w-xl">
-              <p className="text-2xl leading-snug text-fg">
-                <span className="font-mono tabular-nums text-muted">
-                  {slowest.stepsPerSec.toFixed(1)}
-                </span>
-                <span className="px-3 text-faint">→</span>
-                <span className="font-mono tabular-nums text-accent">
-                  {fastest.stepsPerSec.toFixed(1)} steps/s
-                </span>
-              </p>
-              <p className="mt-3 text-base leading-relaxed text-muted">
-                {(fastest.stepsPerSec / slowest.stepsPerSec).toFixed(1)}× faster at{" "}
-                {fastest.quality}/100 quality, from the same model at a lower precision.
-              </p>
-            </div>
-          ) : null}
 
           <p className="mb-8 max-w-xl text-sm leading-relaxed text-muted">
             Throughput and peak VRAM are measured on the serving GPU, not estimated.
@@ -184,17 +156,24 @@ export default async function LandingPage() {
           {/* Fastest first: the whole point of the section is the tradeoff, and
               the top of the grid should be the end of the curve people came for. */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[...catalog]
-              .sort((a, b) => b.stepsPerSec - a.stepsPerSec)
-              .map((variant) => (
-                <ModelCard
-                  key={variant.id}
-                  variant={variant}
-                  href={`/signin?callbackUrl=${encodeURIComponent(
-                    `/console/playground?variant=${variant.id}`,
-                  )}`}
-                />
-              ))}
+            {[
+              ...galleryModels([...catalog].sort((a, b) => b.stepsPerSec - a.stepsPerSec)),
+              // Announced models come last: what you can run today should be
+              // what you see first.
+              ...ANNOUNCED,
+            ].map((model) => (
+              <ModelCard
+                key={model.id}
+                model={model}
+                href={
+                  model.status === "announced"
+                    ? "/docs"
+                    : `/signin?callbackUrl=${encodeURIComponent(
+                        `/console/playground?variant=${model.id}`,
+                      )}`
+                }
+              />
+            ))}
           </div>
         </Section>
       ) : null}

@@ -110,9 +110,28 @@ await section("models are public, and lead through sign-in", async () => {
   // The catalog must survive the GPU being asleep. This is the check that would
   // have caught the live homepage rendering an empty space where the models go,
   // because fetchVariants() throws whenever the inference service is down.
-  check("landing lists every engine, backend up or not",
-        ["fp16-base", "int8-base", "fp8-base", "fp16-lora", "fp8-lora"]
-          .every((id) => body.includes(id)));
+  // An announced model must be visibly announced. If this ever passes while the
+  // tile shows fabricated tags, the card is lying about a benchmark nobody ran.
+  // FLUX is served now, from its own backend on its own TensorRT version.
+  // Asserting it here is what proves the two catalogs are actually merged.
+  // FLUX is served from its own backend on its own TensorRT version, so seeing
+  // it beside SDXL is what proves the catalogs are actually merged. Asserted on
+  // the product name, because that is what a visitor reads.
+  check("flux is listed alongside sdxl", body.includes("flux2-dev"));
+  // Every tile must have artwork. A missing plate is a 404 inside an <img>,
+  // which renders as a broken icon and is otherwise completely silent.
+  const plates = [...home.body.matchAll(/\/models\/([a-z0-9-]+)\.png/g)].map((m) => m[1]);
+  const missing = [];
+  for (const id of [...new Set(plates)]) {
+    if ((await get(`/models/${id}.png`)).status !== 200) missing.push(id);
+  }
+  check("every tile has its plate", missing.length === 0, missing.join(", "));
+  // Only quantised engines are advertised; the FP16/BF16 references are
+  // archived because they exist to be measured against, not to be sold.
+  check("advertises the quantised engines",
+        ["sdxl-base-int8", "sdxl-base-fp8", "flux2-dev"].every((id) => body.includes(id)));
+  check("archives the reference builds",
+        !/fastdiff\/(fp16|bf16)-/.test(body));
 });
 
 await section("keyboard users can skip the header", async () => {
@@ -138,7 +157,8 @@ await section("design system compiled", async () => {
   const css = (await get(href)).body;
   for (const needle of ["--color-fp16", "--color-int8", "--color-fp8", "text-fp16", "bg-fp16",
                         "--container-site", "max-w-site", "--spacing-section", "pt-section",
-                        "hero-wafer", "image-rendering", "-webkit-mask-image"]) {
+                        "hero-wafer", "image-rendering", "-webkit-mask-image",
+                        "--color-bf16", "text-bf16"]) {
     check(`css emits ${needle}`, css.includes(needle));
   }
   // Deleted classes must not creep back in.

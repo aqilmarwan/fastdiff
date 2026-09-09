@@ -85,10 +85,27 @@ class TRTEngine:
             # Cast each input to the binding's expected dtype before binding (defensive:
             # a wrong-dtype tensor makes TRT reinterpret raw bytes -> garbage). Cheap
             # no-op when the dtype already matches.
+            # Device as well as dtype. A feed that is accidentally on the host --
+            # a scheduler returning Python floats, a constant built without
+            # device= -- binds fine and then faults inside the engine as an
+            # illegal memory access naming nothing. Same reasoning as the dtype
+            # cast beside it: make the one choke point enforce what the engine
+            # requires, rather than trusting every call site to remember.
             want = _torch_dtype(self.engine.get_tensor_dtype(name), torch)
-            t = feeds[name].to(want).contiguous()
+            t = feeds[name].to(device="cuda", dtype=want).contiguous()
             pinned.append(t)
-            self.context.set_input_shape(name, tuple(t.shape))
+            # Checked, not assumed. These engines carry static profiles, so a feed
+            # of the wrong length is rejected here -- and an unchecked rejection
+            # leaves the binding at its old shape, which the engine then reads past
+            # into an illegal memory access with no clue which input was wrong.
+            if not self.context.set_input_shape(name, tuple(t.shape)):
+                want = tuple(self.engine.get_tensor_shape(name))
+                raise ValueError(
+                    f"engine rejected shape {tuple(t.shape)} for input '{name}' "
+                    f"(the engine declares {want}). These engines are built for one "
+                    f"fixed shape per input; feeding another is a build/serving "
+                    f"mismatch, not something TensorRT can adapt to."
+                )
             self.context.set_tensor_address(name, t.data_ptr())
 
         results: dict[str, torch.Tensor] = {}
@@ -106,14 +123,45 @@ class TRTEngine:
 
 
 def _torch_dtype(trt_dtype, torch):
+    """The torch dtype for a TensorRT binding. Raises on anything unmapped.
+
+    `TRTEngine.infer` casts every feed to its binding's dtype and allocates outputs
+    with it, so a wrong answer here does not raise -- it makes TensorRT reinterpret
+    raw bytes. That is precisely how the INT8 UNet came to render solid black: an
+    fp32 latent bound to an fp16 input is silent garbage, not an error.
+
+    This used to default to fp16 for anything unmapped, which turned every new dtype
+    into that same silent corruption. It raises instead. Confirmed safe for the
+    engines in production first: `modal run serverless/modal_diag.py::diag_dtypes`
+    reports every binding of fp16-base and int8-base as FLOAT, HALF or INT32, so
+    nothing was relying on the old default.
+
+    BF16 is the one that matters next -- FLUX is bf16-native. getattr guards the
+    members that do not exist on older TensorRT or torch builds.
+    """
     import tensorrt as trt
 
-    return {
+    mapping = {
         trt.DataType.FLOAT: torch.float32,
         trt.DataType.HALF: torch.float16,
         trt.DataType.INT32: torch.int32,
         trt.DataType.INT8: torch.int8,
-    }.get(trt_dtype, torch.float16)
+    }
+    for trt_name, torch_name in (("BF16", "bfloat16"), ("INT64", "int64"),
+                                 ("BOOL", "bool"), ("FP8", "float8_e4m3fn")):
+        member = getattr(trt.DataType, trt_name, None)
+        dtype = getattr(torch, torch_name, None)
+        if member is not None and dtype is not None:
+            mapping[member] = dtype
+
+    try:
+        return mapping[trt_dtype]
+    except KeyError:
+        raise NotImplementedError(
+            f"no torch dtype mapped for TensorRT binding dtype {trt_dtype!r}. "
+            f"Add it to _torch_dtype rather than letting it fall back -- an "
+            f"unmapped dtype silently reinterprets the tensor's bytes."
+        ) from None
 
 
 # --------------------------------------------------------------------------- #

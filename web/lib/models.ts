@@ -16,7 +16,13 @@
  * quietly disagreeing with the backend.
  */
 
-const SYNCED_ENGINES = new Set(["fp16-base", "int8-base"]);
+const SYNCED_ENGINES = new Set([
+  "fp16-base",
+  "int8-base",
+  "bf16-schnell",
+  "bf16-flux2-dev",
+  "fp8-flux2-dev",
+]);
 
 export function servable(variant: { id: string; available?: boolean }): boolean {
   // The backend knows better than we do, whenever it chooses to tell us.
@@ -47,3 +53,168 @@ export function previewFor(id: string): string | null {
 export function typicalSeconds(variant: { defaultSteps: number; stepsPerSec: number }): number {
   return variant.defaultSteps / variant.stepsPerSec;
 }
+
+/**
+ * Whether a variant's registry block holds real measurements.
+ *
+ * A catalog entry can exist before its engine has been built and benchmarked --
+ * inference/flux.yaml ships exactly that, with a comment calling the numbers
+ * placeholders and saying not to quote them. Rendered literally they read
+ * "0.0 steps/s, 0.0 GB", and the derived duration is defaultSteps / 0, which
+ * prints "~Infinitys" on a public page. Zero throughput is the tell: no engine
+ * that runs at all does zero steps per second.
+ */
+export function isBenchmarked(metrics?: { stepsPerSec: number }): boolean {
+  return Boolean(metrics && metrics.stepsPerSec > 0);
+}
+
+/**
+ * What the gallery renders.
+ *
+ * `metrics` is optional, and that is the whole point of this type existing.
+ * InferenceVariant always carries throughput, VRAM and quality because those
+ * come from `registry` in inference/variants.yaml, which the build flow fills in
+ * from an actual benchmark. A model we have announced but not built has no such
+ * numbers, and inventing plausible ones would put a fabricated benchmark on a
+ * public page. So the type makes their absence representable, and the card
+ * renders a plain "not benchmarked yet" instead of tags.
+ */
+export type GalleryModel = {
+  /** The engine id. Used for links, plates and the API -- never displayed. */
+  id: string;
+  /** What the card shows, e.g. "flux2-dev". See galleryModels(). */
+  displayId: string;
+  label: string;
+  precision: string;
+  blurb: string;
+  licence: string;
+  status: "served" | "announced";
+  metrics?: {
+    stepsPerSec: number;
+    vramGB: number;
+    quality: number;
+    defaultSteps: number;
+  };
+};
+
+/** Adapt a served variant from the inference service into a gallery model. */
+export function toGallery(variant: {
+  id: string;
+  label: string;
+  precision: string;
+  blurb: string;
+  licence: string;
+  stepsPerSec: number;
+  vramGB: number;
+  quality: number;
+  defaultSteps: number;
+}): GalleryModel {
+  return {
+    id: variant.id,
+    displayId: variant.id,
+    label: variant.label,
+    precision: variant.precision,
+    blurb: variant.blurb,
+    licence: variant.licence,
+    status: "served",
+    metrics: {
+      stepsPerSec: variant.stepsPerSec,
+      vramGB: variant.vramGB,
+      quality: variant.quality,
+      defaultSteps: variant.defaultSteps,
+    },
+  };
+}
+
+/**
+ * Models announced on the site but not yet built as engines.
+ *
+ * Declared here rather than in inference/variants.yaml on purpose: that file
+ * describes what the service can serve, and every entry in it is expected to
+ * have an engine bundle behind it. Something with no bundle would break the
+ * catalog's meaning and make /variants a wish list.
+ *
+ * FLUX is not a fourth precision of SDXL, it is a different architecture -- a
+ * 12B rectified-flow transformer, and bf16-native, which inference/trt_runtime.py
+ * already flags as the next dtype that matters. It needs its own engine build,
+ * not a re-quantisation of what is here.
+ */
+export const ANNOUNCED: GalleryModel[] = [];
+
+
+/**
+ * The lineup, as a catalogue of products rather than a list of engines.
+ *
+ * Two rules, both about the difference between what we build and what we sell.
+ *
+ * Base-precision engines are archived. FP16 for SDXL and BF16 for FLUX are the
+ * references every quantised engine is measured *against* -- they exist so the
+ * numbers on the other cards mean something. Advertising them alongside is like
+ * shelving the control group: they are slower and heavier by construction, and
+ * a visitor comparing cards has no way to know that is the point.
+ *
+ * Names drop the precision prefix, so an engine called fp8-flux2-dev is sold as
+ * flux2-dev -- unless its family ships more than one quantisation, in which case
+ * the precision comes back as a suffix because it is the only thing separating
+ * two otherwise identical products. SDXL currently ships int8 and fp8 of its
+ * base, so those read sdxl-base-int8 and sdxl-base-fp8; FLUX ships one each, so
+ * they are simply schnell and flux2-dev.
+ *
+ * The engine id is untouched underneath: links, plates and the API all still use
+ * it, because it is what the GPU actually answers to.
+ */
+const REFERENCE_PRECISIONS = new Set(["FP16", "BF16"]);
+
+/**
+ * "SDXL 1.0" -> "sdxl". A release version is not part of a product name.
+ *
+ * Only a whitespace-delimited numeric token is dropped, which is what a version
+ * looks like. Digits bound into the name survive, so "FLUX.2" stays flux2
+ * rather than becoming flux -- the 2 is the model, not the release.
+ */
+function familySlug(baseLabel: string): string {
+  return baseLabel
+    .toLowerCase()
+    .replace(/\s+\d+(\.\d+)*\b/g, "")
+    .replace(/[[\]]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/**
+ * Strip the leading precision from an engine id: fp8-flux2-dev -> flux2-dev.
+ * A bare "base" or "lora" is not a product name, so those take the family's.
+ */
+function productName(variant: { id: string; base: string; style: string }): string {
+  const stem = variant.id.replace(/^(bf16|fp16|int8|fp8)-/, "");
+  const family = familySlug(variant.base);
+  if (stem === "base" || stem === "lora") return `${family}-${stem}`;
+  return stem;
+}
+
+export function galleryModels(variants: InferenceVariantLike[]): GalleryModel[] {
+  const advertised = variants.filter((v) => !REFERENCE_PRECISIONS.has(v.precision));
+
+  // A family shipping more than one quantisation needs the precision back, or
+  // two different products would carry the same name.
+  const perFamily = new Map<string, number>();
+  for (const v of advertised) {
+    const family = familySlug(v.base);
+    perFamily.set(family, (perFamily.get(family) ?? 0) + 1);
+  }
+
+  return advertised.map((v) => {
+    const name = productName(v);
+    const ambiguous = (perFamily.get(familySlug(v.base)) ?? 0) > 1;
+    return {
+      ...toGallery(v),
+      displayId: ambiguous ? `${name}-${v.precision.toLowerCase()}` : name,
+    };
+  });
+}
+
+type InferenceVariantLike = Parameters<typeof toGallery>[0] & {
+  base: string;
+  style: string;
+  precision: string;
+};

@@ -44,14 +44,32 @@ OUT = pathlib.Path(__file__).parent.parent / "public" / "models"
 INK = {"fp16": "#2dd4bf", "int8": "#4ade80", "fp8": "#a3e635"}
 PAPER = "#060908"
 
-# (variant id, Commons file, crop as fractions l/t/r/b, contrast, gamma)
+# (variant id, source, crop as fractions l/t/r/b, contrast, gamma)
+#
+# A source is either a Commons filename or a repo-relative path. bf16-schnell uses
+# a real FLUX render kept in the repo rather than a stock photograph: it is the
+# one model here whose own output we have, and a sample of the thing itself
+# beats a picture of a fab.
 PLATES = [
     ("fp16-base", "Silicon wafer researcher.jpg", (0.10, 0.05, 0.85, 0.52), 1.20, 1.00),
     ("int8-base", "Bitfury-Si-HD.jpg", (0.00, 0.00, 1.00, 0.20), 2.00, 1.00),
     ("fp8-base", "Chip testing machine.jpg", (0.05, 0.10, 0.95, 0.70), 1.20, 1.00),
     ("fp16-lora", "Am386 DX-DXL-40 + i387DX 16-33.jpg", (0.05, 0.18, 0.95, 0.78), 1.20, 1.00),
     ("fp8-lora", "Bitfury-flower-HD.jpg", (0.05, 0.10, 0.95, 0.68), 1.20, 0.85),
+    ("bf16-schnell", "../flux.jpg", (0.00, 0.16, 1.00, 0.785), 1.15, 1.00),
+    # Same FLUX.1 render, a different crop: fp8-schnell is the same model at a
+    # lower precision, so sharing the source and changing the framing says that
+    # more honestly than giving it an unrelated photograph would.
+    ("fp8-schnell", "../flux.jpg", (0.10, 0.30, 0.95, 0.83), 1.20, 1.00),
+    # FLUX.2 plates are each model's own output, rendered on the H200 and kept
+    # under scripts/plates/ so this stays reproducible without a live GPU.
+    ("bf16-flux2-dev", "./scripts/plates/bf16-flux2-dev.jpg", (0.00, 0.10, 1.00, 0.725), 1.15, 1.00),
+    ("fp8-flux2-dev", "./scripts/plates/fp8-flux2-dev.jpg", (0.00, 0.10, 1.00, 0.725), 1.15, 1.00),
 ]
+
+# Announced models have no precision colour: the accent is reserved for engines
+# that actually run, so their plate is inked in the neutral foreground instead.
+NEUTRAL_INK = "#92a19a"
 
 
 def atkinson(grey: np.ndarray) -> np.ndarray:
@@ -77,6 +95,14 @@ def rgb(value: str) -> np.ndarray:
     return np.array([int(value[i : i + 2], 16) for i in (0, 2, 4)], np.uint8)
 
 
+def load(source: str) -> Image.Image:
+    """A repo-relative path, or a Commons filename."""
+    if source.startswith("."):
+        path = pathlib.Path(__file__).parent.parent / source
+        return Image.open(path).convert("RGB")
+    return fetch(source)
+
+
 def fetch(title: str) -> Image.Image:
     query = urllib.parse.urlencode({
         "action": "query", "format": "json", "prop": "imageinfo",
@@ -94,7 +120,7 @@ def fetch(title: str) -> Image.Image:
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for vid, title, box, contrast, gamma in PLATES:
-        source = fetch(title)
+        source = load(title)
         width, height = source.size
         crop = source.crop((int(box[0] * width), int(box[1] * height),
                             int(box[2] * width), int(box[3] * height)))
@@ -105,7 +131,7 @@ def main() -> None:
         grey = Image.fromarray((levels * 255).astype(np.uint8)).resize((320, 200), Image.LANCZOS)
 
         mask = atkinson(np.asarray(grey, np.float32) / 255.0)
-        ink = INK.get(vid.split("-")[0], "#2dd4bf")
+        ink = INK.get(vid.split("-")[0], NEUTRAL_INK)
         art = np.where(mask[..., None].astype(bool), rgb(ink), rgb(PAPER)).astype(np.uint8)
 
         path = OUT / f"{vid}.png"

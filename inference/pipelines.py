@@ -50,6 +50,10 @@ class Serving:
     engine: str            # bundle key: <engine>/ under the engine dir (and S3)
     precision: str = "fp16"  # fp16 | int8 | fp8 -- informational; baked into the engine
     lora: Optional[str] = None  # baked into the engine at build time; label only
+    # Which serving plane runs this variant. Comes from the catalog's top-level
+    # `architecture`, defaulting to sdxl so existing catalogs and every already
+    # published bundle keep working untouched.
+    architecture: str = "sdxl"
 
 
 @dataclass
@@ -62,6 +66,9 @@ class GenOutput:
     total_ms: int
     vram_peak_gb: float
     throughput: float
+    # Only planes that measure text encoding separately set this; see
+    # LatencyBreakdown.text_encode.
+    text_encode_ms: int = 0
 
 
 class Backend(Protocol):
@@ -230,7 +237,72 @@ class _Bundle:
     tokenizers: tuple
 
 
-class TensorRTBackend:
+class _ResidentBundles:
+    """An LRU of loaded engine bundles, keyed by variant id.
+
+    Shared by every engine-backed plane. Loading is the subclass's job -- it
+    supplies `_load_bundle(serving)` and the bundle type -- but residency,
+    eviction and the cold/warm accounting are identical whatever the architecture,
+    and they are what the p95 numbers depend on.
+    """
+
+    def __init__(self, engine_dir: Path, max_resident: int) -> None:
+        self.engine_dir = engine_dir
+        self.max_resident = max(1, max_resident)
+        self._cache: "OrderedDict[str, object]" = OrderedDict()
+
+    def is_resident(self, variant_id: str) -> bool:
+        return variant_id in self._cache
+
+    def _ensure_loaded(self, variant: Variant, serving: Serving):
+        """Return (bundle, was_cold, cold_load_ms)."""
+        if variant.id in self._cache:
+            self._cache.move_to_end(variant.id)
+            return self._cache[variant.id], False, 0.0
+
+        while len(self._cache) >= self.max_resident:
+            evicted_id, evicted = self._cache.popitem(last=False)
+            # Drop the reference BEFORE freeing, and do not bind it to `_`.
+            # popitem hands the bundle back, so a live local keeps its TensorRT
+            # engines -- and their device memory -- alive through the whole free
+            # path. With one resident bundle that means the old engine is still
+            # on the card while the new one loads: switching between the two
+            # FLUX.2 variants (64.5 GB and 33 GB plans beside a 48 GB encoder)
+            # OOMed a 141 GB H200 that comfortably holds either alone.
+            del evicted
+            log.info("Evicting %s to free VRAM", evicted_id)
+            self._free()
+
+        t0 = time.perf_counter()
+        bundle = self._load_bundle(serving)
+        cuda_sync()
+        cold_ms = (time.perf_counter() - t0) * 1000.0
+        self._cache[variant.id] = bundle
+        return bundle, True, cold_ms
+
+    @staticmethod
+    def _free() -> None:
+        """Release whatever the evicted bundle was holding.
+
+        gc.collect() before empty_cache(), because refcounting alone is not enough
+        here: a bundle holds pybind-wrapped TensorRT engines and contexts, and
+        those participate in reference cycles that only the collector breaks.
+        Without it the device memory is released whenever the next collection
+        happens to run -- which is to say, after the replacement engine has
+        already tried to allocate.
+        """
+        import gc
+
+        gc.collect()
+        try:
+            import torch
+
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
+class TensorRTBackend(_ResidentBundles):
     """Real inference from prebuilt TRT engines. HF-free, honest metrics.
 
     Expected per-variant bundle at ``config.ENGINE_DIR/<serving.engine>/``:
@@ -245,14 +317,6 @@ class TensorRTBackend:
     """
 
     plane = "tensorrt"
-
-    def __init__(self, engine_dir: Path, max_resident: int) -> None:
-        self.engine_dir = engine_dir
-        self.max_resident = max(1, max_resident)
-        self._cache: "OrderedDict[str, _Bundle]" = OrderedDict()
-
-    def is_resident(self, variant_id: str) -> bool:
-        return variant_id in self._cache
 
     def _load_bundle(self, serving: Serving) -> _Bundle:
         from trt_runtime import ENGINE_FILES, TRTEngine, load_tokenizers
@@ -271,33 +335,6 @@ class TensorRTBackend:
             vae=engines["vae_decoder"],
             tokenizers=load_tokenizers(bundle_dir),
         )
-
-    def _ensure_loaded(self, variant: Variant, serving: Serving):
-        """Return (bundle, was_cold, cold_load_ms)."""
-        if variant.id in self._cache:
-            self._cache.move_to_end(variant.id)
-            return self._cache[variant.id], False, 0.0
-
-        while len(self._cache) >= self.max_resident:
-            evicted_id, _ = self._cache.popitem(last=False)
-            log.info("Evicting %s to free VRAM", evicted_id)
-            self._free()
-
-        t0 = time.perf_counter()
-        bundle = self._load_bundle(serving)
-        cuda_sync()
-        cold_ms = (time.perf_counter() - t0) * 1000.0
-        self._cache[variant.id] = bundle
-        return bundle, True, cold_ms
-
-    @staticmethod
-    def _free() -> None:
-        try:
-            import torch
-
-            torch.cuda.empty_cache()
-        except Exception:
-            pass
 
     def generate(self, variant: Variant, serving: Serving, params: GenerationParams, emit: Emit) -> GenOutput:
         import torch
@@ -557,18 +594,49 @@ def _diffusers_available() -> bool:
 
 
 class Registry:
-    def __init__(self, variants_file: Path | None = None) -> None:
-        path = Path(variants_file or config.VARIANTS_FILE)
-        doc = yaml.safe_load(path.read_text())
+    """The served catalog, and the backend for each architecture in it.
 
-        # config.MAX_RESIDENT (env) overrides the YAML — set it to 1 on a 24GB card.
-        max_resident = config.MAX_RESIDENT or int(doc.get("max_resident", 2))
-        # `base_model` is the HF id used to build engines; the UI shows base_label.
-        base = doc.get("base_label", "SDXL 1.0")
+    One catalog file is one base model: `base_model` and `base_label` are per-file,
+    so serving a second architecture means a second file rather than a per-variant
+    field. `config.CATALOGS` defaults to just variants.yaml, so a single-catalog
+    deploy behaves exactly as before.
+    """
+
+    def __init__(self, variants_file: Path | None = None) -> None:
+        paths = ([Path(variants_file)] if variants_file is not None
+                 else list(config.CATALOGS))
 
         self._variants: list[Variant] = []
         self._serving: dict[str, Serving] = {}
+        architectures: list[str] = []
+        max_resident = 0
+        base_models: dict[str, str] = {}
+
+        for path in paths:
+            doc = yaml.safe_load(Path(path).read_text())
+            # A catalog names its architecture; absent means the original SDXL one.
+            arch = doc.get("architecture", "sdxl")
+            if arch not in architectures:
+                architectures.append(arch)
+            # `base_model` is the HF id used to build engines; the UI shows base_label.
+            base = doc.get("base_label", "SDXL 1.0")
+            base_models[arch] = doc.get(
+                "base_model", "stabilityai/stable-diffusion-xl-base-1.0")
+            # config.MAX_RESIDENT (env) overrides the YAML -- set it to 1 on a 24GB card.
+            max_resident = max(max_resident, int(doc.get("max_resident", 2)))
+            self._load_catalog(doc, base, arch)
+
+        max_resident = config.MAX_RESIDENT or max_resident or 2
+        self._by_id = {v.id: v for v in self._variants}
+        self._build_backends(architectures, base_models, max_resident)
+
+    def _load_catalog(self, doc: dict, base: str, arch: str) -> None:
         for raw in doc["variants"]:
+            if raw["id"] in self._serving:
+                raise ValueError(
+                    f"duplicate variant id {raw['id']!r} across catalogs; ids address "
+                    f"engines and must be unique"
+                )
             reg = raw["registry"]
             self._variants.append(Variant(
                 id=raw["id"],
@@ -590,10 +658,14 @@ class Registry:
                 engine=sv.get("engine", raw["id"]),
                 precision=sv.get("precision", "fp16"),
                 lora=sv.get("lora"),
+                architecture=arch,
             )
-        self._by_id = {v.id: v for v in self._variants}
 
-        base_model = doc.get("base_model", "stabilityai/stable-diffusion-xl-base-1.0")
+    def _build_backends(self, architectures: list[str], base_models: dict[str, str],
+                        max_resident: int) -> None:
+        """One backend per architecture served. `self.backend` stays the default
+        plane, which is what /healthz and / report -- those are per-process."""
+        base_model = base_models.get(architectures[0], "")
         use_gpu = not config.FORCE_DEMO and cuda_available()
         want_diffusers = config.BACKEND == "diffusers"
         self.backend: Backend
@@ -615,6 +687,32 @@ class Registry:
             log.warning("DEMO plane (%s) -- metrics are simulated, not measured", reason)
             self.backend = DemoBackend()
 
+        # Every architecture runs on the default backend unless it needs its own.
+        # On the demo and diffusers planes that is all of them: neither depends on
+        # the engine layout, and a simulated FLUX result is still a FLUX result.
+        self._backends: dict[str, Backend] = {a: self.backend for a in architectures}
+
+        if isinstance(self.backend, TensorRTBackend):
+            # Imported inside the branch rather than at module scope: these modules
+            # import the LRU base and the image helpers back out of this one.
+            if "flux" in architectures:
+                from flux_pipelines import FluxTensorRTBackend
+
+                log.info("FLUX catalog present -- adding the %s plane",
+                         FluxTensorRTBackend.plane)
+                self._backends["flux"] = FluxTensorRTBackend(config.ENGINE_DIR,
+                                                             max_resident)
+            # A separate plane rather than a branch inside the FLUX.1 one: FLUX.2
+            # differs in conditioning, latent layout, position ids and engine
+            # inputs, and every one of those fails by rendering a plausible image.
+            if "flux2" in architectures:
+                from flux2_pipelines import Flux2TensorRTBackend
+
+                log.info("FLUX.2 catalog present -- adding the %s plane",
+                         Flux2TensorRTBackend.plane)
+                self._backends["flux2"] = Flux2TensorRTBackend(config.ENGINE_DIR,
+                                                               max_resident)
+
     @property
     def plane(self) -> str:
         return self.backend.plane
@@ -631,7 +729,8 @@ class Registry:
     def run(self, params: GenerationParams, emit: Emit) -> GenerationResult:
         variant = self._by_id[params.variant_id]
         serving = self._serving[variant.id]
-        out = self.backend.generate(variant, serving, params, emit)
+        backend = self._backends.get(serving.architecture, self.backend)
+        out = backend.generate(variant, serving, params, emit)
         return GenerationResult(
             image_url=out.image_url,
             variant_id=variant.id,
@@ -643,6 +742,7 @@ class Registry:
                     denoise=out.denoise_ms,
                     vae_decode=out.vae_ms,
                     total=out.total_ms,
+                    text_encode=out.text_encode_ms or None,
                 ),
                 throughput_steps_per_sec=out.throughput,
                 vram_peak_gb=out.vram_peak_gb,

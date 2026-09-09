@@ -9,11 +9,24 @@ A bundle directory (published to ``s3://.../<engine>/``) contains:
     text_encoder.plan  text_encoder_2.plan  unet.plan  vae_decoder.plan
     tokenizer/  tokenizer_2/  metadata.json
 
-Only the UNet is quantised; the VAE and text encoders stay FP16.
-Precision -> TensorRT builder flags:
-    fp16 -> FP16
-    int8 -> INT8, entropy-calibrated by `_UNetCalibrator` (representative inputs)
-    fp8  -> builds FP16 for now + warns; real FP8 needs ModelOpt Q/DQ at export
+Only the UNet is quantised; the VAE and text encoders stay FP16. Quantisation is
+NVIDIA ModelOpt PTQ (`_quantize_unet_modelopt`) calibrated on real activations
+captured by pipelines/capture_calib.py -- it replaced a fragile
+IInt8EntropyCalibrator2 path that died with an illegal memory access.
+
+Precision -> TensorRT build:
+    fp16 -> weakly typed, FP16 flag.
+    int8 -> weakly typed, INT8 + FP16 flags, scales read from the ONNX Q/DQ nodes.
+            VALIDATED: 1.46x faster than fp16 at -18% VRAM, images correct.
+            Deliberately NOT strongly typed -- that route needs an fp32 LayerNorm
+            rewrite which breaks INT8 fusion and lands ~3x SLOWER than fp16.
+    fp8  -> strongly typed (TRT has no weakly-typed FP8 path), via _fp8_pre_export
+            and _fp8_convert_zp.
+            *** NEVER VALIDATED END TO END. *** No FP8 engine has been built or
+            served from this code. Treat it as a sketch, not a working path, and
+            expect to iterate. See docs/int8-sdxl-tensorrt-notes.md, which also
+            explains why NVIDIA's own quantize.py is the preferred route for new
+            architectures.
 
 GPU-only and heavy. Everything is imported lazily. The engine-build specifics
 (opset, dynamic axes, calibration) follow NVIDIA's SDXL demo conventions but must
@@ -505,7 +518,13 @@ def _UNetCalibrator(cache_path: Path, calib_dir: Optional[Path] = None, num_batc
     return _Calib()
 
 
-def _build_engine(onnx_path: Path, plan_path: Path, precision: str) -> None:
+def _build_engine(onnx_path: Path, plan_path: Path, precision: str, *,
+                  profiles: Optional[dict] = None,
+                  opt_level: Optional[int] = None) -> None:
+    """Build one engine. `profiles` maps input name -> (min, opt, max) shape and
+    replaces the SDXL batch-1/2/2 default; FLUX needs it because its packed latent
+    has a dynamic *sequence* dim, which the default would clamp to 2 tokens.
+    """
     import tensorrt as trt
 
     class _Logger(trt.ILogger):
@@ -548,6 +567,15 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str) -> None:
     cfg = builder.create_builder_config()
     cfg.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 8 << 30)  # 8 GiB
 
+    # Keep the layer-precision and tactic metadata in the plan. Without it
+    # EngineInspector reports names only, and there is no way to answer "how much of
+    # this engine is actually running in the precision on the label" -- which for a
+    # project whose product is a precision-vs-latency comparison is the question.
+    # Costs a little plan size and nothing at runtime.
+    detailed = getattr(trt.ProfilingVerbosity, "DETAILED", None)
+    if detailed is not None:
+        cfg.profiling_verbosity = detailed
+
     def _set(flag_name: str) -> bool:
         # BuilderFlag member names vary slightly across TensorRT versions; resolve
         # by name and skip (with a warning) rather than crash on a missing attr.
@@ -567,10 +595,18 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str) -> None:
         # engine actually faster than the fp16 baseline.
         _set("INT8")
         _set("FP16")
+    elif precision == "bf16":
+        # BF16 only, deliberately without FP16 alongside: FLUX is bf16-native, and
+        # offering both lets TRT silently pick fp16 kernels for it. Whether adding
+        # FP16 is faster is a one-flag experiment, not an assumption to bake in.
+        _set("BF16")
     else:
         _set("FP16")                                # fp16 fallback for unsupported layers
 
-    _add_dynamic_profile(builder, network, cfg, trt)
+    if profiles:
+        _add_explicit_profile(builder, network, cfg, profiles)
+    else:
+        _add_dynamic_profile(builder, network, cfg, trt)
 
     print(f"[build-trt] building {plan_path.name} ({precision}, strongly_typed={strongly_typed}) ...", flush=True)
     serialized = builder.build_serialized_network(network, cfg)
@@ -578,9 +614,33 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str) -> None:
         detail = " | ".join(logger.errors[-6:]) or "no TRT error captured (see [TRT] log above)"
         raise RuntimeError(f"engine build failed for {onnx_path.name}: {detail}")
     # serialized is an IHostMemory (no len); .nbytes is its size, and write_bytes
-    # accepts its buffer view.
-    plan_path.write_bytes(bytes(serialized))
+    # accepts its buffer view -- so take the view. bytes() would copy the whole
+    # plan a second time in host RAM, which is 24 GB wasted on a FLUX.1 transformer
+    # and 64 GB on a 32B one.
+    plan_path.write_bytes(memoryview(serialized))
     print(f"[build-trt] built {plan_path.name} ({serialized.nbytes / 1e6:.0f} MB, {precision})", flush=True)
+
+
+def _add_explicit_profile(builder, network, cfg, profiles: dict) -> None:
+    """Set each input's (min, opt, max) shape from an explicit table.
+
+    The SDXL default below assumes every dynamic dim means CFG batch. FLUX breaks
+    that on both counts: batch is pinned at 1 (it is guidance-distilled, so there is
+    no uncond pass) and the dynamic dim is the packed sequence length, which varies
+    with resolution. Silently clamping that to 2 would build an engine that accepts a
+    two-token image.
+    """
+    profile = builder.create_optimization_profile()
+    for i in range(network.num_inputs):
+        inp = network.get_input(i)
+        if inp.name not in profiles:
+            raise KeyError(
+                f"no shape profile for engine input {inp.name!r}; "
+                f"have {sorted(profiles)}"
+            )
+        lo, opt, hi = profiles[inp.name]
+        profile.set_shape(inp.name, lo, opt, hi)
+    cfg.add_optimization_profile(profile)
 
 
 def _add_dynamic_profile(builder, network, cfg, trt) -> None:
