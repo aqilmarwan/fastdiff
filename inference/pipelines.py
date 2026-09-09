@@ -672,14 +672,26 @@ class Registry:
         # the engine layout, and a simulated FLUX result is still a FLUX result.
         self._backends: dict[str, Backend] = {a: self.backend for a in architectures}
 
-        if "flux" in architectures and isinstance(self.backend, TensorRTBackend):
-            # Imported here rather than at module scope: flux_pipelines imports the
-            # LRU base and the image helpers back out of this module.
-            from flux_pipelines import FluxTensorRTBackend
+        if isinstance(self.backend, TensorRTBackend):
+            # Imported inside the branch rather than at module scope: these modules
+            # import the LRU base and the image helpers back out of this one.
+            if "flux" in architectures:
+                from flux_pipelines import FluxTensorRTBackend
 
-            log.info("FLUX catalog present -- adding the %s plane",
-                     FluxTensorRTBackend.plane)
-            self._backends["flux"] = FluxTensorRTBackend(config.ENGINE_DIR, max_resident)
+                log.info("FLUX catalog present -- adding the %s plane",
+                         FluxTensorRTBackend.plane)
+                self._backends["flux"] = FluxTensorRTBackend(config.ENGINE_DIR,
+                                                             max_resident)
+            # A separate plane rather than a branch inside the FLUX.1 one: FLUX.2
+            # differs in conditioning, latent layout, position ids and engine
+            # inputs, and every one of those fails by rendering a plausible image.
+            if "flux2" in architectures:
+                from flux2_pipelines import Flux2TensorRTBackend
+
+                log.info("FLUX.2 catalog present -- adding the %s plane",
+                         Flux2TensorRTBackend.plane)
+                self._backends["flux2"] = Flux2TensorRTBackend(config.ENGINE_DIR,
+                                                               max_resident)
 
     @property
     def plane(self) -> str:

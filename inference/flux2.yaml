@@ -1,0 +1,45 @@
+# FLUX.2-dev catalog.
+#
+# Its own file because a catalog is one base model, and FLUX.2 is a different
+# architecture from FLUX.1 rather than another precision of it -- different text
+# encoder, different latent layout, different engine inputs. Serve it with
+#   STUDIO_CATALOGS=inference/flux2.yaml
+# or alongside the others in a comma-separated list.
+
+# Picks the serving plane. See inference/pipelines.py's _build_backends.
+architecture: flux2
+
+base_model: black-forest-labs/FLUX.2-dev
+base_label: FLUX.2 [dev]
+
+# A 64.4 GB bf16 transformer plan beside a 48 GB Mistral3 encoder. One resident
+# bundle is the only thing that fits, and only on a 141 GB H200 -- an 80 GB H100
+# cannot hold this plane in any precision.
+max_resident: 1
+
+variants:
+  # NOT YET MEASURED. quality 0 means unmeasured, and the latency and VRAM figures
+  # below are placeholders until score_flux2 has run -- publishing a guess as a
+  # benchmark number is worse than publishing nothing.
+  #
+  # What is already measured: 32.2B parameters, a 64.5 GB ONNX export that peaked
+  # at 65.3 GB of VRAM on an H200, and a 64456 MB transformer plan alongside a
+  # 201 MB VAE decoder. The encoder counts 24.0B / 48.0 GB.
+  #
+  # Unlike schnell, FLUX.2-dev is not step-distilled: it wants 28-50 steps with
+  # guidance around 4, so a single image is seconds rather than half a second.
+  - id: bf16-flux2-dev
+    label: "BF16 - Base"
+    precision: BF16
+    style: Base
+    blurb: "FLUX.2 [dev], the 32B open-weight flagship. Guidance-embedded and not step-distilled -- the baseline an FP8 engine is measured against."
+    licence: "FLUX Non-Commercial"
+    serving:
+      engine: bf16-flux2-dev
+      precision: bf16
+    registry:
+      sizeGB: 64.7
+      vramGB: 0.0
+      stepsPerSec: 0.0
+      quality: 0
+      defaultSteps: 28

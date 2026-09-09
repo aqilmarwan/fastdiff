@@ -107,9 +107,12 @@ text ids have no FLUX.2 equivalent.
     out = torch.stack([output.hidden_states[k] for k in layers], dim=1)   # [B,3,S,5120]
     out.permute(0, 2, 1, 3).reshape(B, S, 3 * 5120)                       # [B,S,15360]
 
-The permute matters: the three layers are interleaved **within each token**, not
-concatenated layer-major. A plain `torch.cat` along the last axis produces the right shape
-and the wrong tensor.
+The stack-permute-reshape is equivalent to `torch.cat([h10, h20, h30], dim=-1)` -- checked,
+not assumed (`pipelines/tests/test_flux2_logic.py`). An earlier version of this note claimed
+a plain `cat` would be wrong; it is not, because permuting `[B,3,S,D]` to `[B,S,3,D]` and
+flattening the last two axes lays each token's three layers out in exactly the order `cat`
+produces. The reference's form is kept anyway, since matching it costs nothing and removes
+the question.
 
 Prompts go through `tokenizer.apply_chat_template` with a `SYSTEM_MESSAGE` and
 `padding="max_length", max_length=512` - not a plain tokenizer call, so the staged encoder

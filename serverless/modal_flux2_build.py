@@ -799,3 +799,162 @@ def stage_encoders_flux2(repo: str = FLUX2_DEV_REPO) -> None:
     engines.commit()
     size = sum(f.stat().st_size for f in dest.rglob("*") if f.is_file())
     print(f"[stage2] staged {dest} ({size / 1e9:.1f} GB)", flush=True)
+
+
+@app.function(image=flux2_build_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache}, timeout=1800)
+def verify_flux2_scheduler(repo: str = FLUX2_DEV_REPO) -> None:
+    """Our scheduler must produce diffusers' sigmas exactly, or the image changes.
+
+    Flux2FlowMatchScheduler reimplements FlowMatchEulerDiscreteScheduler's dynamic
+    shifting so serving does not need diffusers. That reimplementation is written
+    from the reference's formulas, and a wrong one does not raise -- it warps the
+    whole noise schedule and produces a different, still-plausible image. So it is
+    checked against the real scheduler, loaded from the real checkpoint config, at
+    the step counts and resolutions that will actually be served.
+    """
+    import sys
+
+    import numpy as np
+    import torch
+
+    sys.path.insert(0, "/root/inference")
+    from diffusers import FlowMatchEulerDiscreteScheduler
+    from flux2_runtime import Flux2FlowMatchScheduler, compute_empirical_mu
+    from diffusers.pipelines.flux2.pipeline_flux2 import (
+        compute_empirical_mu as ref_mu,
+    )
+
+    ref_sched = FlowMatchEulerDiscreteScheduler.from_pretrained(repo, subfolder="scheduler")
+    print(f"[sched] reference config: shift={ref_sched.config.shift} "
+          f"dynamic={ref_sched.config.use_dynamic_shifting} "
+          f"time_shift_type={getattr(ref_sched.config, 'time_shift_type', None)}",
+          flush=True)
+
+    worst = 0.0
+    for seq_len, steps in ((1024, 4), (1024, 28), (1024, 50), (4096, 28), (4096, 50),
+                           (4096, 4), (16384, 50)):
+        # 1. mu itself
+        mine_mu = compute_empirical_mu(seq_len, steps)
+        theirs_mu = ref_mu(image_seq_len=seq_len, num_steps=steps)
+        assert abs(mine_mu - theirs_mu) < 1e-9, \
+            f"mu mismatch at seq={seq_len} steps={steps}: {mine_mu} vs {theirs_mu}"
+
+        # 2. the sigma schedule, driven exactly as Flux2Pipeline drives it
+        sigmas = np.linspace(1.0, 1 / steps, steps)
+        ref = FlowMatchEulerDiscreteScheduler.from_pretrained(repo, subfolder="scheduler")
+        ref.set_timesteps(sigmas=sigmas, mu=theirs_mu, device="cpu")
+        theirs = ref.sigmas.tolist()
+
+        mine_sched = Flux2FlowMatchScheduler(
+            num_train_timesteps=ref.config.num_train_timesteps,
+            time_shift_type=getattr(ref.config, "time_shift_type", "exponential"))
+        mine_sched.set_timesteps(steps, image_seq_len=seq_len)
+        mine = mine_sched.sigmas
+
+        assert len(mine) == len(theirs), \
+            f"length {len(mine)} vs {len(theirs)} at seq={seq_len} steps={steps}"
+        err = max(abs(a - b) for a, b in zip(mine, theirs))
+        worst = max(worst, err)
+        print(f"[sched] seq={seq_len:5d} steps={steps:3d} mu={mine_mu:.4f} "
+              f"max|dsigma|={err:.3e}  first={mine[0]:.4f} last={mine[-2]:.4f}",
+              flush=True)
+        assert err < 1e-6, (
+            f"sigma mismatch {err:.3e} at seq={seq_len} steps={steps}\n"
+            f"  ours   {[round(x, 5) for x in mine[:6]]}\n"
+            f"  theirs {[round(x, 5) for x in theirs[:6]]}")
+
+        # 3. the timesteps the transformer is actually fed
+        mine_t = mine_sched.set_timesteps(steps, image_seq_len=seq_len)
+        t_err = max(abs(a - b) for a, b in zip(mine_t, ref.timesteps.tolist()))
+        assert t_err < 1e-3, f"timestep mismatch {t_err} at seq={seq_len} steps={steps}"
+
+    print(f"\n[sched] OK our scheduler matches diffusers exactly "
+          f"(worst sigma error {worst:.2e}) across every seq/step pair tested",
+          flush=True)
+
+    # And the velocity step, against a hand-computed flow-match update.
+    sched = Flux2FlowMatchScheduler()
+    sched.set_timesteps(4, image_seq_len=1024)
+    x = torch.randn(1, 8, 4)
+    v = torch.randn(1, 8, 4)
+    got = sched.step(v, 0, x)
+    want = x + (sched.sigmas[1] - sched.sigmas[0]) * v
+    assert torch.allclose(got, want, atol=1e-6)
+    print("[sched] OK the velocity update is the closed-form flow-match step", flush=True)
+
+
+@app.function(image=flux2_build_image, gpu="H200", secrets=[HF_SECRET],
+              volumes={"/engines": engines, "/cache/hf": hf_cache},
+              memory=120_000, timeout=5400)
+def generate_flux2(variant: str = "bf16-flux2-dev", prompt: str = "", steps: int = 28,
+                   height: int = 512, width: int = 512, seed: int = 1234,
+                   guidance: float = 4.0, n: int = 2) -> None:
+    """Generate through the real serving backend and write the images out.
+
+    Driven through Flux2TensorRTBackend rather than a separate loop, so what is
+    verified here is the code that will serve. And the images are written to the
+    volume, not merely checked for finiteness: on the FLUX.1 bring-up, finite
+    latents and a plausible-looking metric both held while the image was wrong.
+    """
+    import pathlib
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/inference")
+    sys.path.insert(0, "/root/pipelines")
+
+    import base64
+    import io
+
+    from flux2_pipelines import Flux2TensorRTBackend
+    from PIL import Image
+    from pipelines import Serving
+    from schemas import GenerationParams, Variant
+
+    prompts = [p for p in (prompt,) if p] or [
+        "a lighthouse at dusk, dramatic sky",
+        "portrait of an elderly fisherman, weathered face, natural light",
+        "a red fox in a snowy forest, wildlife photography",
+    ][:n]
+
+    backend = Flux2TensorRTBackend(pathlib.Path("/engines"), max_resident=1)
+    v = Variant(id=variant, label=variant, precision="BF16", style="Base",
+                base="FLUX.2 [dev]", sizeGB=0.0, vramGB=0.0, stepsPerSec=0.0,
+                quality=0, defaultSteps=steps, blurb="bring-up",
+                licence="FLUX Non-Commercial")
+    serving = Serving(engine=variant, precision="bf16", architecture="flux2")
+
+    outdir = pathlib.Path("/engines/_flux2-samples") / f"{width}x{height}"
+    outdir.mkdir(parents=True, exist_ok=True)
+
+    for i, p in enumerate(prompts):
+        params = GenerationParams(prompt=p, variant_id=variant, steps=steps,
+                                  seed=seed + i, width=width, height=height,
+                                  guidance=guidance)
+        t0 = time.perf_counter()
+        out = backend.generate(v, serving, params, lambda e: None)
+        wall = time.perf_counter() - t0
+
+        raw = base64.b64decode(out.image_url.split(",", 1)[1])
+        img = Image.open(io.BytesIO(raw)).convert("RGB")
+        name = f"{variant}-{i:02d}.png"
+        img.save(outdir / name)
+
+        arr = torch.frombuffer(bytearray(img.tobytes()), dtype=torch.uint8).float()
+        print(f"[gen2] {name}: {wall:.1f}s wall | cold {out.cold_load_ms} ms | "
+              f"encode {out.text_encode_ms} ms | denoise {out.denoise_ms} ms | "
+              f"vae {out.vae_ms} ms | {out.throughput} steps/s | "
+              f"peak {out.vram_peak_gb:.1f} GB", flush=True)
+        # A uniformly grey or black image is the classic silent failure; say so here
+        # rather than letting a viewer discover it.
+        print(f"[gen2]   pixels mean {arr.mean():.1f} std {arr.std():.1f} "
+              f"min {arr.min():.0f} max {arr.max():.0f}", flush=True)
+        if arr.std() < 5:
+            print("[gen2]   WARNING: near-uniform image -- this is a failure, "
+                  "not a picture", flush=True)
+        engines.commit()
+
+    print(f"\n[gen2] wrote {len(prompts)} images to {outdir}", flush=True)
