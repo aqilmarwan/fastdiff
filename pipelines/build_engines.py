@@ -519,7 +519,8 @@ def _UNetCalibrator(cache_path: Path, calib_dir: Optional[Path] = None, num_batc
 
 
 def _build_engine(onnx_path: Path, plan_path: Path, precision: str, *,
-                  profiles: Optional[dict] = None) -> None:
+                  profiles: Optional[dict] = None,
+                  opt_level: Optional[int] = None) -> None:
     """Build one engine. `profiles` maps input name -> (min, opt, max) shape and
     replaces the SDXL batch-1/2/2 default; FLUX needs it because its packed latent
     has a dynamic *sequence* dim, which the default would clamp to 2 tokens.

@@ -451,7 +451,8 @@ def export_flux_onnx(precision: str = "bf16", height: int = 512, width: int = 51
               volumes={"/engines": engines, "/cache/hf": hf_cache, "/onnx": onnx_cache},
               timeout=10800)
 def build_flux_engine(engine: str = "bf16-schnell", precision: str = "bf16",
-                      height: int = 512, width: int = 512, repo: str = SCHNELL) -> None:
+                      height: int = 512, width: int = 512, repo: str = SCHNELL,
+                      opt_level: int = -1) -> None:
     """Build the TensorRT plans from a previously exported ONNX, on the serving GPU.
 
     Must run on the same GPU architecture that serves, since plans are SM-specific.
@@ -495,7 +496,8 @@ def build_flux_engine(engine: str = "bf16-schnell", precision: str = "bf16",
                   profiles=vae_profiles(latent_hw))
     print("[flux] vae_decoder.plan built", flush=True)
     _build_engine(onnx_dir / "transformer.onnx", bundle / "transformer.plan", precision,
-                  profiles=transformer_profiles(txt_len, joint_dim, pooled_dim, seq_len=seq))
+                  profiles=transformer_profiles(txt_len, joint_dim, pooled_dim, seq_len=seq),
+                  opt_level=None if opt_level < 0 else opt_level)
     print("[flux] transformer.plan built", flush=True)
 
     write_metadata(bundle, engine=engine, precision=precision, base_model=repo,
