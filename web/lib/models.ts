@@ -80,7 +80,10 @@ export function isBenchmarked(metrics?: { stepsPerSec: number }): boolean {
  * renders a plain "not benchmarked yet" instead of tags.
  */
 export type GalleryModel = {
+  /** The engine id. Used for links, plates and the API -- never displayed. */
   id: string;
+  /** What the card shows, e.g. "flux2-dev". See galleryModels(). */
+  displayId: string;
   label: string;
   precision: string;
   blurb: string;
@@ -108,6 +111,7 @@ export function toGallery(variant: {
 }): GalleryModel {
   return {
     id: variant.id,
+    displayId: variant.id,
     label: variant.label,
     precision: variant.precision,
     blurb: variant.blurb,
@@ -136,3 +140,81 @@ export function toGallery(variant: {
  * not a re-quantisation of what is here.
  */
 export const ANNOUNCED: GalleryModel[] = [];
+
+
+/**
+ * The lineup, as a catalogue of products rather than a list of engines.
+ *
+ * Two rules, both about the difference between what we build and what we sell.
+ *
+ * Base-precision engines are archived. FP16 for SDXL and BF16 for FLUX are the
+ * references every quantised engine is measured *against* -- they exist so the
+ * numbers on the other cards mean something. Advertising them alongside is like
+ * shelving the control group: they are slower and heavier by construction, and
+ * a visitor comparing cards has no way to know that is the point.
+ *
+ * Names drop the precision prefix, so an engine called fp8-flux2-dev is sold as
+ * flux2-dev -- unless its family ships more than one quantisation, in which case
+ * the precision comes back as a suffix because it is the only thing separating
+ * two otherwise identical products. SDXL currently ships int8 and fp8 of its
+ * base, so those read sdxl-base-int8 and sdxl-base-fp8; FLUX ships one each, so
+ * they are simply schnell and flux2-dev.
+ *
+ * The engine id is untouched underneath: links, plates and the API all still use
+ * it, because it is what the GPU actually answers to.
+ */
+const REFERENCE_PRECISIONS = new Set(["FP16", "BF16"]);
+
+/**
+ * "SDXL 1.0" -> "sdxl". A release version is not part of a product name.
+ *
+ * Only a whitespace-delimited numeric token is dropped, which is what a version
+ * looks like. Digits bound into the name survive, so "FLUX.2" stays flux2
+ * rather than becoming flux -- the 2 is the model, not the release.
+ */
+function familySlug(baseLabel: string): string {
+  return baseLabel
+    .toLowerCase()
+    .replace(/\s+\d+(\.\d+)*\b/g, "")
+    .replace(/[[\]]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/**
+ * Strip the leading precision from an engine id: fp8-flux2-dev -> flux2-dev.
+ * A bare "base" or "lora" is not a product name, so those take the family's.
+ */
+function productName(variant: { id: string; base: string; style: string }): string {
+  const stem = variant.id.replace(/^(bf16|fp16|int8|fp8)-/, "");
+  const family = familySlug(variant.base);
+  if (stem === "base" || stem === "lora") return `${family}-${stem}`;
+  return stem;
+}
+
+export function galleryModels(variants: InferenceVariantLike[]): GalleryModel[] {
+  const advertised = variants.filter((v) => !REFERENCE_PRECISIONS.has(v.precision));
+
+  // A family shipping more than one quantisation needs the precision back, or
+  // two different products would carry the same name.
+  const perFamily = new Map<string, number>();
+  for (const v of advertised) {
+    const family = familySlug(v.base);
+    perFamily.set(family, (perFamily.get(family) ?? 0) + 1);
+  }
+
+  return advertised.map((v) => {
+    const name = productName(v);
+    const ambiguous = (perFamily.get(familySlug(v.base)) ?? 0) > 1;
+    return {
+      ...toGallery(v),
+      displayId: ambiguous ? `${name}-${v.precision.toLowerCase()}` : name,
+    };
+  });
+}
+
+type InferenceVariantLike = Parameters<typeof toGallery>[0] & {
+  base: string;
+  style: string;
+  precision: string;
+};

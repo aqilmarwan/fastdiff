@@ -109,7 +109,7 @@ export function ModelCard({
       <div className="flex flex-1 flex-col p-4">
         <p className="truncate text-sm">
           <span className="text-faint">fastdiff/</span>
-          <span className="font-medium text-fg">{model.id}</span>
+          <span className="font-medium text-fg">{model.displayId}</span>
         </p>
 
         <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted">{model.blurb}</p>

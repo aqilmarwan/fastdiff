@@ -114,7 +114,10 @@ await section("models are public, and lead through sign-in", async () => {
   // tile shows fabricated tags, the card is lying about a benchmark nobody ran.
   // FLUX is served now, from its own backend on its own TensorRT version.
   // Asserting it here is what proves the two catalogs are actually merged.
-  check("flux is listed alongside sdxl", body.includes("bf16-schnell"));
+  // FLUX is served from its own backend on its own TensorRT version, so seeing
+  // it beside SDXL is what proves the catalogs are actually merged. Asserted on
+  // the product name, because that is what a visitor reads.
+  check("flux is listed alongside sdxl", body.includes("flux2-dev"));
   // Every tile must have artwork. A missing plate is a 404 inside an <img>,
   // which renders as a broken icon and is otherwise completely silent.
   const plates = [...home.body.matchAll(/\/models\/([a-z0-9-]+)\.png/g)].map((m) => m[1]);
@@ -123,9 +126,12 @@ await section("models are public, and lead through sign-in", async () => {
     if ((await get(`/models/${id}.png`)).status !== 200) missing.push(id);
   }
   check("every tile has its plate", missing.length === 0, missing.join(", "));
-  check("landing lists every engine, backend up or not",
-        ["fp16-base", "int8-base", "fp8-base", "fp16-lora", "fp8-lora"]
-          .every((id) => body.includes(id)));
+  // Only quantised engines are advertised; the FP16/BF16 references are
+  // archived because they exist to be measured against, not to be sold.
+  check("advertises the quantised engines",
+        ["sdxl-base-int8", "sdxl-base-fp8", "flux2-dev"].every((id) => body.includes(id)));
+  check("archives the reference builds",
+        !/fastdiff\/(fp16|bf16)-/.test(body));
 });
 
 await section("keyboard users can skip the header", async () => {

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { ModelCard } from "@/components/models/ModelCard";
 import { ErrorState, PageHeader } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
-import { ANNOUNCED, servable, toGallery } from "@/lib/models";
+import { ANNOUNCED, galleryModels, servable } from "@/lib/models";
 
 export const metadata: Metadata = { title: "Models · fastdiff console" };
 
@@ -31,16 +31,20 @@ export default async function ModelsPage() {
     const ready = Number(servable(b)) - Number(servable(a));
     return ready !== 0 ? ready : b.stepsPerSec - a.stepsPerSec;
   });
-  const ready = sorted.filter(servable).length;
+  // Count what the page actually shows: the quantised engines. The reference
+  // FP16/BF16 builds are archived, so including them would report a total
+  // nobody can see.
+  const shown = galleryModels(sorted);
+  const ready = shown.filter(servable).length;
 
   return (
     <>
       <PageHeader
         title="Models"
-        description={`${ready} of ${catalog.length} engines are ready to serve. Every one is SDXL at 1024×1024; they differ in the precision the weights are quantised to.`}
+        description={`${ready} of ${shown.length} quantised engines are ready to serve. The FP16 and BF16 reference builds are archived: they exist to measure these against, not to serve.`}
       />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {[...sorted.map(toGallery), ...ANNOUNCED].map((model) => (
+        {[...shown, ...ANNOUNCED].map((model) => (
           <ModelCard
             key={model.id}
             model={model}

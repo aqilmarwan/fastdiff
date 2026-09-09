@@ -7,7 +7,7 @@ import { Container } from "@/components/site/Container";
 import { LinkButton, TextLink } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
 import { FALLBACK_VARIANTS } from "@/lib/catalog";
-import { ANNOUNCED, toGallery } from "@/lib/models";
+import { ANNOUNCED, galleryModels } from "@/lib/models";
 
 export const metadata: Metadata = {
   title: "fastdiff — SDXL image generation API with measured metrics",
@@ -157,7 +157,7 @@ export default async function LandingPage() {
               the top of the grid should be the end of the curve people came for. */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[
-              ...[...catalog].sort((a, b) => b.stepsPerSec - a.stepsPerSec).map(toGallery),
+              ...galleryModels([...catalog].sort((a, b) => b.stepsPerSec - a.stepsPerSec)),
               // Announced models come last: what you can run today should be
               // what you see first.
               ...ANNOUNCED,
