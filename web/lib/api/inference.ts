@@ -32,7 +32,7 @@ const CATALOG_TIMEOUT_MS = 10_000;
  * model family lands. INFERENCE_URL and FLUX_INFERENCE_URL are still read so
  * existing deployments keep working unchanged.
  */
-function backends(): string[] {
+export function backends(): string[] {
   const raw = [
     ...(process.env.INFERENCE_URLS ?? "").split(","),
     process.env.INFERENCE_URL,

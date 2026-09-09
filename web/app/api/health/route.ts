@@ -8,6 +8,7 @@
  */
 
 import { publicRoute, ok } from "@/lib/api/handler";
+import { backends } from "@/lib/api/inference";
 import { db } from "@/lib/db";
 import { sql } from "drizzle-orm";
 
@@ -23,14 +24,23 @@ async function reachable(check: () => Promise<unknown>): Promise<"ok" | "down"> 
 export const GET = publicRoute("/health", async () => {
   const [database, inference] = await Promise.all([
     reachable(() => db.execute(sql`select 1`)),
+    // Any backend answering counts as up. This reads the same list the client
+    // routes on rather than one env var: it used to probe INFERENCE_URL
+    // directly, so the moment the backends moved to a list it reported "down"
+    // against a GPU that was serving traffic perfectly well.
     reachable(async () => {
-      const url = process.env.INFERENCE_URL;
-      if (!url) throw new Error("unconfigured");
-      const response = await fetch(`${url.replace(/\/$/, "")}/healthz`, {
-        signal: AbortSignal.timeout(3000),
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(String(response.status));
+      const urls = backends();
+      if (urls.length === 0) throw new Error("unconfigured");
+      const probes = await Promise.allSettled(
+        urls.map(async (url) => {
+          const response = await fetch(`${url}/healthz`, {
+            signal: AbortSignal.timeout(3000),
+            cache: "no-store",
+          });
+          if (!response.ok) throw new Error(String(response.status));
+        }),
+      );
+      if (!probes.some((p) => p.status === "fulfilled")) throw new Error("all down");
     }),
   ]);
 
