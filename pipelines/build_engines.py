@@ -614,8 +614,10 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str, *,
         detail = " | ".join(logger.errors[-6:]) or "no TRT error captured (see [TRT] log above)"
         raise RuntimeError(f"engine build failed for {onnx_path.name}: {detail}")
     # serialized is an IHostMemory (no len); .nbytes is its size, and write_bytes
-    # accepts its buffer view.
-    plan_path.write_bytes(bytes(serialized))
+    # accepts its buffer view -- so take the view. bytes() would copy the whole
+    # plan a second time in host RAM, which is 24 GB wasted on a FLUX.1 transformer
+    # and 64 GB on a 32B one.
+    plan_path.write_bytes(memoryview(serialized))
     print(f"[build-trt] built {plan_path.name} ({serialized.nbytes / 1e6:.0f} MB, {precision})", flush=True)
 
 
