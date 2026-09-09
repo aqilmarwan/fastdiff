@@ -236,3 +236,51 @@ Note the FP8 ratio: FLUX.1 measured 19.5/23.8 = **0.82**, not the 0.5 a naive
 only 11.7% of tensors ended up FP8. FLUX.2 should do better - its keep-list is cheap
 because modulation is shared - but 0.82 is the only ratio this toolchain has produced, so
 it is what the table budgets.
+
+
+## Measured: FP8 wins on Hopper, where it lost on Ada
+
+512x512, 28 steps, guidance 4.0, H200, warm, 6 prompts, through the real serving
+backend:
+
+| variant | CLIP | pixel delta | denoise | steps/s | peak VRAM | plan |
+|---|---|---|---|---|---|---|
+| bf16 | 33.74 | 0.00 | 4313 ms | 6.49 | 107.6 GB | 64.5 GB |
+| fp8 | 33.80 | 6.87 | **3185 ms** | **8.79** | **79.1 GB** | **33.0 GB** |
+
+**This is the opposite of the FLUX.1 result**, where FP8 on an L40S was 1.4x slower at
+512x512 and 1.93x slower at 1024x1024, for 4% less VRAM. Here it is 1.35x faster for 26%
+less VRAM at the same CLIP score. Two things changed at once and the experiment does not
+separate them:
+
+* **Hopper vs Ada.** H200 has real FP8 tensor-core kernels; Ada's FP8 support is weak for
+  these shapes, which is what the FLUX.1 investigation ruled the other explanations out to
+  arrive at.
+* **A cheaper keep-list.** FLUX.2 shares modulation across blocks, so holding it in high
+  precision costs almost nothing. The plan shrinks to **0.51** of bf16, where FLUX.1's only
+  reached 0.82 because its per-block `norm1.linear` is `d -> 6d` in every one of 57 blocks.
+
+Genuinely FP8, checked rather than labelled: 480 FP8 tensors of 4506 descriptors (10.7%)
+via the TensorRT inspector.
+
+Two honest caveats. Both variants score `quality: 100` because CLIP cannot separate them,
+and the scoring prompts are the ones FP8 calibrated on, which flatters it - the 6.87 mean
+pixel delta is the real measure of what moved. And FP8's 79.1 GB peak is within a gigabyte
+of an 80 GB H100, which makes H100 plausible but is far too close to claim without
+measuring it there.
+
+## A build-order hazard worth knowing
+
+The first FP8 build failed with `INT8 mode and FP8 mode aren't allowed to be enabled
+together` - an error that names no layer, on a network the parser reports as 465 FP8
+tensors and **zero** INT8 ones, from an ONNX with FLOAT scales and E4M3 zero-points
+throughout and no INT8 cast or initializer anywhere.
+
+The cause was the neighbouring build. `build_flux2_engine` built the weakly-typed bf16 VAE
+first, in the same process, and that leaves state which breaks the strongly-typed FP8 build
+after it. The identical network built cleanly on its own in `diag_flux2_parse`.
+
+Strongly-typed plans are therefore built first, and `build_flux2_engine --only <plan>`
+builds them one at a time when that is not enough. Finding it took asking the *parser* what
+it saw rather than re-reading the graph - the same move that separated "the plan is bad"
+from "something is feeding it badly" when serving faulted.

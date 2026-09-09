@@ -18,36 +18,59 @@ base_label: FLUX.2 [dev]
 max_resident: 1
 
 variants:
-  # MEASURED on an H200 at 512x512, 28 steps, guidance 4.0, warm:
-  #   cold load 127 s | text encode 46 ms | denoise 4361 ms (6.4 steps/s)
-  #   VAE 14 ms | peak VRAM 107.0 GB | 64.5 GB transformer plan + 201 MB VAE
-  # Images verified by looking at them, not by checking the latents were finite.
+  # MEASURED on an H200 at 512x512, 28 steps, guidance 4.0, warm, over 6 prompts:
   #
-  # `quality` is still 0, which means unmeasured rather than bad - there is no FP8
-  # engine yet to measure it against, and a bf16 baseline scored against itself is
-  # not a number worth publishing.
+  #   variant   CLIP    quality  pixel d  denoise   steps/s   VRAM      plan
+  #   bf16      33.74   100      0.00     4313 ms   6.49      107.6 GB  64.5 GB
+  #   fp8       33.80   100      6.87     3185 ms   8.79       79.1 GB  33.0 GB
   #
-  # 107 GB of peak VRAM is the headline operational fact: a 64.4 GB transformer
-  # plan beside a 48 GB Mistral3 encoder does not fit an 80 GB H100 in any
-  # precision, so this plane requires a 141 GB H200. FP8 would take the plan to
-  # roughly 53 GB on FLUX.1's measured 0.82 ratio, which still does not fit H100
-  # with the encoder resident.
+  # Images were looked at, not just scored. FP8 was verified genuinely FP8 with the
+  # TensorRT inspector -- 480 FP8 tensors of 4506 descriptors -- rather than trusted
+  # from the label, because on FLUX.1 an "FP8" engine was silently INT8 for a whole
+  # build cycle.
   #
-  # Unlike schnell this model is not step-distilled: 28 steps at guidance 4, so a
-  # single image is seconds rather than half a second. The two are not comparable
-  # on latency and the catalog should not imply they are.
+  # THE RESULT IS THE OPPOSITE OF FLUX.1's, and that is the interesting part. On an
+  # L40S, FP8 made schnell 1.4-1.9x SLOWER for 4% less VRAM. Here it is 1.35x
+  # FASTER for 26% less VRAM at equal CLIP. Two things changed together: Hopper has
+  # real FP8 tensor-core kernels where Ada's are weak for these shapes, and FLUX.2
+  # shares its modulation across blocks so the high-precision keep-list costs almost
+  # nothing -- the plan shrinks to 0.51 of bf16 where FLUX.1's only reached 0.82.
+  #
+  # Caveat on `quality`: both variants score 100 because CLIP cannot separate them,
+  # and the scoring prompts are the same ones FP8 calibrated on, which flatters it.
+  # The 6.87 mean pixel delta is the honest measure of what quantisation moved.
+  #
+  # bf16 needs a 141 GB H200. FP8's 79.1 GB peak is within a gigabyte of an 80 GB
+  # H100's capacity -- plausible there, but close enough that it must be measured on
+  # the card before it is claimed.
   - id: bf16-flux2-dev
     label: "BF16 - Base"
     precision: BF16
     style: Base
-    blurb: "FLUX.2 [dev], the 32B open-weight flagship. Guidance-embedded and not step-distilled -- the baseline an FP8 engine is measured against."
+    blurb: "FLUX.2 [dev], the 32B open-weight flagship. Guidance-embedded and not step-distilled -- the baseline the FP8 engine is measured against."
     licence: "FLUX Non-Commercial"
     serving:
       engine: bf16-flux2-dev
       precision: bf16
     registry:
       sizeGB: 64.7
-      vramGB: 107.0
-      stepsPerSec: 6.4
-      quality: 0
+      vramGB: 107.6
+      stepsPerSec: 6.5
+      quality: 100
+      defaultSteps: 28
+
+  - id: fp8-flux2-dev
+    label: "FP8 - Base"
+    precision: FP8
+    style: Base
+    blurb: "FLUX.2 [dev] quantised to FP8 on Hopper tensor cores. Half the plan, a quarter less VRAM, and 1.35x faster than bf16 at the same CLIP score."
+    licence: "FLUX Non-Commercial"
+    serving:
+      engine: fp8-flux2-dev
+      precision: fp8
+    registry:
+      sizeGB: 33.2
+      vramGB: 79.1
+      stepsPerSec: 8.8
+      quality: 100
       defaultSteps: 28
