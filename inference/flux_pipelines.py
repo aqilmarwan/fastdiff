@@ -112,6 +112,30 @@ class FluxTensorRTBackend(_ResidentBundles):
     def _cfg(self, bundle: _FluxBundle, key: str):
         return bundle.meta.get(key, self.DEFAULTS[key])
 
+    @staticmethod
+    def _check_resolution(bundle: _FluxBundle, variant: Variant,
+                          params: GenerationParams) -> None:
+        """Reject a size the engine was not built for, in words.
+
+        FLUX packs latents into a token sequence, so the image size *is* the
+        transformer's sequence length -- 1024 tokens at 512x512, 4096 at 1024x1024
+        -- and TensorRT bakes that in: `transformer_profiles` is deliberately
+        static because the dynamic sequence axis was silently collapsed by the
+        builder. Without this check a mismatched request surfaces as a shape error
+        from inside `set_input_shape`, naming neither the engine's resolution nor
+        the request's.
+        """
+        want_h = bundle.meta.get("resolution")
+        want_w = bundle.meta.get("width", want_h)
+        if want_h is None:
+            return          # bundle predates the key; let TRT speak
+        if (params.height, params.width) != (want_h, want_w):
+            raise ValueError(
+                f"{variant.id} is a {want_w}x{want_h} engine; got a request for "
+                f"{params.width}x{params.height}. FLUX engines are built per "
+                f"resolution -- pick a variant built for this size."
+            )
+
     def _load_bundle(self, serving: Serving) -> _FluxBundle:
         import json
 
@@ -201,6 +225,7 @@ class FluxTensorRTBackend(_ResidentBundles):
             "cold": cold_before,
         })
         bundle, cold, cold_ms = self._ensure_loaded(variant, serving)
+        self._check_resolution(bundle, variant, params)
 
         reset_peak_vram()
         gen = torch.Generator(device="cuda").manual_seed(int(params.seed))

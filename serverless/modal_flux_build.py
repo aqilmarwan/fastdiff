@@ -56,6 +56,11 @@ flux_build_image = (
         # exactly what docs/int8-sdxl-tensorrt-notes.md warns against.
         "nvidia-modelopt[torch]>=0.23,<0.31",
         "pulp",
+        # For quality scoring: the score is computed by driving the real serving
+        # backend, so the build image needs what inference/ imports.
+        "pydantic>=2.7",
+        "pyyaml>=6.0",
+        "pillow>=10.3",
         extra_index_url="https://download.pytorch.org/whl/cu124",
     )
     .env({
@@ -66,6 +71,10 @@ flux_build_image = (
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
     })
     .add_local_dir("pipelines", "/root/pipelines", copy=True)
+    # Mounted so scoring runs the actual FluxTensorRTBackend rather than a
+    # reimplementation of the denoise loop -- a quality number from a parallel
+    # implementation measures the wrong thing.
+    .add_local_dir("inference", "/root/inference", copy=True)
 )
 
 HF_SECRET = modal.Secret.from_name("huggingface-secret")
@@ -932,3 +941,114 @@ def probe_qdq() -> None:
                         extra += (f" <- init dtype={DT.get(inits[pin].data_type)} "
                                   f"dims={list(inits[pin].dims)}")
             print(f"[probe]   {label:11s} {name}  [{src}]{extra}", flush=True)
+
+
+SCORE_PROMPTS = [
+    "a lighthouse at dusk, dramatic sky",
+    "portrait of an elderly fisherman, weathered face, natural light",
+    "a bustling tokyo street at night, neon signs, rain reflections",
+    "a red fox in a snowy forest, wildlife photography",
+    "an oil painting of a sunflower field, impressionist style",
+    "a futuristic humanoid robot in a laboratory, highly detailed",
+    "a plate of colourful macarons on white marble",
+    "a mountain peak at sunrise, alpine glow, dramatic clouds",
+]
+
+
+@app.function(image=flux_build_image, gpu="L40S", secrets=[HF_SECRET],
+              volumes={"/engines": engines, "/cache/hf": hf_cache}, timeout=5400)
+def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
+               height: int = 512, width: int = 512, seed: int = 1234) -> None:
+    """Score each variant's quality against the first one as reference.
+
+    Two numbers, because they answer different questions:
+
+      CLIP score  -- does the image still match the prompt. Absolute, comparable to
+                     the SDXL variants since it reuses build_flow's metric verbatim.
+      pixel delta -- how far the quantised image drifted from the baseline's. A
+                     variant can hold its CLIP score while producing a visibly
+                     different picture, and for a precision comparison that drift is
+                     the thing being traded away.
+
+    Generation goes through the real FluxTensorRTBackend, so this measures the
+    served path rather than a parallel implementation of it.
+    """
+    import base64
+    import io
+    import pathlib
+    import statistics
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/inference")
+    sys.path.insert(0, "/root/pipelines")
+
+    from flux_pipelines import FluxTensorRTBackend
+    from PIL import Image
+    from pipelines import Serving
+    from schemas import GenerationParams, Variant
+    from transformers import CLIPModel, CLIPProcessor
+
+    ids = [v.strip() for v in variants.split(",") if v.strip()]
+    backend = FluxTensorRTBackend(pathlib.Path("/engines"), max_resident=1)
+
+    clip = CLIPModel.from_pretrained("openai/clip-vit-base-patch32").to("cuda").eval()
+    proc = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
+
+    def clip_sim(img, prompt):
+        inputs = proc(text=[prompt], images=img, return_tensors="pt",
+                      padding=True, truncation=True).to("cuda")
+        with torch.no_grad():
+            out = clip(**inputs)
+        ie = out.image_embeds / out.image_embeds.norm(dim=-1, keepdim=True)
+        te = out.text_embeds / out.text_embeds.norm(dim=-1, keepdim=True)
+        return float((ie * te).sum(dim=-1).item())
+
+    results, reference = {}, None
+    for vid in ids:
+        prec = "FP8" if vid.startswith("fp8") else "BF16"
+        variant = Variant(id=vid, label=vid, precision=prec, style="Base",
+                          base="FLUX.1 [schnell]", sizeGB=0.0, vramGB=0.0,
+                          stepsPerSec=0.0, quality=0, defaultSteps=steps,
+                          blurb="scoring", licence="Apache-2.0")
+        serving = Serving(engine=vid, precision=prec.lower(), architecture="flux")
+
+        sims, images, denoise = [], [], []
+        for i, prompt in enumerate(SCORE_PROMPTS):
+            params = GenerationParams(prompt=prompt, variant_id=vid, steps=steps,
+                                      seed=seed + i, width=width, height=height)
+            out = backend.generate(variant, serving, params, lambda e: None)
+            raw = base64.b64decode(out.image_url.split(",", 1)[1])
+            img = Image.open(io.BytesIO(raw)).convert("RGB")
+            images.append(img)
+            sims.append(clip_sim(img, prompt))
+            denoise.append(out.denoise_ms)
+            print(f"[score] {vid} {i + 1}/{len(SCORE_PROMPTS)} clip={sims[-1]:.4f}", flush=True)
+
+        entry = {"clip": 100.0 * statistics.mean(sims),
+                 "denoise_ms": statistics.median(denoise), "images": images}
+        if reference is None:
+            reference = entry
+            entry["pixel_delta"] = 0.0
+        else:
+            import numpy as np
+            deltas = [float(np.abs(np.asarray(a, dtype=np.float32)
+                                   - np.asarray(b, dtype=np.float32)).mean())
+                      for a, b in zip(entry["images"], reference["images"])]
+            entry["pixel_delta"] = statistics.mean(deltas)
+        results[vid] = entry
+        backend._cache.clear()          # one ~20 GB bundle resident at a time
+        backend._free()
+        torch.cuda.empty_cache()
+
+    ref_clip = results[ids[0]]["clip"]
+    print(f"\n[score] {len(SCORE_PROMPTS)} prompts at {width}x{height}, {steps} steps", flush=True)
+    print(f"[score] {'variant':16s} {'CLIP':>7s} {'vs ref':>8s} {'pixelΔ':>8s} {'denoise':>9s}", flush=True)
+    for vid in ids:
+        r = results[vid]
+        rel = 100.0 * r["clip"] / ref_clip if ref_clip else 0.0
+        print(f"[score] {vid:16s} {r['clip']:7.2f} {rel:7.1f}% {r['pixel_delta']:8.2f} "
+              f"{r['denoise_ms']:8.0f}ms", flush=True)
+    print("[score] pixel delta is mean |Δ| per channel on 0-255; CLIP is the same "
+          "metric build_flow uses for SDXL, so the numbers are comparable.", flush=True)

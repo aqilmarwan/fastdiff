@@ -18,12 +18,16 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "inference"))
 
-from flux_pipelines import denoise  # noqa: E402 - needs the sys.path insert above
+from flux_pipelines import (  # noqa: E402 - needs the sys.path insert above
+    FluxTensorRTBackend,
+    denoise,
+)
 from flux_runtime import (  # noqa: E402
     FLUX_VAE_SCALE,
     FLUX_VAE_SHIFT,
@@ -144,6 +148,34 @@ def test_vae_input_undoes_both_scale_and_shift():
           f"(shift moves the mean by {float((vae_in - scale_only).mean()):.4f})")
 
 
+def test_resolution_mismatch_names_both_sizes():
+    """A wrong size must fail in words, not inside TensorRT's shape setter."""
+    bundle = SimpleNamespace(meta={"resolution": 1024, "width": 1024})
+    variant = SimpleNamespace(id="bf16-schnell-1024")
+    params = SimpleNamespace(height=512, width=512)
+
+    try:
+        FluxTensorRTBackend._check_resolution(bundle, variant, params)
+    except ValueError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("FAIL: a 512x512 request against a 1024 engine was accepted")
+
+    assert "1024x1024" in message and "512x512" in message, \
+        f"FAIL: the error names neither size clearly: {message}"
+    print(f"[res]  OK mismatch rejected in words: {message}")
+
+
+def test_resolution_match_passes_and_legacy_bundle_is_allowed():
+    params = SimpleNamespace(height=1024, width=1024)
+    variant = SimpleNamespace(id="bf16-schnell-1024")
+    FluxTensorRTBackend._check_resolution(
+        SimpleNamespace(meta={"resolution": 1024, "width": 1024}), variant, params)
+    # A bundle built before the key existed must not become unservable.
+    FluxTensorRTBackend._check_resolution(SimpleNamespace(meta={}), variant, params)
+    print("[res]  OK matching size passes, and a bundle without the key still serves")
+
+
 if __name__ == "__main__":
     torch.manual_seed(0)
     test_transformer_receives_the_engine_binding_names()
@@ -151,4 +183,6 @@ if __name__ == "__main__":
     test_loop_steps_once_per_timestep_and_preserves_shape()
     test_loop_applies_the_velocity_update_the_scheduler_defines()
     test_vae_input_undoes_both_scale_and_shift()
+    test_resolution_mismatch_names_both_sizes()
+    test_resolution_match_passes_and_legacy_bundle_is_allowed()
     print("\nALL FLUX BACKEND WIRING TESTS PASSED")
