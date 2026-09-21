@@ -34,9 +34,15 @@ variants:
   # 512x512 -- and the engines are built per resolution. The 512 bundles are still
   # on the volume: bf16 403 ms / 33.64 CLIP, fp8 563 ms / 33.51.
   #
-  # The honest headline is that FP8 does not pay for itself on Ada here, and the
-  # penalty grows with sequence length: 1.40x slower than bf16 at 512x512, 1.93x at
-  # 1024x1024, for 4% less VRAM and 18% less plan. Quantisation is real and was
+  # The honest headline is that FP8 does not pay for itself here, and it is not the
+  # card's fault. Rebuilding this same engine on an H200 measured 1.53x slower --
+  # narrower than Ada's 1.93x, but still slower, on the card where FLUX.2's FP8 is
+  # 1.35x FASTER. The cause is this model's keep-list: norm1.linear and
+  # norm1_context.linear are d->6d in each of 57 blocks, so holding them in high
+  # precision leaves the plan at 0.82 of bf16 and most weights unquantised. The
+  # penalty grows with sequence length: 1.40x at 512x512, 1.93x at 1024x1024 on an
+  # L40S, for 4% less VRAM. See docs/fp8-when-it-pays.md -- and note this is a
+  # statement about one conservative keep-list, not about FLUX.1. Quantisation is real and was
   # verified at the engine level, not inferred -- 649 FP8 tensors, 11.7% of the
   # graph, via `inspect_engine`. An INT8 engine built by accident along the way
   # landed within 1% of FP8, and a builder-optimisation-level sweep (3 -> 5) moved

@@ -250,8 +250,13 @@ backend:
 
 **This is the opposite of the FLUX.1 result**, where FP8 on an L40S was 1.4x slower at
 512x512 and 1.93x slower at 1024x1024, for 4% less VRAM. Here it is 1.35x faster for 26%
-less VRAM at the same CLIP score. Two things changed at once and the experiment does not
-separate them:
+less VRAM at the same CLIP score.
+
+Two things changed at once - card and architecture - and that confound has since been
+resolved by rebuilding schnell's FP8 engine on this same H200: it is **still 1.53x
+slower** there. Hopper narrows the penalty and does not flip it, so the cause is the
+keep-list, not the hardware. Full write-up in **docs/fp8-when-it-pays.md**. The two
+candidates, with the verdict:
 
 * **Hopper vs Ada.** H200 has real FP8 tensor-core kernels; Ada's FP8 support is weak for
   these shapes, which is what the FLUX.1 investigation ruled the other explanations out to
