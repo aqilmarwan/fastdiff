@@ -29,12 +29,19 @@ variants:
   # from the label, because on FLUX.1 an "FP8" engine was silently INT8 for a whole
   # build cycle.
   #
-  # THE RESULT IS THE OPPOSITE OF FLUX.1's, and that is the interesting part. On an
-  # L40S, FP8 made schnell 1.4-1.9x SLOWER for 4% less VRAM. Here it is 1.35x
-  # FASTER for 26% less VRAM at equal CLIP. Two things changed together: Hopper has
-  # real FP8 tensor-core kernels where Ada's are weak for these shapes, and FLUX.2
-  # shares its modulation across blocks so the high-precision keep-list costs almost
-  # nothing -- the plan shrinks to 0.51 of bf16 where FLUX.1's only reached 0.82.
+  # THE RESULT IS THE OPPOSITE OF FLUX.1's, and the reason has been measured rather
+  # than guessed. On an L40S, FP8 made schnell 1.4-1.9x SLOWER; here it is 1.35x
+  # FASTER for 26% less VRAM at equal CLIP. An earlier version of this note offered
+  # two candidate explanations and led with the card. Rebuilding schnell's own FP8
+  # engine on this same H200 settled it: schnell is still 1.53x SLOWER here, so
+  # Hopper narrows the penalty but does not flip it.
+  #
+  # The difference is the keep-list, not the hardware. FLUX.1 holds its per-block
+  # norm1.linear modulators out of FP8 -- d->6d in each of 57 blocks -- so its plan
+  # only shrinks to 0.82 of bf16 and most weights stay high precision. FLUX.2 shares
+  # modulation across blocks, so the same rationale costs three matrices and the
+  # plan reaches 0.51. Both engines are ~11% FP8 by tensor count, which is exactly
+  # why tensor share is the wrong metric. See docs/fp8-when-it-pays.md.
   #
   # Caveat on `quality`: both variants score 100 because CLIP cannot separate them,
   # and the scoring prompts are the same ones FP8 calibrated on, which flatters it.

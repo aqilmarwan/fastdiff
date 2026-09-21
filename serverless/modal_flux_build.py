@@ -1075,3 +1075,164 @@ def score_flux(variants: str = "bf16-schnell,fp8-schnell", steps: int = 4,
           "metric build_flow uses for SDXL, so the numbers are comparable.", flush=True)
     engines.commit()
     print(f"[score] images written to {outdir}", flush=True)
+
+
+@app.function(image=flux_build_image, gpu="H200",
+              volumes={"/onnx": onnx_cache}, memory=200_000, cpu=16.0, timeout=14400)
+def bench_schnell_on_hopper(height: int = 1024, width: int = 1024,
+                            iters: int = 30) -> None:
+    """Is FLUX.1's FP8 slower than bf16 because of Ada, or because of FLUX.1?
+
+    The repo now holds two opposite FP8 results. On an L40S (Ada), schnell's FP8
+    transformer was 1.40x slower than bf16 at 512x512 and 1.93x slower at
+    1024x1024. On an H200 (Hopper), FLUX.2-dev's FP8 was 1.35x *faster*. Hardware
+    and architecture changed together, so neither result explains the other, and
+    the catalogs currently carry contradictory headlines with no account of why.
+
+    This holds the architecture fixed and moves only the card: the same schnell
+    ONNX exports that produced the L40S plans, rebuilt and timed on an H200.
+
+    Deliberately narrow. No encoders, no VAE, no scheduler, no scoring -- just the
+    transformer, executed in a loop. The question is about kernel selection for one
+    engine, and everything else is noise that would have to be subtracted back out.
+
+    Plans go to /tmp, never the engines volume: `bf16-schnell-1024` is serving, and
+    a diagnostic must not overwrite a published engine.
+    """
+    import pathlib
+    import sys
+    import time
+
+    import tensorrt as trt
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    from build_engines import _build_engine
+    from flux_engines import seq_len_for, transformer_profiles
+
+    TXT, JOINT, POOLED = 256, 4096, 768
+    seq = seq_len_for(height, width)
+    out = pathlib.Path("/tmp/hopper-bench")
+    out.mkdir(parents=True, exist_ok=True)
+
+    print(f"[hopper] FLUX.1-schnell at {height}x{width} -> {seq} tokens", flush=True)
+    free, total = torch.cuda.mem_get_info()
+    print(f"[hopper] card: {torch.cuda.get_device_name(0)}, "
+          f"{total / 1e9:.1f} GB", flush=True)
+
+    results = {}
+    for precision in ("bf16", "fp8"):
+        onnx_dir = pathlib.Path("/onnx") / f"FLUX.1-schnell-{height}x{width}-{precision}"
+        onnx_path = onnx_dir / "transformer.onnx"
+        if not onnx_path.exists():
+            print(f"[hopper] SKIP {precision}: no export at {onnx_dir}", flush=True)
+            continue
+
+        plan = out / f"transformer-{precision}.plan"
+        if not plan.exists():
+            t0 = time.perf_counter()
+            _build_engine(onnx_path, plan, precision,
+                          profiles=transformer_profiles(TXT, JOINT, POOLED, seq_len=seq))
+            print(f"[hopper] built {precision} plan "
+                  f"({plan.stat().st_size / 1e9:.1f} GB) in "
+                  f"{time.perf_counter() - t0:.0f}s", flush=True)
+
+        engine = trt.Runtime(trt.Logger(trt.Logger.ERROR)).deserialize_cuda_engine(
+            plan.read_bytes())
+        ctx = engine.create_execution_context()
+
+        shapes = {
+            "hidden_states": (1, seq, 64),
+            "timestep": (1,),
+            "encoder_hidden_states": (1, TXT, JOINT),
+            "pooled_projections": (1, POOLED),
+            "img_ids": (seq, 3),
+            "txt_ids": (TXT, 3),
+        }
+        feeds = {}
+        for i in range(engine.num_io_tensors):
+            name = engine.get_tensor_name(i)
+            if engine.get_tensor_mode(name) != trt.TensorIOMode.INPUT:
+                continue
+            dtype = _trt_torch_dtype(engine.get_tensor_dtype(name))
+            t = torch.randn(shapes[name], device="cuda", dtype=dtype) \
+                if dtype.is_floating_point else torch.zeros(shapes[name],
+                                                            device="cuda", dtype=dtype)
+            feeds[name] = t.contiguous()
+            assert ctx.set_input_shape(name, shapes[name])
+            ctx.set_tensor_address(name, feeds[name].data_ptr())
+
+        outs = {}
+        for i in range(engine.num_io_tensors):
+            name = engine.get_tensor_name(i)
+            if engine.get_tensor_mode(name) != trt.TensorIOMode.OUTPUT:
+                continue
+            shape = tuple(ctx.get_tensor_shape(name))
+            outs[name] = torch.empty(
+                shape, dtype=_trt_torch_dtype(engine.get_tensor_dtype(name)),
+                device="cuda")
+            ctx.set_tensor_address(name, outs[name].data_ptr())
+
+        stream = torch.cuda.current_stream().cuda_stream
+        for _ in range(5):                       # warm the tactics and the clocks
+            ctx.execute_async_v3(stream)
+        torch.cuda.synchronize()
+
+        times = []
+        for _ in range(iters):
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            ctx.execute_async_v3(stream)
+            torch.cuda.synchronize()
+            times.append((time.perf_counter() - t0) * 1000.0)
+        times.sort()
+
+        finite = all(torch.isfinite(t.float()).all().item() for t in outs.values())
+        results[precision] = {
+            "median_ms": times[len(times) // 2],
+            "p05_ms": times[max(0, int(0.05 * len(times)))],
+            "plan_gb": plan.stat().st_size / 1e9,
+            "finite": finite,
+        }
+        print(f"[hopper] {precision}: median {results[precision]['median_ms']:.2f} ms "
+              f"/ call, plan {results[precision]['plan_gb']:.1f} GB, "
+              f"finite={finite}", flush=True)
+
+        del ctx, engine, feeds, outs
+        import gc
+
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    if len(results) == 2:
+        bf16, fp8 = results["bf16"]["median_ms"], results["fp8"]["median_ms"]
+        ratio = fp8 / bf16
+        print(f"\n[hopper] === FLUX.1-schnell transformer, {height}x{width} ===",
+              flush=True)
+        print(f"[hopper] bf16  {bf16:7.2f} ms   plan {results['bf16']['plan_gb']:.1f} GB",
+              flush=True)
+        print(f"[hopper] fp8   {fp8:7.2f} ms   plan {results['fp8']['plan_gb']:.1f} GB",
+              flush=True)
+        print(f"[hopper] FP8 is {ratio:.2f}x bf16 on this card "
+              f"({'slower' if ratio > 1 else 'FASTER'})", flush=True)
+        print("[hopper] the same comparison measured 1.93x SLOWER on an L40S at "
+              "1024x1024. If this is below 1.0, 'FP8 loses' was a statement about "
+              "Ada, not about FLUX.1.", flush=True)
+
+
+def _trt_torch_dtype(trt_dtype):
+    """Engine binding dtype -> torch dtype, raising on anything unmapped."""
+    import tensorrt as trt
+    import torch
+
+    mapping = {trt.DataType.FLOAT: torch.float32, trt.DataType.HALF: torch.float16,
+               trt.DataType.INT32: torch.int32, trt.DataType.INT8: torch.int8}
+    for tn, pn in (("BF16", "bfloat16"), ("INT64", "int64"), ("BOOL", "bool"),
+                   ("FP8", "float8_e4m3fn")):
+        m, d = getattr(trt.DataType, tn, None), getattr(torch, pn, None)
+        if m is not None and d is not None:
+            mapping[m] = d
+    try:
+        return mapping[trt_dtype]
+    except KeyError:
+        raise NotImplementedError(f"unmapped TRT dtype {trt_dtype}") from None
