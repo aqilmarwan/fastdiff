@@ -21,5 +21,13 @@ pipelines/data/*
 pipelines/engines_out/
 inference/engines/
 
+# Local-only benchmark client. Recovered from the closed PR #29 and kept out of
+# the tree deliberately, so `git add -A` cannot sweep it back in. It imports
+# `summarize` from serverless/bench_compare.py, which IS tracked, so the import
+# resolves from a fresh clone the moment you drop this file back beside it:
+#   git fetch origin refs/pull/29/head:pr-29
+#   git show pr-29:serverless/bench_prodia.py > serverless/bench_prodia.py
+serverless/bench_prodia.py
+
 # macOS
 .DS_Store
