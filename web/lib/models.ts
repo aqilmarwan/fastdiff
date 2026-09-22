@@ -129,17 +129,37 @@ export function toGallery(variant: {
 /**
  * Models announced on the site but not yet built as engines.
  *
- * Declared here rather than in inference/variants.yaml on purpose: that file
- * describes what the service can serve, and every entry in it is expected to
- * have an engine bundle behind it. Something with no bundle would break the
+ * Declared here rather than in a catalog under inference/ on purpose: those
+ * files describe what the service can serve, and every entry in one is expected
+ * to have an engine bundle behind it. Something with no bundle would break the
  * catalog's meaning and make /variants a wish list.
  *
- * FLUX is not a fourth precision of SDXL, it is a different architecture -- a
- * 12B rectified-flow transformer, and bf16-native, which inference/trt_runtime.py
- * already flags as the next dtype that matters. It needs its own engine build,
- * not a re-quantisation of what is here.
+ * An entry here carries no `metrics`, which is the point -- the card renders
+ * "not benchmarked yet" rather than filling the slots with plausible figures
+ * nobody measured. It graduates by getting a catalog entry and disappearing
+ * from this array, not by having numbers typed into it.
  */
-export const ANNOUNCED: GalleryModel[] = [];
+export const ANNOUNCED: GalleryModel[] = [
+  {
+    // No precision prefix: the id decides the plate's ink in scripts/dither.py
+    // (`INK.get(id.split("-")[0])`), and an unbuilt model should not claim a
+    // precision colour. It falls through to the neutral ink, which is what the
+    // card does with its chip and rule too.
+    id: "qwen-image",
+    displayId: "qwen-image",
+    label: "Qwen-Image",
+    // Inert for announced cards -- ModelCard reads precisionOf(id), not this --
+    // but FP8 is the build docs/qwen-image-architecture.md commits to testing.
+    precision: "FP8",
+    blurb:
+      "20.4B rectified-flow transformer with true classifier-free guidance and text legible enough to read back. The first model here whose quality metric can actually fail.",
+    // Apache-2.0 is the 1.0 checkpoint specifically. Qwen-Image-2.1 dropped it
+    // for a research licence barring commercial use, so the versions are not
+    // interchangeable and this claim does not survive a bump on its own.
+    licence: "Apache-2.0",
+    status: "announced",
+  },
+];
 
 
 /**
