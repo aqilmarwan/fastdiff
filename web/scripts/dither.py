@@ -65,6 +65,12 @@ PLATES = [
     # under scripts/plates/ so this stays reproducible without a live GPU.
     ("bf16-flux2-dev", "./scripts/plates/bf16-flux2-dev.jpg", (0.00, 0.10, 1.00, 0.725), 1.15, 1.00),
     ("fp8-flux2-dev", "./scripts/plates/fp8-flux2-dev.jpg", (0.00, 0.10, 1.00, 0.725), 1.15, 1.00),
+    # Qwen-Image is announced, not built, so there is no output of its own to
+    # use. Chinese movable clay type instead of another fab photograph: the
+    # property that makes the model worth building here is that it renders text
+    # legibly enough to OCR quantisation damage out of (docs/qwen-image-
+    # architecture.md), and type is what the other plates' silicon is not.
+    ("qwen-image", "Movable Clay Type (9834293736).jpg", (0.08, 0.22, 0.92, 0.74), 1.30, 1.00),
 ]
 
 # Announced models have no precision colour: the accent is reserved for engines

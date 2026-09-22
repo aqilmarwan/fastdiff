@@ -85,7 +85,7 @@ export function Footer() {
               >
                 CC BY
               </a>
-              , and the U.S. Department of Energy (public domain).
+              , and the U.S. Department of Energy and Gary Todd (public domain).
             </p>
           </div>
         </div>
