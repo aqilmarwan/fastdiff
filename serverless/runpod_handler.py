@@ -27,7 +27,7 @@ import traceback
 ENGINE_DIR = os.environ.setdefault("STUDIO_ENGINE_DIR", "/runpod-volume/engines")
 os.environ.setdefault("STUDIO_MAX_RESIDENT", "1")
 os.environ.setdefault(
-    "STUDIO_CORS_ORIGINS", "https://fastdiff.vercel.app,http://localhost:3000"
+    "STUDIO_CORS_ORIGINS", "https://centshot.ai,https://www.centshot.ai,https://fastdiff.vercel.app,http://localhost:3000"
 )
 sys.path.insert(0, "/app/inference")
 
