@@ -14,5 +14,10 @@ export type Actor = {
   userId: string;
   /** Set when acting through an API key; null for console sessions. */
   apiKeyId: string | null;
-  via: "session" | "api_key";
+  /**
+   * `anonymous` is a no-signup visitor acting as its shadow user (see
+   * anonymousSessions in lib/db/schema.ts). Only routes that opt in with
+   * `anonymous` in lib/api/handler.ts ever see one.
+   */
+  via: "session" | "api_key" | "anonymous";
 };

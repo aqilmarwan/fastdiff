@@ -18,6 +18,7 @@ export type ErrorCode =
   | "rate_limited"
   | "quota_exceeded"
   | "insufficient_credit"
+  | "free_limit_reached"
   | "upstream_error"
   | "internal_error";
 
@@ -31,6 +32,7 @@ const STATUS: Record<ErrorCode, number> = {
   quota_exceeded: 429,
   // 402 Payment Required: the request is fine, the balance is not.
   insufficient_credit: 402,
+  free_limit_reached: 429,
   upstream_error: 502,
   internal_error: 500,
 };
@@ -97,6 +99,21 @@ export const insufficientCredit = (requiredMicros: number, balanceMicros: number
     "Not enough credit for this generation. Top up or choose a plan to keep going.",
     { details: { requiredMicros, balanceMicros } },
   );
+
+/** A no-signup visitor has used today's free images. Retry-After is honest: it is when they reset. */
+export const freeLimitReached = (remaining: number, now = new Date()) => {
+  const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  return new ApiError(
+    "free_limit_reached",
+    remaining > 0
+      ? `Only ${remaining} free ${remaining === 1 ? "image" : "images"} left today. Sign up to make more.`
+      : "That's today's free images. Sign up to keep going.",
+    {
+      details: { remaining, resetsAt: reset.toISOString() },
+      headers: { "Retry-After": String(Math.ceil((reset.getTime() - now.getTime()) / 1000)) },
+    },
+  );
+};
 
 export const upstreamError = (message: string) =>
   new ApiError("upstream_error", message);

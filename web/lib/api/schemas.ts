@@ -44,6 +44,20 @@ export const createGenerationBody = z
   })
   .meta({ id: "CreateGenerationRequest" });
 
+/**
+ * The studio's request: a creator mode and a batch, not an engine and steps.
+ * Not part of the public API (it is served under /api/studio, not /v1), so it
+ * can follow the product rather than a published contract.
+ */
+export const studioGenerationBody = z.object({
+  prompt: z.string().min(1).max(2000),
+  mode: z.enum(["draft", "fast", "max"]).default("fast"),
+  negativePrompt: z.string().max(2000).default(""),
+  guidance: z.number().min(0).max(20).default(6.5),
+  seed: z.int().min(0).max(2_147_483_647).default(0),
+  n: z.int().min(1).max(8).default(4),
+});
+
 export const listGenerationsQuery = z
   .object({
     limit: z.coerce.number().int().min(1).max(100).default(20),

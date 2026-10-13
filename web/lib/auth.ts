@@ -34,11 +34,14 @@
 
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import NextAuth from "next-auth";
+import { cookies } from "next/headers";
 import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
 
 import { getDb } from "./db";
 import { accounts, sessions, users, verificationTokens } from "./db/schema";
+import { withContext } from "./api/logger";
+import { ANON_COOKIE, claimVisitor } from "./repo/anonymous";
 import { grantWelcomeBonus } from "./repo/credits";
 
 // Config is a function, not an object, so the adapter is built per request. It
@@ -64,6 +67,29 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
      */
     async createUser({ user }) {
       if (user.id) await grantWelcomeBonus(user.id);
+    },
+    /**
+     * Images made before signing up come with you: the visitor's generations
+     * move into this account and the visitor token is retired. "Keep these"
+     * on the signup wall is this.
+     *
+     * Best effort. A claim that fails must not fail the sign-in it rode in
+     * on; the visitor's images stay where they were and the token stays live,
+     * so a later sign-in claims them.
+     */
+    async signIn({ user }) {
+      if (!user.id) return;
+      try {
+        const jar = await cookies();
+        const token = jar.get(ANON_COOKIE)?.value;
+        if (!token) return;
+        await claimVisitor(token, user.id);
+        jar.delete(ANON_COOKIE);
+      } catch (error) {
+        withContext({ route: "auth.signIn" }).error("claiming visitor generations failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     },
   },
   callbacks: {
