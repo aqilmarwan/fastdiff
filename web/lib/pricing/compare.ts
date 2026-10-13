@@ -7,7 +7,7 @@
  * empty and the pages show no comparison at all, rather than a stale one.
  */
 
-import { MODES, type Mode, microsToUsd } from "./config";
+import { MODES, type Mode, type ModeId, microsToUsd, modeById } from "./config";
 import { MARKET_PRICES, isFresh, priceFor, savingAgainstMarket, type MarketPrice, type Saving } from "./market";
 
 export type MarketRow = { price: MarketPrice; usd: number };
@@ -33,3 +33,15 @@ export function compareModes(now = new Date()): ModeComparison[] {
     market: marketRowsFor(mode, now),
   }));
 }
+
+/**
+ * What one image saved against the cheapest fresh market price, or null when
+ * nothing true can be said: a free image, a request priced by steps beyond
+ * every mode, or no fresh reference. Used by every receipt.
+ */
+export function savingForImage(mode: ModeId | string | null, steps: number, priceMicros: number) {
+  const comparable = mode ? modeById(mode)?.comparable : undefined;
+  if (!comparable || priceMicros <= 0) return null;
+  return savingAgainstMarket(comparable, { width: 1024, height: 1024, steps }, microsToUsd(priceMicros));
+}
+

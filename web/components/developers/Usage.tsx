@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import { Activity } from "lucide-react";
 import { Suspense } from "react";
 
@@ -17,22 +16,41 @@ import { balanceMicros } from "@/lib/repo/credits";
 import { countSince } from "@/lib/repo/generations";
 import { summarize } from "@/lib/repo/usage";
 
-export const metadata: Metadata = { title: "Usage" };
 
 const WINDOW_DAYS = 30;
 
 /** Bars rather than a chart library: one series, thirty points, no interaction. */
-function Bars({ data }: { data: { day: string; requests: number; errors: number }[] }) {
+type Day = { day: string; requests: number; errors: number };
+
+/**
+ * One slot per day of the window, quiet days included at zero. Plotting only
+ * the days that had traffic made a single busy day one bar the width of the
+ * whole chart, which reads as a rendering fault rather than as "one day".
+ */
+function everyDay(data: Day[], days: number, now = new Date()): Day[] {
+  const byDay = new Map(data.map((d) => [d.day, d]));
+  return Array.from({ length: days }, (_, i) => {
+    const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (days - 1 - i)))
+      .toISOString()
+      .slice(0, 10);
+    return byDay.get(day) ?? { day, requests: 0, errors: 0 };
+  });
+}
+
+function Bars({ data: busy }: { data: Day[] }) {
+  const data = everyDay(busy, WINDOW_DAYS);
   const peak = Math.max(...data.map((d) => d.requests), 1);
 
   return (
     <Panel title="Requests per day">
       <ul className="mt-1 flex h-32 items-end gap-1">
         {data.map((point) => (
-          <li key={point.day} className="group relative flex-1">
+          // h-full: the bar's height is a percentage, and of a list item with no
+          // height of its own every bar computed to zero.
+          <li key={point.day} className="group relative flex h-full flex-1 items-end">
             <div
               className="w-full rounded-md bg-primary/70 transition group-hover:bg-primary"
-              style={{ height: `${Math.max((point.requests / peak) * 100, 2)}%` }}
+              style={{ height: point.requests > 0 ? `${Math.max((point.requests / peak) * 100, 4)}%` : "1px" }}
             />
             <span className="sr-only">
               {point.day}: {point.requests} requests, {point.errors} errors
@@ -60,7 +78,7 @@ function windowStart(): Date {
 }
 
 async function UsageBody() {
-  const actor = await requireActor();
+  const actor = await requireActor("/developers");
 
   const [summary, used, balance] = await Promise.all([
     summarize(actor, windowStart()),
@@ -132,16 +150,14 @@ async function UsageBody() {
   );
 }
 
-export default function UsagePage() {
+/** API usage over the last month, for the developers page. */
+export function UsageSection() {
   return (
-    <>
-      <PageHeader
-        title="Usage"
-        description={`Request volume and spending over the last ${WINDOW_DAYS} days.`}
-      />
+    <section aria-labelledby="usage">
+      <PageHeader title="Usage" description={`Request volume and spending over the last ${WINDOW_DAYS} days.`} />
       <Suspense fallback={<ListSkeleton rows={5} />}>
         <UsageBody />
       </Suspense>
-    </>
+    </section>
   );
 }

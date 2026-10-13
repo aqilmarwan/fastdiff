@@ -77,13 +77,13 @@ export async function emailSignInAction(formData: FormData) {
 
 export async function linkProviderAction(formData: FormData) {
   const provider = formData.get("provider");
-  if (!isProviderId(provider)) redirect("/console/settings?error=Configuration");
+  if (!isProviderId(provider)) redirect("/settings?error=Configuration");
 
   try {
-    await signIn(provider, { redirectTo: "/console/settings" });
+    await signIn(provider, { redirectTo: "/settings" });
   } catch (error) {
     if (error instanceof AuthError) {
-      redirect("/console/settings?error=Configuration");
+      redirect("/settings?error=Configuration");
     }
     throw error;
   }

@@ -16,8 +16,9 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import type { Actor } from "@/lib/repo/actor";
 
-export async function requireActor(): Promise<Actor> {
+/** The signed-in user, or off to sign in -- and back to `returnTo` afterwards. */
+export async function requireActor(returnTo?: string): Promise<Actor> {
   const session = await auth();
-  if (!session?.user?.id) redirect("/signin");
+  if (!session?.user?.id) redirect(returnTo ? `/signin?callbackUrl=${encodeURIComponent(returnTo)}` : "/signin");
   return { userId: session.user.id, apiKeyId: null, via: "session" };
 }

@@ -82,7 +82,12 @@ function visitorCookie(token: string): string {
   return `${ANON_COOKIE}=${token}; Path=/; Max-Age=${VISITOR_MAX_AGE_S}; HttpOnly; SameSite=Lax${secure}`;
 }
 
-async function resolveActor(
+/**
+ * Who is calling, by the same rules every route uses. Exported for the few
+ * routes that answer with something other than JSON (images), so they apply
+ * exactly these rules rather than a second copy of them.
+ */
+export async function resolveActor(
   request: Request,
   access: Access,
 ): Promise<{ actor: Actor | null; setCookie?: string }> {
@@ -166,9 +171,12 @@ export function authenticated<C = unknown>(
     const durationMs = Date.now() - startedAt;
     log.info("request", { status, durationMs, via: actor?.via });
 
-    // Bookkeeping after the response is on the wire.
+    // Bookkeeping after the response is on the wire. Usage is metering for the
+    // public API (/v1/usage, the developers page, per-key rate limits), so only
+    // /v1 routes are recorded; the studio's polling would otherwise write a row
+    // a second per job, to a table it has no use for.
     const settled = actor;
-    if (settled) {
+    if (settled && routeName.startsWith("/v1")) {
       after(async () => {
         try {
           await record(settled, {

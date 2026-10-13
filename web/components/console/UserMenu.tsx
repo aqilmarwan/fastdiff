@@ -5,7 +5,7 @@ import { Home, Loader2, LogOut, Settings } from "lucide-react";
 import Link from "next/link";
 import { useTransition } from "react";
 
-import { signOutAction } from "@/app/(console)/actions";
+import { signOutAction } from "@/app/actions";
 import { FOCUS_RING, FOCUS_RING_INSET } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 
@@ -76,7 +76,7 @@ export function UserMenu({ user }: Props) {
 
           <DropdownMenu.Item asChild>
             <Link
-              href="/console/settings"
+              href="/settings"
               className={`flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted data-highlighted:bg-panel-2 data-highlighted:text-fg ${FOCUS_RING_INSET}`}
             >
               <Settings size={14} aria-hidden />

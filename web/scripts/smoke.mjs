@@ -220,21 +220,22 @@ await section("sign-in surface", async () => {
   const targets = [...evil.body.matchAll(/name="callbackUrl" value="([^"]*)"/g)].map((m) => m[1]);
   check(
     "refuses an off-site callback",
-    targets.length > 0 && targets.every((t) => t === "/console"),
+    targets.length > 0 && targets.every((t) => t === "/studio"),
     `form targets: ${JSON.stringify(targets)}`,
   );
 });
 
-await section("signed-out console is closed", async () => {
-  for (const path of ["/console", "/console/keys", "/console/generations", "/console/usage", "/console/settings"]) {
+await section("signed-out, the account pages are closed", async () => {
+  for (const path of ["/library", "/billing", "/developers", "/settings"]) {
     const r = await get(path);
-    check(`${path} redirects out`, r.status === 307 || r.status === 302, `status ${r.status}`);
+    check(`${path} redirects to sign in`, [302, 307].includes(r.status) && (r.location ?? "").includes("/signin"),
+          `status ${r.status} -> ${r.location}`);
   }
 
-  const deep = await get("/console/keys");
+  const deep = await get("/library/some-image-id");
   check(
     "keeps where you were going",
-    (deep.location ?? "").includes("callbackUrl=%2Fconsole%2Fkeys"),
+    (deep.location ?? "").includes("callbackUrl=%2Flibrary%2Fsome-image-id"),
     deep.location ?? "no location",
   );
 });
@@ -249,33 +250,40 @@ await section("api rejects the unauthenticated", async () => {
 });
 
 await section("old URLs still resolve", async () => {
-  // /studio is a page again; the old compare URLs and the console playground
-  // it replaces lead there.
-  for (const [path, status] of [["/studio/compare", 308], ["/compare", 308], ["/console/playground", 307]]) {
+  // /studio is a page again, and the console moved into the app: every old URL
+  // leads to its new home, permanently.
+  for (const [path, home] of [
+    ["/studio/compare", "/studio"],
+    ["/compare", "/studio"],
+    ["/console", "/studio"],
+    ["/console/playground", "/studio"],
+    ["/console/generations", "/library"],
+    ["/console/generations/abc", "/library/abc"],
+    ["/console/models", "/models"],
+    ["/console/keys", "/developers"],
+    ["/console/usage", "/developers"],
+    ["/console/settings", "/settings"],
+  ]) {
     const r = await get(path);
-    check(`${path} redirects to the studio`, r.status === status && r.location?.endsWith("/studio"),
-          `status ${r.status} -> ${r.location}`);
+    check(`${path} -> ${home}`, r.status === 308 && r.location?.endsWith(home), `status ${r.status} -> ${r.location}`);
   }
 });
 
 if (SESSION) {
-  await section("signed-in console", async () => {
+  await section("signed in", async () => {
     for (const [path, needle] of [
-      ["/console", "Overview"],
-      ["/console/models", "Models"],
-      ["/console/generations", "Generations"],
-      ["/console/keys", "API keys"],
-      ["/console/usage", "Usage"],
-      ["/console/settings", "Sign-in methods"],
-      ["/billing", "Billing"],
       ["/studio", "What will you make?"],
+      ["/library", "Library"],
+      ["/billing", "Billing"],
+      ["/developers", "API keys"],
+      ["/settings", "Sign-in methods"],
     ]) {
       const r = await get(path, { session: true });
       check(`${path} renders`, r.status === 200, `status ${r.status}`);
       check(`${path} shows its heading`, text(r.body).includes(needle));
     }
 
-    const settings = await get("/console/settings", { session: true });
+    const settings = await get("/settings", { session: true });
     check(
       "settings distinguishes connected from connectable",
       text(settings.body).includes("Connected") && settings.body.includes('name="provider"'),
@@ -285,7 +293,7 @@ if (SESSION) {
     check("signed-in visitors skip the sign-in page", signin.status === 307, `status ${signin.status}`);
   });
 } else {
-  console.log("\nsigned-in console\n  \x1b[33mskipped\x1b[0m  set SESSION=<token> to include these");
+  console.log("\nsigned in\n  \x1b[33mskipped\x1b[0m  set SESSION=<token> to include these");
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
