@@ -10,8 +10,8 @@ import {
   Panel,
   StatTile,
 } from "@/components/ui";
-import { DEFAULT_MODE, microsToUsd, modeById } from "@/lib/pricing/config";
-import { formatUsd } from "@/lib/pricing/format";
+import { DEFAULT_MODE, modeById } from "@/lib/pricing/config";
+import { formatBalance } from "@/lib/pricing/format";
 import { requireActor } from "@/lib/console/session";
 import { balanceMicros } from "@/lib/repo/credits";
 import { countSince } from "@/lib/repo/generations";
@@ -100,7 +100,7 @@ async function UsageBody() {
         />
         <StatTile
           label="Credit"
-          value={formatUsd(microsToUsd(balance))}
+          value={formatBalance(balance)}
           hint={`${used.toLocaleString()} generations this month · about ${Math.floor(balance / fast.priceMicros).toLocaleString()} ${fast.label} images left`}
         />
       </div>

@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
+import { formatBalance, formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
 
 describe("formatUsd", () => {
   it.each([
@@ -41,5 +41,29 @@ describe("formatPercent and formatSeconds", () => {
     expect(formatSeconds(0.84)).toBe("0.8s");
     expect(formatSeconds(7.6)).toBe("7.6s");
     expect(formatSeconds(12.4)).toBe("12s");
+  });
+});
+
+describe("formatBalance", () => {
+  it("rounds down, never up: nobody is shown money they do not have", () => {
+    expect(formatBalance(4_996_500)).toBe("$4.99");
+    expect(formatBalance(5_000_100)).toBe("$5.00");
+    expect(formatBalance(1_234_567_890)).toBe("$1,234.56");
+    // The floating-point trap: 4.99 * 100 is 498.99999...
+    expect(formatBalance(4_990_000)).toBe("$4.99");
+    expect(formatBalance(1_000_000)).toBe("$1.00");
+    expect(formatBalance(999_999)).toBe("$0.9999");
+  });
+
+  it("keeps fractions of a cent visible under a dollar", () => {
+    expect(formatBalance(140_000)).toBe("$0.1400");
+    expect(formatBalance(139_100)).toBe("$0.1391");
+    expect(formatBalance(0)).toBe("$0.0000");
+  });
+});
+
+describe("formatDay", () => {
+  it("reads like a date, whatever the viewer's timezone", () => {
+    expect(formatDay("2026-10-13")).toBe("13 Oct 2026");
   });
 });

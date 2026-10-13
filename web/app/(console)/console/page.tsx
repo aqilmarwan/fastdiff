@@ -12,8 +12,8 @@ import {
   StatusBadge,
   Surface,
 } from "@/components/ui";
-import { DEFAULT_MODE, microsToUsd, modeById } from "@/lib/pricing/config";
-import { formatUsd } from "@/lib/pricing/format";
+import { DEFAULT_MODE, modeById } from "@/lib/pricing/config";
+import { formatBalance } from "@/lib/pricing/format";
 import { precisionOf } from "@/lib/precision";
 import { requireActor } from "@/lib/console/session";
 import { balanceMicros } from "@/lib/repo/credits";
@@ -43,7 +43,7 @@ async function Stats() {
       {/* Credit first: it is what decides whether the next request runs. */}
       <StatTile
         label="Credit"
-        value={formatUsd(microsToUsd(balance))}
+        value={formatBalance(balance)}
         hint={`About ${Math.floor(balance / fast.priceMicros).toLocaleString()} ${fast.label} images`}
       />
       <StatTile label="Generations this month" value={used.toLocaleString()} />

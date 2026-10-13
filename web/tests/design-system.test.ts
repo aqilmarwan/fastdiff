@@ -226,7 +226,7 @@ describe("colour utilities name a real token", () => {
   // Same prefixes, not colours: sizes, alignment, widths (`border-b-2` reads as
   // border + "b-2"), styles, offsets.
   const NOT_COLOUR =
-    /^(xs|sm|base|lg|xl|[2-9]xl|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|x|y|t|r|b|l|s|e|[trblxyse]-\d+|solid|dashed|dotted|double|wavy|none|hidden|collapse|separate|inset|cover|contain|fixed|local|scroll|repeat|no-repeat|auto|from-font|clone|slice|offset-.*|origin-.*|blend-.*|gradient-.*|repeat-.*|clip-.*)$/;
+    /^(xs|sm|base|lg|xl|[2-9]xl|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|x|y|t|r|b|l|s|e|[trblxyse]-\d+|solid|dashed|dotted|double|wavy|none|hidden|collapse|separate|inset|cover|contain|fixed|local|scroll|repeat|no-repeat|auto|from-font|clone|slice|offset-.*|origin-.*|blend-.*|gradient-.*|linear-.*|radial-.*|conic-.*|repeat-.*|clip-.*)$/;
   // Prose that happens to look like a utility: the model task label.
   const PROSE = new Set(["text-to-image"]);
 
