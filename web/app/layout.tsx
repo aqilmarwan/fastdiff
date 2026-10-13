@@ -1,24 +1,24 @@
 import type { Metadata } from "next";
-import { Public_Sans } from "next/font/google";
+import { Archivo, Geist_Mono, Inter_Tight } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 import { BRAND } from "@/lib/brand";
 
 /**
- * Public Sans, the open (SIL OFL) grotesque fal.ai loads from Google Fonts
- * alongside its own Focal. Focal itself is a licensed typeface they self-host,
- * so it is not something this repo can serve; Public Sans is the part of that
- * pairing that is actually ours to use, and carries the same neutral,
- * slightly-tight grotesque texture.
- *
- * Variable, so 400/500/600/700 all come from one file -- the type system leans
- * on 500 for headings rather than bold, which needs the middle weights present.
+ * The three faces of the Pop editorial direction, all SIL Open Font Licence:
+ * Archivo for display at its expanded width (one variable family with a width
+ * axis, rather than a second family for headlines), Inter Tight for the
+ * interface, Geist Mono for code and ids. Variables only; app/globals.css maps
+ * them to --font-display, --font-sans and --font-mono.
  */
-const publicSans = Public_Sans({
-  variable: "--font-public-sans",
+const archivo = Archivo({
+  variable: "--font-archivo",
   subsets: ["latin"],
+  axes: ["wdth"],
   display: "swap",
 });
+const interTight = Inter_Tight({ variable: "--font-inter-tight", subsets: ["latin"], display: "swap" });
+const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"], display: "swap" });
 
 export const metadata: Metadata = {
   title: {
@@ -44,7 +44,7 @@ export const metadata: Metadata = {
  */
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${publicSans.variable} h-full antialiased`}>
+    <html lang="en" className={`${archivo.variable} ${interTight.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
         {children}
         <Analytics />

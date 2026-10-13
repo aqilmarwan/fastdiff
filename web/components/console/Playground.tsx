@@ -425,7 +425,7 @@ export function Playground({ initialVariantId }: { initialVariantId?: string }) 
             ) : (
               <div className="grid aspect-square place-items-center text-center" aria-busy="true">
                 <div>
-                  <Loader2 size={22} className="mx-auto mb-3 animate-spin text-accent" aria-hidden />
+                  <Loader2 size={22} className="mx-auto mb-3 animate-spin text-link" aria-hidden />
                   <p className="text-sm text-fg">
                     {job.status === "queued" ? "Waiting for the GPU" : "Rendering"}
                   </p>

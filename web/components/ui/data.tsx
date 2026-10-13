@@ -31,7 +31,7 @@ export type BadgeTone =
 const TONE: Record<BadgeTone, string> = {
   neutral: "border-line-strong bg-panel-2 text-muted",
   quiet: "border-line-strong bg-panel-2 text-faint",
-  accent: "border-accent/30 bg-accent/10 text-accent",
+  accent: "border-primary/50 bg-primary/15 text-link",
   good: "border-good/30 bg-good/10 text-good",
   warn: "border-warn/30 bg-warn/10 text-warn",
   bad: "border-bad/30 bg-bad/10 text-bad",
@@ -54,7 +54,7 @@ export function Badge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${
+      className={`inline-flex items-center gap-1.5 border px-2 py-0.5 text-xs ${
         mono ? "font-mono" : ""
       } ${TONE[tone]} ${className}`}
     >
@@ -102,7 +102,7 @@ export function Metric({
   return (
     <div>
       <dt className="text-xs uppercase tracking-wider text-faint">{label}</dt>
-      <dd className={`mt-1 font-mono text-fg tabular-nums ${valueSize}`}>{value}</dd>
+      <dd className={`mt-1 font-medium text-fg tabular-nums ${valueSize}`}>{value}</dd>
       {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
     </div>
   );

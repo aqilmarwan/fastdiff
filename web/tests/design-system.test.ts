@@ -13,6 +13,9 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { BRAND } from "@/lib/brand";
+import { AA_LARGE, AA_TEXT, contrastRatio } from "@/lib/color/contrast";
+
 const ROOT = new URL("..", import.meta.url).pathname;
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 
@@ -101,7 +104,10 @@ describe("token literals restated for the docs page", () => {
     ["fg", "--scalar-color-1"],
     ["muted", "--scalar-color-2"],
     ["faint", "--scalar-color-3"],
-    ["accent", "--scalar-color-accent"],
+    // Scalar's "accent" is used for link text, so it takes the text-safe link
+    // colour rather than the cobalt fill.
+    ["link", "--scalar-color-accent"],
+    ["good", "--scalar-color-green"],
     ["bad", "--scalar-color-red"],
     ["warn", "--scalar-color-yellow"],
   ])("%s matches %s", (token, scalarVar) => {
@@ -132,19 +138,21 @@ describe("tone maps use literal classes", () => {
 });
 
 describe("the brand name lives in one place", () => {
-  // The product is being renamed (docs/brand/naming.md). That has to be a
-  // one-line change in lib/brand.ts, which it only is if nothing else spells
-  // the name out. Comments are stripped first: prose may mention it freely.
+  // A rename has to be a one-line change in lib/brand.ts, which it only is if
+  // nothing else spells the name out: neither the current one, read from BRAND
+  // so this test follows a rename, nor the old one, which must not creep back.
+  // Comments are stripped first: prose may mention either freely.
   //
   // Exempt, because they are protocol rather than branding (see lib/brand.ts):
   // the inference service's `fastdiff` response field. The `fd_live_` key
-  // prefix needs no exemption -- it does not contain the name.
+  // prefix needs no exemption -- it does not contain a name.
   const EXEMPT = new Set(["lib/brand.ts", "lib/api/inference.ts"]);
+  const NAMES = new RegExp(`${BRAND.name}|fastdiff`, "i");
 
   it.each(SOURCES.filter((file) => !EXEMPT.has(file)))("%s does not hardcode it", (file) => {
     const hits = stripComments(read(file))
       .split("\n")
-      .filter((line) => /fastdiff/i.test(line));
+      .filter((line) => NAMES.test(line));
     expect(hits, `${file} spells out the brand; read it from BRAND instead`).toEqual([]);
   });
 
@@ -153,5 +161,85 @@ describe("the brand name lives in one place", () => {
       .split("\n")
       .filter((line) => /fastdiff/i.test(line));
     for (const line of hits) expect(line).toMatch(/\bfastdiff\??[.:]/);
+  });
+});
+
+/* ----------------------------------------------------------------------------
+   The production tokens, measured.
+---------------------------------------------------------------------------- */
+
+const THEME = read("app/globals.css");
+const TOKENS: Record<string, string> = Object.fromEntries(
+  [...THEME.matchAll(/--color-([a-z0-9-]+):\s*(#[0-9a-f]{3,8})\s*;/gi)].map((m) => [m[1], m[2]]),
+);
+
+describe("token contrast (WCAG AA)", () => {
+  const SURFACES = ["ink", "ink-2", "panel", "panel-2"];
+  // Every colour that is ever set as text. Body text needs 4.5:1 on whatever
+  // surface it lands on, and these can land on all four.
+  const TEXT = ["fg", "muted", "faint", "link", "price", "good", "warn", "bad", "bf16", "fp16", "int8", "fp8"];
+  // Fills and boundaries: shapes, borders that identify a control, large
+  // display type. WCAG asks 3:1 of those (1.4.11), not 4.5.
+  const UI = ["primary", "control", "pop-1", "pop-2"];
+
+  it("parsed the theme", () => {
+    for (const name of [...SURFACES, ...TEXT, ...UI, "on-primary", "on-price"]) {
+      expect(TOKENS[name], `--color-${name} missing or not a plain hex`).toBeTruthy();
+    }
+  });
+
+  it.each(TEXT.flatMap((fg) => SURFACES.map((bg) => [fg, bg])))("%s text on %s clears 4.5:1", (fg, bg) => {
+    const ratio = contrastRatio(TOKENS[fg], TOKENS[bg]);
+    expect(ratio, `${fg} on ${bg} is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(AA_TEXT);
+  });
+
+  it.each(UI.flatMap((fg) => SURFACES.map((bg) => [fg, bg])))("%s on %s clears 3:1", (fg, bg) => {
+    const ratio = contrastRatio(TOKENS[fg], TOKENS[bg]);
+    expect(ratio, `${fg} on ${bg} is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(AA_LARGE);
+  });
+
+  it.each([
+    ["on-primary", "primary"],
+    ["on-price", "price"],
+    ["ink", "pop-1"],
+    ["ink", "pop-2"],
+  ])("%s on %s clears 4.5:1", (fg, bg) => {
+    expect(contrastRatio(TOKENS[fg], TOKENS[bg])).toBeGreaterThanOrEqual(AA_TEXT);
+  });
+
+  it("keeps money its own colour", () => {
+    const others = Object.entries(TOKENS).filter(([name]) => !["price", "on-price"].includes(name));
+    for (const [name, value] of others) {
+      expect(value.toLowerCase(), `--color-${name} reuses the money colour`).not.toBe(TOKENS.price.toLowerCase());
+    }
+  });
+});
+
+describe("colour utilities name a real token", () => {
+  // Tailwind v4 compiles a colour utility it cannot resolve to nothing at all:
+  // `text-accent` after --color-accent is gone builds clean, lints clean and
+  // renders uncoloured. This catches the rename half of that failure, which is
+  // exactly the half a restyle produces.
+  const PALETTE =
+    /^(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}$/;
+  const KEYWORDS = new Set(["white", "black", "transparent", "current", "inherit"]);
+  // Same prefixes, not colours: sizes, alignment, widths (`border-b-2` reads as
+  // border + "b-2"), styles, offsets.
+  const NOT_COLOUR =
+    /^(xs|sm|base|lg|xl|[2-9]xl|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|x|y|t|r|b|l|s|e|[trblxyse]-\d+|solid|dashed|dotted|double|wavy|none|hidden|collapse|separate|inset|cover|contain|fixed|local|scroll|repeat|no-repeat|auto|from-font|clone|slice|offset-.*|origin-.*|blend-.*|gradient-.*|repeat-.*|clip-.*)$/;
+  // Prose that happens to look like a utility: the model task label.
+  const PROSE = new Set(["text-to-image"]);
+
+  const UTILITY =
+    /(?<![\w-])(?:[a-z0-9-]+:)*(text|bg|border(?:-[trblxyse])?|divide|outline|ring|fill|stroke|from|to|via|accent|decoration|caret|placeholder)-([a-z][a-z0-9-]*)(?:\/\d+)?(?![\w-])/g;
+
+  const files = SOURCES.filter((file) => !file.includes("%5Fbrand") && !file.startsWith("lib/brand-lab"));
+
+  it.each(files)("%s uses only declared colours", (file) => {
+    const unknown = [...stripComments(read(file)).matchAll(UTILITY)]
+      .filter((m) => !PROSE.has(`${m[1]}-${m[2]}`))
+      .map((m) => m[2])
+      .filter((name) => !(name in TOKENS) && !KEYWORDS.has(name) && !PALETTE.test(name) && !NOT_COLOUR.test(name));
+    expect([...new Set(unknown)], `${file} names colours the theme does not declare`).toEqual([]);
   });
 });

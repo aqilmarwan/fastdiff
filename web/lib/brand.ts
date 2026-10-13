@@ -1,10 +1,10 @@
 /**
  * The brand, in one place.
  *
- * The product is being renamed (docs/brand/naming.md), and the name must be a
- * one-line change when it lands. So every surface reads it from here, and
- * tests/design-system.test.ts fails the build on a brand string written out
- * anywhere else.
+ * The product is Centshot (chosen 2026-10-13 from docs/brand/naming.md), and a
+ * future rename has to stay a one-line change. So every surface reads it from
+ * here, and tests/design-system.test.ts fails the build on a brand string
+ * written out anywhere else -- the current name or the old one.
  *
  * Two identifiers deliberately do not live here, because they are protocol, not
  * branding, and changing them breaks callers rather than relabelling a page:
@@ -16,9 +16,13 @@
 
 export const BRAND = {
   /** The product name as it appears in copy. */
-  name: "fastdiff",
-  /** Public origin, no trailing slash. Used in code samples and absolute URLs. */
+  name: "Centshot",
+  /**
+   * Public origin, no trailing slash. Used in code samples and absolute URLs.
+   * Still the deployment the product actually answers on: point it at the new
+   * domain once one is registered and serving, not before.
+   */
   origin: "https://fastdiff.vercel.app",
   /** The environment variable the docs tell developers to keep their key in. */
-  apiKeyEnv: "FASTDIFF_API_KEY",
+  apiKeyEnv: "CENTSHOT_API_KEY",
 } as const;

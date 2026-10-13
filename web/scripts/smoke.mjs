@@ -167,15 +167,20 @@ await section("design system compiled", async () => {
   if (!href) return;
 
   const css = (await get(href)).body;
-  for (const needle of ["--color-fp16", "--color-int8", "--color-fp8", "text-fp16", "bg-fp16",
+  // The Pop editorial system: the brand fill and its text-safe link colour, the
+  // money colour, the poster voice, the 3:1 control border, and the precision
+  // palette that survives for the details view.
+  for (const needle of ["--color-primary", "bg-primary", "--color-link", "--color-price",
+                        "--color-control", "border-control", ".display", "--font-display",
+                        "--color-fp16", "--color-int8", "--color-fp8", "text-fp16", "bg-fp16",
                         "--container-site", "max-w-site", "--spacing-section", "pt-section",
-                        "hero-wafer", "image-rendering", "-webkit-mask-image",
                         "--color-bf16", "text-bf16"]) {
     check(`css emits ${needle}`, css.includes(needle));
   }
-  // Deleted classes must not creep back in.
+  // Deleted classes and tokens must not creep back in. --color-accent went in
+  // the rebrand: it was a fill and a text colour at once, which cobalt cannot be.
   for (const gone of ["label-mono", "animate-shimmer", "animate-float", "animate-pulse-ring",
-                      "btn-glow", "text-grad"]) {
+                      "btn-glow", "text-grad", "hero-wafer", "app-backdrop", "--color-accent"]) {
     check(`css dropped .${gone}`, !css.includes(gone));
   }
 });

@@ -29,7 +29,7 @@ function Bars({ data }: { data: { day: string; requests: number; errors: number 
         {data.map((point) => (
           <li key={point.day} className="group relative flex-1">
             <div
-              className="w-full rounded-md bg-accent/70 transition group-hover:bg-accent"
+              className="w-full rounded-md bg-primary/70 transition group-hover:bg-primary"
               style={{ height: `${Math.max((point.requests / peak) * 100, 2)}%` }}
             />
             <span className="sr-only">

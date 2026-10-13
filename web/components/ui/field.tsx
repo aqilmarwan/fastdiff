@@ -21,11 +21,18 @@ import type { ComponentProps, ReactNode } from "react";
 
 import { FOCUS_RING } from "./focus";
 
-/** Shared by every control, so they cannot drift apart again. */
+/**
+ * Shared by every control, so they cannot drift apart again.
+ *
+ * `border-control`, not `border-line`: on a field the border is the only thing
+ * that says "type here", so it has to clear 3:1 against the surface (WCAG
+ * 1.4.11). The decorative `line` sits around 1.6:1 and left inputs as dark
+ * rectangles on a dark panel.
+ */
 export function controlClass(extra = ""): string {
   return [
-    "w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-sm text-fg",
-    "placeholder:text-faint transition focus:border-line-strong",
+    "w-full border border-control bg-ink-2 px-3 py-2 text-sm text-fg",
+    "placeholder:text-faint transition hover:border-muted focus:border-fg",
     "disabled:cursor-not-allowed disabled:opacity-50",
     FOCUS_RING,
     extra,
@@ -47,7 +54,7 @@ export function Select({ className = "", ...props }: ComponentProps<"select">) {
 }
 
 export function Range({ className = "", ...props }: ComponentProps<"input">) {
-  return <input type="range" className={`w-full accent-accent ${className}`} {...props} />;
+  return <input type="range" className={`w-full accent-primary ${className}`} {...props} />;
 }
 
 /** What the render prop hands back. Spread it onto the control. */

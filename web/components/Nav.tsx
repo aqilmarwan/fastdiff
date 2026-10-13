@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { Logo } from "@/components/brand/Logo";
 import { Container } from "@/components/site/Container";
 import { LinkButton } from "@/components/ui";
 import { cn } from "@/lib/utils";
@@ -20,14 +21,8 @@ export function Nav() {
   return (
     <header className="sticky top-0 z-50 glass">
       <Container className="flex h-14 items-center gap-4">
-        <Link href="/" className="flex items-center gap-2.5 text-base text-fg">
-          <span
-            aria-hidden
-            className="grid size-6 place-items-center rounded-md bg-accent font-mono text-xs font-medium text-ink"
-          >
-            f
-          </span>
-          {BRAND.name}
+        <Link href="/" className="text-fg" aria-label={`${BRAND.name} home`}>
+          <Logo />
         </Link>
 
         <nav className="ml-2 hidden items-center gap-1 sm:flex">

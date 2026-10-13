@@ -1,19 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="fastdiff">
-  <title>fastdiff</title>
-  <desc>Stencil lowercase f, dark on the fastdiff green gradient tile.</desc>
-  <defs>
-    <linearGradient id="fd" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#14805c"/>
-      <stop offset="1" stop-color="#3ecf8e"/>
-    </linearGradient>
-  </defs>
-  <rect width="32" height="32" rx="7.5" fill="url(#fd)"/>
-  <!-- Stem with the 45-degree chamfered hook carried over from the wordmark in
-       public/fastdiff-logo.svg. That mark also splits its crossbar around the
-       stem; here the crossbar is continuous, because at 16px the gap is under
-       half a pixel and the left stub anti-aliases into a detached dot. -->
-  <g fill="none" stroke="#060908" stroke-width="3.4" stroke-linecap="butt" stroke-linejoin="miter">
-    <path d="M14 24 L14 12.5 L17 9.5 L21.5 9.5"/>
-    <path d="M8.7 16 L22.5 16"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Centshot">
+  <title>Centshot</title>
+  <desc>The Centshot mark: a cobalt block with a pink corner and an open "c" knocked out in white.</desc>
+  <!-- Same drawing as components/brand/Logo.tsx, with the token values written
+       out: a favicon cannot see the site's CSS custom properties. The "c" is an
+       arc rather than a glyph so it renders identically with no web font, and
+       its 9-unit stroke is still 2.25px at 16px. Square on purpose, like the
+       rest of the Pop editorial system. -->
+  <rect width="64" height="64" fill="#3d63ff"/>
+  <rect x="40" width="24" height="24" fill="#ff7dc8"/>
+  <path d="M37.5 31 A14 14 0 1 0 37.5 49" fill="none" stroke="#ffffff" stroke-width="9"/>
 </svg>

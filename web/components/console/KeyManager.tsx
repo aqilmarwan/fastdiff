@@ -141,7 +141,7 @@ export function KeyManager({ keys }: { keys: KeyRow[] }) {
                 <p className="flex items-center gap-2 text-sm text-fg">
                   {key.name}
                   {key.revokedAt ? (
-                    <span className="rounded-full border border-line-strong px-2 py-0.5 text-xs text-faint">
+                    <span className="border border-line-strong px-2 py-0.5 text-xs text-faint">
                       revoked
                     </span>
                   ) : null}

@@ -23,40 +23,40 @@ import { BRAND } from "@/lib/brand";
 
 // Must lead the stylesheet -- @import is only valid before other rules.
 const customCss = `
-@import url('https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,400..700;1,400..700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,400..700;1,400..700&family=Geist+Mono:wght@400..600&display=swap');
 
 .light-mode, .dark-mode {
-  --scalar-background-1: #060908;
-  --scalar-background-2: #0a0e0c;
-  --scalar-background-3: #0e1312;
-  --scalar-border-color: #ffffff1f;
+  --scalar-background-1: #0f0f0f;
+  --scalar-background-2: #141414;
+  --scalar-background-3: #1a1a1a;
+  --scalar-border-color: #3d3d3d;
 
-  --scalar-color-1: #e7ece9;
-  --scalar-color-2: #92a19a;
-  --scalar-color-3: #7e8b84;
-  --scalar-color-accent: #3ecf8e;
-  --scalar-background-accent: #14805c26;
+  --scalar-color-1: #f6f1e7;
+  --scalar-color-2: #b3ac9f;
+  --scalar-color-3: #99938a;
+  --scalar-color-accent: #8ea6ff;
+  --scalar-background-accent: #3d63ff26;
 
-  --scalar-color-green: #3ecf8e;
-  --scalar-color-red: #f87171;
-  --scalar-color-yellow: #fbbf24;
+  --scalar-color-green: #5cd6e0;
+  --scalar-color-red: #ff8a8a;
+  --scalar-color-yellow: #ffb21e;
 
-  --scalar-radius: 8px;
-  --scalar-radius-lg: 12px;
-  --scalar-font: 'Public Sans', ui-sans-serif, system-ui, sans-serif;
-  --scalar-font-code: 'SF Mono', 'Monaco', 'Inconsolata', 'Fira Code', ui-monospace, monospace;
+  --scalar-radius: 0px;
+  --scalar-radius-lg: 0px;
+  --scalar-font: 'Inter Tight', ui-sans-serif, system-ui, sans-serif;
+  --scalar-font-code: 'Geist Mono', ui-monospace, monospace;
 }
-.scalar-app { background: #060908; }
+.scalar-app { background: #0f0f0f; }
 
-/* Same type system as the rest of the site (app/globals.css): -0.02em tracking
-   on proportional text, headings at 500 rather than bold, 1.6 prose leading.
+/* Same type system as the rest of the site (app/globals.css): -0.01em tracking
+   on proportional text, headings at 600 and -0.02em, 1.55 prose leading.
    Restated rather than shared, because this page cannot see that stylesheet. */
 .scalar-app {
-  letter-spacing: -0.02em;
-  line-height: 1.6;
+  letter-spacing: -0.01em;
+  line-height: 1.55;
 }
 .scalar-app h1, .scalar-app h2, .scalar-app h3, .scalar-app h4 {
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.15;
 }
