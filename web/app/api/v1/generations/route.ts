@@ -17,6 +17,7 @@ import { after } from "next/server";
 import { authenticated, ok } from "@/lib/api/handler";
 import { runGeneration } from "@/lib/api/inference";
 import { enforceGenerationQuota } from "@/lib/api/ratelimit";
+import { assertSellable } from "@/lib/api/sellable";
 import { createGenerationBody, listGenerationsQuery } from "@/lib/api/schemas";
 import { paginate, serializeGeneration } from "@/lib/api/serialize";
 import { parseBody, parseQuery } from "@/lib/api/validate";
@@ -33,6 +34,8 @@ export const OPTIONS = preflight;
 
 export const POST = authenticated("/v1/generations", async ({ request, actor, log }) => {
   const input = await parseBody(request, createGenerationBody);
+  // Before the quota: a refused variant is a bad request, not a spent generation.
+  await assertSellable(input.variantId);
   await enforceGenerationQuota(actor);
 
   const job = await createGeneration(actor, input);

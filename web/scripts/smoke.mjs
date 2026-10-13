@@ -13,7 +13,16 @@
  *   SESSION=<authjs.session-token> node scripts/smoke.mjs   # include signed-in flows
  */
 
+import { readFileSync } from "node:fs";
+
 const BASE = process.env.BASE ?? "http://localhost:3000";
+
+// The brand is renamable from lib/brand.ts alone, so the assertions read it
+// from there rather than restating it. A regex rather than an import: this is a
+// plain node script and the source is TypeScript.
+const BRAND_NAME = readFileSync(new URL("../lib/brand.ts", import.meta.url), "utf8")
+  .match(/name:\s*"([^"]+)"/)[1];
+const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SESSION = process.env.SESSION ?? "";
 
 let passed = 0;
@@ -86,7 +95,8 @@ await section("every page has an exit", async () => {
     // CC BY 2.0 with AttributionRequired set: the credit is a licence condition,
     // so losing it silently is a licensing problem, not a cosmetic one.
     check(`${path} credits the imagery`, /CC BY/.test(body) && body.includes("ZeptoBars"));
-    check(`${path} carries the copyright`, /©\s*\d{4}\s*fastdiff/.test(body));
+    check(`${path} carries the copyright`,
+          new RegExp(`©\\s*\\d{4}\\s*${escapeRe(BRAND_NAME)}`).test(body));
   }
 });
 
@@ -98,7 +108,7 @@ await section("models are public, and lead through sign-in", async () => {
   // throughput tag. The old check looked for "Peak VRAM"/"Quality" labels,
   // which the gallery layout replaced with tags.
   check("landing shows a model tile", /\/models\/[a-z0-9-]+\.png/.test(home.body));
-  check("tile carries the identifier", body.includes("fastdiff/"));
+  check("tile carries the identifier", body.includes(`${BRAND_NAME}/`));
   check("tile carries throughput", /[0-9.]+ steps\/s/.test(body));
   // The whole flow in one assertion: the card must point at sign-in carrying the
   // playground and the chosen variant, or "see model -> auth -> playground" is
@@ -117,7 +127,9 @@ await section("models are public, and lead through sign-in", async () => {
   // FLUX is served from its own backend on its own TensorRT version, so seeing
   // it beside SDXL is what proves the catalogs are actually merged. Asserted on
   // the product name, because that is what a visitor reads.
-  check("flux is listed alongside sdxl", body.includes("flux2-dev"));
+  check("flux is listed alongside sdxl", body.includes("schnell"));
+  // FLUX.2-dev is FLUX Non-Commercial: it may run, but it is never for sale.
+  check("non-commercial flux2-dev is not on sale", !body.includes("flux2-dev"));
   // Every tile must have artwork. A missing plate is a 404 inside an <img>,
   // which renders as a broken icon and is otherwise completely silent.
   const plates = [...home.body.matchAll(/\/models\/([a-z0-9-]+)\.png/g)].map((m) => m[1]);
@@ -129,9 +141,9 @@ await section("models are public, and lead through sign-in", async () => {
   // Only quantised engines are advertised; the FP16/BF16 references are
   // archived because they exist to be measured against, not to be sold.
   check("advertises the quantised engines",
-        ["sdxl-base-int8", "sdxl-base-fp8", "flux2-dev"].every((id) => body.includes(id)));
+        ["sdxl-base-int8", "sdxl-base-fp8", "schnell"].every((id) => body.includes(id)));
   check("archives the reference builds",
-        !/fastdiff\/(fp16|bf16)-/.test(body));
+        !new RegExp(`${escapeRe(BRAND_NAME)}/(fp16|bf16)-`).test(body));
 });
 
 await section("keyboard users can skip the header", async () => {
