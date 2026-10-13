@@ -52,7 +52,7 @@ function FilterTab({
       href={href}
       aria-current={selected ? "page" : undefined}
       className={`block whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition ${FOCUS_RING_INSET} ${
-        selected ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
+        selected ? "border-primary text-fg" : "border-transparent text-muted hover:text-fg"
       }`}
     >
       {children}

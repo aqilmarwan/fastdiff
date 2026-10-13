@@ -24,7 +24,7 @@ export type ButtonSize = "sm" | "md" | "lg";
 // Written as complete literal strings, never interpolated: Tailwind scans source
 // for whole class names, so `bg-${variant}` would silently compile to nothing.
 const VARIANT: Record<ButtonVariant, string> = {
-  primary: "bg-accent text-ink hover:opacity-90",
+  primary: "bg-primary text-on-primary hover:brightness-110",
   secondary: "border border-line text-fg hover:border-line-strong hover:bg-panel-2",
   danger: "border border-bad/40 text-bad hover:bg-bad/10",
   ghost: "text-muted hover:text-fg",
@@ -108,7 +108,7 @@ export function IconButton({
 export function TextLink({ className = "", ...props }: ComponentProps<typeof Link>) {
   return (
     <Link
-      className={`rounded-md text-accent underline underline-offset-4 transition hover:text-fg ${FOCUS_RING} ${className}`}
+      className={`text-link underline underline-offset-4 transition hover:text-fg ${FOCUS_RING} ${className}`}
       {...props}
     />
   );

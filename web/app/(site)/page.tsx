@@ -88,26 +88,10 @@ export default async function LandingPage() {
 
   return (
     <>
-      {/*
-        overflow-hidden is mandatory: the band is full-bleed and absolutely
-        positioned, and without it the page scrolls sideways at every width.
-        `relative` on the content wrapper is equally mandatory, or the h1 paints
-        underneath the band. Neither mistake throws -- they just look like
-        somebody else's bug.
-
-        No negative z-index here. .app-backdrop is already `fixed; z-index: -1`
-        in the body's stacking context, and competing with it means reasoning
-        about two stacking contexts at once. `absolute inset-0` on the band plus
-        `relative` on the content is one rule that cannot go wrong.
-
-        No offset for the nav either: .glass is sticky, so it occupies normal
-        flow and the band already begins below it.
-      */}
-      <section className="relative overflow-hidden">
-        <div aria-hidden className="hero-wafer" />
+      <section>
         <Container>
-          <div className="relative pt-24 pb-4 sm:pt-36">
-            <h1 className="max-w-3xl text-4xl text-fg sm:text-6xl">
+          <div className="pt-24 pb-4 sm:pt-36">
+            <h1 className="display max-w-4xl text-5xl text-fg sm:text-7xl">
               Inference you can measure
             </h1>
             <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">

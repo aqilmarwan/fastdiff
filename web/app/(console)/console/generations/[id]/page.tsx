@@ -71,7 +71,7 @@ export default async function GenerationDetailPage({
               aria-busy="true"
             >
               <div>
-                <div className="mx-auto mb-3 size-6 animate-spin rounded-full border-2 border-line-strong border-t-accent" />
+                <div className="mx-auto mb-3 size-6 animate-spin rounded-full border-2 border-line-strong border-t-primary" />
                 <p className="text-sm text-fg">
                   {row.status === "queued" ? "Waiting for the GPU" : "Rendering"}
                 </p>

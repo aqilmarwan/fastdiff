@@ -4,6 +4,7 @@ import { Activity, Boxes, Images, KeyRound, LayoutGrid, Wand2 } from "lucide-rea
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { Logo } from "@/components/brand/Logo";
 import { FOCUS_RING, FOCUS_RING_INSET, LinkButton } from "@/components/ui";
 
 import { UserMenu } from "./UserMenu";
@@ -32,16 +33,10 @@ export function Topbar({ user }: { user: { name?: string | null; email?: string 
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:px-6">
         <Link
           href="/console"
-          className={`flex items-center gap-2 rounded-md ${FOCUS_RING}`}
+          aria-label={`${BRAND.name} console`}
+          className={`text-fg ${FOCUS_RING}`}
         >
-          {/* Placeholder mark. Swap for real branding. */}
-          <span
-            aria-hidden
-            className="grid size-6 place-items-center rounded-md bg-accent font-mono text-xs font-medium text-ink"
-          >
-            f
-          </span>
-          <span className="text-sm tracking-tight text-fg">{BRAND.name}</span>
+          <Logo />
         </Link>
 
         <span className="hidden text-faint sm:inline" aria-hidden>
@@ -68,7 +63,7 @@ export function Topbar({ user }: { user: { name?: string | null; email?: string 
                   aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition ${FOCUS_RING_INSET} ${
                     active
-                      ? "border-accent text-fg"
+                      ? "border-primary text-fg"
                       : "border-transparent text-muted hover:text-fg"
                   }`}
                 >
