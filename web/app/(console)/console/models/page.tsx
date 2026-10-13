@@ -4,7 +4,7 @@ import { ErrorState, PageHeader } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
 import { ANNOUNCED, galleryModels, servable } from "@/lib/models";
 
-export const metadata: Metadata = { title: "Models · fastdiff console" };
+export const metadata: Metadata = { title: "Models" };
 
 /** The catalog only changes when the inference service redeploys. */
 export const revalidate = 300;

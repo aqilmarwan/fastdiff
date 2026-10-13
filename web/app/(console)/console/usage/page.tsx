@@ -15,7 +15,7 @@ import { requireActor } from "@/lib/console/session";
 import { countSince } from "@/lib/repo/generations";
 import { summarize } from "@/lib/repo/usage";
 
-export const metadata: Metadata = { title: "Usage · fastdiff console" };
+export const metadata: Metadata = { title: "Usage" };
 
 const WINDOW_DAYS = 30;
 

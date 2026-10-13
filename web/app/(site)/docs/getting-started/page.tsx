@@ -3,15 +3,16 @@ import type { Metadata } from "next";
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { Container } from "@/components/site/Container";
 import { LinkButton, TextLink } from "@/components/ui";
+import { BRAND } from "@/lib/brand";
 
 export const metadata: Metadata = {
-  title: "Getting started · fastdiff API",
+  title: { absolute: `Getting started · ${BRAND.name} API` },
   description: "Create a key, make your first request, and poll a generation.",
 };
 
 const CURL = `# 1. queue a generation
 curl -sS -X POST https://your-app.vercel.app/v1/generations \\
-  -H "Authorization: Bearer $FASTDIFF_API_KEY" \\
+  -H "Authorization: Bearer $${BRAND.apiKeyEnv}" \\
   -H "Content-Type: application/json" \\
   -d '{
     "prompt": "a lighthouse at dusk, dramatic sky",
@@ -23,11 +24,11 @@ curl -sS -X POST https://your-app.vercel.app/v1/generations \\
 
 # 2. poll until it settles
 curl -sS https://your-app.vercel.app/v1/generations/7f3c... \\
-  -H "Authorization: Bearer $FASTDIFF_API_KEY"`;
+  -H "Authorization: Bearer $${BRAND.apiKeyEnv}"`;
 
 const JS = `const BASE = "https://your-app.vercel.app";
 const headers = {
-  Authorization: \`Bearer \${process.env.FASTDIFF_API_KEY}\`,
+  Authorization: \`Bearer \${process.env.${BRAND.apiKeyEnv}}\`,
   "Content-Type": "application/json",
 };
 
@@ -59,7 +60,7 @@ const PY = `import os, time, base64, urllib.request, json
 
 BASE = "https://your-app.vercel.app"
 HEADERS = {
-    "Authorization": f"Bearer {os.environ['FASTDIFF_API_KEY']}",
+    "Authorization": f"Bearer {os.environ['${BRAND.apiKeyEnv}']}",
     "Content-Type": "application/json",
 }
 
@@ -143,11 +144,11 @@ export default function GettingStartedPage() {
             and is not recoverable afterwards. Store it somewhere your code can read, then
             keep it out of version control.
           </p>
-          <CodeBlock label="shell" code={`export FASTDIFF_API_KEY="fd_live_..."`} />
+          <CodeBlock label="shell" code={`export ${BRAND.apiKeyEnv}="fd_live_..."`} />
           <p>
             Every request authenticates with{" "}
             <code className="rounded-md bg-panel px-1.5 py-0.5 font-mono text-xs text-fg">
-              Authorization: Bearer $FASTDIFF_API_KEY
+              Authorization: Bearer ${BRAND.apiKeyEnv}
             </code>
             . Keys are stored hashed, so a lost key is replaced rather than recovered.
           </p>

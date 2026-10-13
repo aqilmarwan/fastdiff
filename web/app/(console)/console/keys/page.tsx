@@ -5,7 +5,7 @@ import { serializeKey } from "@/lib/api/serialize";
 import { requireActor } from "@/lib/console/session";
 import { listKeys } from "@/lib/repo/keys";
 
-export const metadata: Metadata = { title: "API keys · fastdiff console" };
+export const metadata: Metadata = { title: "API keys" };
 
 export default async function KeysPage() {
   const actor = await requireActor();

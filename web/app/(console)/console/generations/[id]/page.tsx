@@ -6,7 +6,7 @@ import { ErrorState, LinkButton, Panel, Row, StatusBadge, Surface } from "@/comp
 import { requireActor } from "@/lib/console/session";
 import { getGeneration } from "@/lib/repo/generations";
 
-export const metadata: Metadata = { title: "Generation · fastdiff console" };
+export const metadata: Metadata = { title: "Generation" };
 
 /** Queued and running jobs refresh so the page settles without a manual reload. */
 export const revalidate = 0;

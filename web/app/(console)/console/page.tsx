@@ -18,7 +18,7 @@ import { requireActor } from "@/lib/console/session";
 import { countSince, listGenerations } from "@/lib/repo/generations";
 import { listKeys } from "@/lib/repo/keys";
 
-export const metadata: Metadata = { title: "Overview · fastdiff console" };
+export const metadata: Metadata = { title: "Overview" };
 
 function monthStart(): Date {
   const now = new Date();

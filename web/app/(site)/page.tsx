@@ -8,9 +8,10 @@ import { LinkButton, TextLink } from "@/components/ui";
 import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
 import { FALLBACK_VARIANTS } from "@/lib/catalog";
 import { ANNOUNCED, galleryModels } from "@/lib/models";
+import { BRAND } from "@/lib/brand";
 
 export const metadata: Metadata = {
-  title: "fastdiff — SDXL image generation API with measured metrics",
+  title: { absolute: `${BRAND.name} - SDXL image generation API with measured metrics` },
   description:
     "Generate images from prompts with SDXL running as prebuilt TensorRT engines, and get back the server-measured latency, throughput and VRAM behind every run.",
 };
@@ -18,8 +19,8 @@ export const metadata: Metadata = {
 /** The catalog changes only on redeploy of the inference service. */
 export const revalidate = 300;
 
-const QUICKSTART = `curl -X POST https://fastdiff.vercel.app/v1/generations \\
-  -H "Authorization: Bearer $FASTDIFF_API_KEY" \\
+const QUICKSTART = `curl -X POST ${BRAND.origin}/v1/generations \\
+  -H "Authorization: Bearer $${BRAND.apiKeyEnv}" \\
   -d '{ "prompt": "a lighthouse at dusk", "variantId": "fp16-base" }'`;
 
 const RESPONSE = `{

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Container } from "@/components/site/Container";
 import { LinkButton } from "@/components/ui";
 import { cn } from "@/lib/utils";
+import { BRAND } from "@/lib/brand";
 
 const TABS = [
   { href: "/docs", label: "Docs" },
@@ -26,7 +27,7 @@ export function Nav() {
           >
             f
           </span>
-          fastdiff
+          {BRAND.name}
         </Link>
 
         <nav className="ml-2 hidden items-center gap-1 sm:flex">

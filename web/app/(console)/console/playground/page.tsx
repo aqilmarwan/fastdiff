@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { Playground } from "@/components/console/Playground";
 import { PageHeader } from "@/components/ui";
 
-export const metadata: Metadata = { title: "Playground · fastdiff console" };
+export const metadata: Metadata = { title: "Playground" };
 
 /**
  * `?variant=` lets the models page hand a choice straight to the form.

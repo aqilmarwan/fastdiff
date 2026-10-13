@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Public_Sans } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
+import { BRAND } from "@/lib/brand";
 
 /**
  * Public Sans, the open (SIL OFL) grotesque fal.ai loads from Google Fonts
@@ -20,7 +21,10 @@ const publicSans = Public_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "fastdiff — SDXL inference, honestly measured",
+  title: {
+    default: `${BRAND.name} - SDXL inference, honestly measured`,
+    template: `%s · ${BRAND.name}`,
+  },
   description:
     "An image generation API for SDXL served as prebuilt TensorRT engines. Every response carries the server-measured latency breakdown, throughput and peak VRAM behind it.",
   // Only the SVG is declared here: app/favicon.ico is picked up by Next's file

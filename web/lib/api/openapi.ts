@@ -19,6 +19,7 @@ import { z } from "zod";
 
 import "./schemas";
 import { limits } from "./ratelimit";
+import { BRAND } from "@/lib/brand";
 
 type Json = Record<string, unknown>;
 
@@ -86,7 +87,7 @@ export function openApiDocument(origin: string): Json {
   return {
     openapi: "3.1.0",
     info: {
-      title: "fastdiff API",
+      title: `${BRAND.name} API`,
       version: "1.0.0",
       summary: "Quantised SDXL image generation with honest, server-measured metrics.",
       description: [

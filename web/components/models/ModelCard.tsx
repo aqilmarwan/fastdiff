@@ -3,6 +3,7 @@ import Link from "next/link";
 import { FOCUS_RING, surfaceClass } from "@/components/ui";
 import { isBenchmarked, servable, typicalSeconds, type GalleryModel } from "@/lib/models";
 import { precisionOf } from "@/lib/precision";
+import { BRAND } from "@/lib/brand";
 
 /**
  * One engine in the gallery.
@@ -108,7 +109,7 @@ export function ModelCard({
 
       <div className="flex flex-1 flex-col p-4">
         <p className="truncate text-sm">
-          <span className="text-faint">fastdiff/</span>
+          <span className="text-faint">{`${BRAND.name}/`}</span>
           <span className="font-medium text-fg">{model.displayId}</span>
         </p>
 

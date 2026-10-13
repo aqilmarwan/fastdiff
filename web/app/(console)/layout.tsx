@@ -1,8 +1,15 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import { SkipLink } from "@/components/SkipLink";
 import { Topbar } from "@/components/console/Topbar";
 import { auth } from "@/lib/auth";
+import { BRAND } from "@/lib/brand";
+
+/** Pages set their own name; the suffix is the brand, from one place. */
+export const metadata: Metadata = {
+  title: { template: `%s · ${BRAND.name} console`, default: `${BRAND.name} console` },
+};
 
 /**
  * The console's auth gate. Every page below this is signed-in only.
