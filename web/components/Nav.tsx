@@ -10,8 +10,10 @@ import { cn } from "@/lib/utils";
 import { BRAND } from "@/lib/brand";
 
 const TABS = [
-  { href: "/docs", label: "Docs" },
-  { href: "/docs/getting-started", label: "Quickstart" },
+  { href: "/studio", label: "Studio" },
+  { href: "/pricing", label: "Pricing" },
+  { href: "/models", label: "Models" },
+  { href: "/docs/getting-started", label: "API" },
 ];
 
 /** Marketing nav for the public site. */
@@ -27,8 +29,7 @@ export function Nav() {
 
         <nav className="ml-2 hidden items-center gap-1 sm:flex">
           {TABS.map(({ href, label }) => {
-            const active =
-              href === "/docs" ? pathname === href : pathname.startsWith(href);
+            const active = pathname.startsWith(href);
             return (
               <LinkButton
                 key={href}
@@ -45,18 +46,19 @@ export function Nav() {
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
-          <LinkButton href="/console" variant="ghost" size="sm">
-            Console
-          </LinkButton>
-          {/* /signin is now a page of this site, so the nav should say when you
-              are on it. Hiding the CTA instead would shift the whole bar. */}
           <LinkButton
             href="/signin"
-            variant="primary"
+            variant="ghost"
             size="sm"
             aria-current={pathname === "/signin" ? "page" : undefined}
+            className={cn(pathname === "/signin" && "text-fg")}
           >
-            Get an API key
+            Sign in
+          </LinkButton>
+          {/* Creators first: the primary action is making an image, free, not
+              getting an API key. Developers find the API in the tabs. */}
+          <LinkButton href="/studio" variant="primary" size="sm">
+            Start free
           </LinkButton>
         </div>
       </Container>

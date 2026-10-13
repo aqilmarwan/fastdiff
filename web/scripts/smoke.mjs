@@ -63,7 +63,10 @@ async function section(title, fn) {
 
 await section("public pages", async () => {
   for (const [path, needle] of [
-    ["/", "Inference you can measure"],
+    ["/", "The cheapest image you'll make today."],
+    ["/pricing", "Fractions of a cent. Every image."],
+    ["/models", "The engines."],
+    ["/studio", "What will you make?"],
     ["/docs/getting-started", "Getting started"],
     ["/signin", "Sign in to the console"],
   ]) {
@@ -88,9 +91,9 @@ await section("every page has an exit", async () => {
   // The closing CTA used to live only on the landing page, so a reader who
   // finished the quickstart hit a dead end. Asserting it on a docs page is what
   // proves it moved into the layout rather than being copied onto one more page.
-  for (const path of ["/", "/docs/getting-started"]) {
+  for (const path of ["/", "/docs/getting-started", "/pricing"]) {
     const body = text((await get(path)).body);
-    check(`${path} closes with the CTA`, body.includes("A key and one request"));
+    check(`${path} closes with the CTA`, body.includes("Your first batch is free."));
     check(`${path} links the reference`, body.includes("API reference"));
     // CC BY 2.0 with AttributionRequired set: the credit is a licence condition,
     // so losing it silently is a licensing problem, not a cosmetic one.
@@ -100,10 +103,22 @@ await section("every page has an exit", async () => {
   }
 });
 
-await section("models are public, and lead through sign-in", async () => {
+await section("the front door makes an image", async () => {
   const home = await get("/");
+  // The hero is a plain GET form into the studio, generating on arrival: it
+  // must work before any JavaScript loads.
+  check("hero form posts the prompt to the studio",
+        /<form[^>]*action="\/studio"[^>]*method="get"/.test(home.body) && /name="go" value="1"/.test(home.body));
+  // The headline claim has to come with its evidence, sourced.
   const body = text(home.body);
-  check("landing lists engines", body.includes("Available engines"));
+  check("hero claim is backed by a sourced comparison", body.includes("Same image, elsewhere") && body.includes("Together AI"));
+  check("no space swallowed after a number", !/\d<!-- -->[a-z]/.test(home.body), "an {expression} lost its trailing space");
+});
+
+await section("models are public, and lead to the studio", async () => {
+  const home = await get("/models");
+  const body = text(home.body);
+  check("models page lists engines", body.includes("The engines."));
   // Assert the tile's own parts: the dithered plate, the identifier and the
   // throughput tag. The old check looked for "Peak VRAM"/"Quality" labels,
   // which the gallery layout replaced with tags.
@@ -113,10 +128,9 @@ await section("models are public, and lead through sign-in", async () => {
   // The whole flow in one assertion: the card must point at sign-in carrying the
   // playground and the chosen variant, or "see model -> auth -> playground" is
   // just three pages that do not know about each other.
-  const cta = home.body.match(/\/signin\?callbackUrl=([^"&]+)/)?.[1] ?? "";
-  const decoded = decodeURIComponent(cta);
-  check("card CTA routes through sign-in to the playground",
-        decoded.startsWith("/console/playground?variant="), decoded || "no CTA found");
+  // A model card leads straight to the studio, where it can be tried with no
+  // account -- not through a sign-in wall first.
+  check("model cards lead to the studio", /href="\/studio"/.test(home.body));
   // The catalog must survive the GPU being asleep. This is the check that would
   // have caught the live homepage rendering an empty space where the models go,
   // because fetchVariants() throws whenever the inference service is down.
@@ -234,9 +248,12 @@ await section("api rejects the unauthenticated", async () => {
 });
 
 await section("old URLs still resolve", async () => {
-  for (const path of ["/studio", "/studio/compare", "/compare"]) {
+  // /studio is a page again; the old compare URLs and the console playground
+  // it replaces lead there.
+  for (const [path, status] of [["/studio/compare", 308], ["/compare", 308], ["/console/playground", 307]]) {
     const r = await get(path);
-    check(`${path} redirects`, r.status === 308, `status ${r.status}`);
+    check(`${path} redirects to the studio`, r.status === status && r.location?.endsWith("/studio"),
+          `status ${r.status} -> ${r.location}`);
   }
 });
 
@@ -245,7 +262,6 @@ if (SESSION) {
     for (const [path, needle] of [
       ["/console", "Overview"],
       ["/console/models", "Models"],
-      ["/console/playground", "Playground"],
       ["/console/generations", "Generations"],
       ["/console/keys", "API keys"],
       ["/console/usage", "Usage"],
