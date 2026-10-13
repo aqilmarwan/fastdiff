@@ -68,7 +68,8 @@ await section("public pages", async () => {
     ["/models", "The engines."],
     ["/studio", "What will you make?"],
     ["/docs/getting-started", "Getting started"],
-    ["/signin", "Sign in to the console"],
+    ["/signin", `Sign in to ${BRAND_NAME}`],
+    ["/signin/check-email", "Check your email."],
   ]) {
     const r = await get(path);
     check(`${path} renders`, r.status === 200, `status ${r.status}`);
@@ -266,6 +267,8 @@ if (SESSION) {
       ["/console/keys", "API keys"],
       ["/console/usage", "Usage"],
       ["/console/settings", "Sign-in methods"],
+      ["/billing", "Billing"],
+      ["/studio", "What will you make?"],
     ]) {
       const r = await get(path, { session: true });
       check(`${path} renders`, r.status === 200, `status ${r.status}`);

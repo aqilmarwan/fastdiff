@@ -15,6 +15,8 @@ import { and, asc, count, desc, eq, gte, inArray, sql, type SQL } from "drizzle-
 
 import { db } from "@/lib/db";
 import { generations, type Generation, type GenerationMetrics } from "@/lib/db/schema";
+import { modeById } from "@/lib/pricing/config";
+
 import type { Actor } from "./actor";
 import { rowsOf } from "./credits";
 
@@ -95,7 +97,10 @@ export async function createGenerations(
       .returning();
   }
 
-  const reason = charge.mode ? `Image, ${charge.mode} mode` : `Image, ${input.variantId} at ${input.steps} steps`;
+  // Written for the customer's statement (the billing page), so the mode's
+  // label, not its id: "Draft image", not "Image, draft mode".
+  const label = charge.mode ? modeById(charge.mode)?.label : undefined;
+  const reason = label ? `${label} image` : `Image, ${input.variantId} at ${input.steps} steps`;
   const result = await db.execute(sql`
     WITH spend AS (
       UPDATE credit_balances

@@ -28,7 +28,7 @@ const QUEUE: Record<QueuePriority, string> = {
  * typed: the number on the toggle is ANNUAL_DISCOUNT, and the yearly price is
  * annualUsd(), so neither can drift from what is charged.
  *
- * Until payments are switched on (STRIPE_SECRET_KEY), the buy buttons say so
+ * Until payments are switched on (lib/billing/stripe.ts), the buy buttons say so
  * and point at the free studio instead of a checkout that does not exist.
  */
 export function PlanCards({ paymentsEnabled }: { paymentsEnabled: boolean }) {
