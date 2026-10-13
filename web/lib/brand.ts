@@ -19,10 +19,11 @@ export const BRAND = {
   name: "Centshot",
   /**
    * Public origin, no trailing slash. Used in code samples and absolute URLs.
-   * Still the deployment the product actually answers on: point it at the new
-   * domain once one is registered and serving, not before.
+   * The domain the product answers on. The vercel.app deployment stays reachable
+   * and stays in the backends' CORS list, so a DNS problem degrades to the old
+   * URL still working rather than to an outage.
    */
-  origin: "https://fastdiff.vercel.app",
+  origin: "https://centshot.ai",
   /** The environment variable the docs tell developers to keep their key in. */
   apiKeyEnv: "CENTSHOT_API_KEY",
 } as const;

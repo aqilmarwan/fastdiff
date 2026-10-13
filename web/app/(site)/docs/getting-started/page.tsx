@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 const CURL = `# 1. queue a generation
-curl -sS -X POST https://your-app.vercel.app/v1/generations \\
+curl -sS -X POST ${BRAND.origin}/v1/generations \\
   -H "Authorization: Bearer $${BRAND.apiKeyEnv}" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -23,10 +23,10 @@ curl -sS -X POST https://your-app.vercel.app/v1/generations \\
 # -> 202 { "id": "7f3c...", "status": "queued", ... }
 
 # 2. poll until it settles
-curl -sS https://your-app.vercel.app/v1/generations/7f3c... \\
+curl -sS ${BRAND.origin}/v1/generations/7f3c... \\
   -H "Authorization: Bearer $${BRAND.apiKeyEnv}"`;
 
-const JS = `const BASE = "https://your-app.vercel.app";
+const JS = `const BASE = "${BRAND.origin}";
 const headers = {
   Authorization: \`Bearer \${process.env.${BRAND.apiKeyEnv}}\`,
   "Content-Type": "application/json",
@@ -58,7 +58,7 @@ console.log(job.metrics.latencyMs.denoise, "ms denoising");
 
 const PY = `import os, time, base64, urllib.request, json
 
-BASE = "https://your-app.vercel.app"
+BASE = "${BRAND.origin}"
 HEADERS = {
     "Authorization": f"Bearer {os.environ['${BRAND.apiKeyEnv}']}",
     "Content-Type": "application/json",

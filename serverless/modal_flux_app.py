@@ -51,7 +51,7 @@ serve_image = (
             # FLUX only: this app serves one architecture, on one TRT version.
             "STUDIO_CATALOGS": CATALOG,
             "STUDIO_MAX_RESIDENT": "1",
-            "STUDIO_CORS_ORIGINS": "https://fastdiff.vercel.app,http://localhost:3000",
+            "STUDIO_CORS_ORIGINS": "https://centshot.ai,https://www.centshot.ai,https://fastdiff.vercel.app,http://localhost:3000",
         }
     )
     .workdir("/root/inference")

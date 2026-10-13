@@ -55,7 +55,7 @@ image = (
             "STUDIO_ATTENTION": ATTENTION,
             "STUDIO_MAX_RESIDENT": "1",
             "HF_HOME": "/cache/huggingface",
-            "STUDIO_CORS_ORIGINS": "https://fastdiff.vercel.app,http://localhost:3000",
+            "STUDIO_CORS_ORIGINS": "https://centshot.ai,https://www.centshot.ai,https://fastdiff.vercel.app,http://localhost:3000",
         }
     )
     .workdir("/root/inference")
