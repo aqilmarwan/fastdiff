@@ -40,20 +40,92 @@ export type ListParams = {
 
 export type Charge = { priceMicros: number; mode: string | null };
 
+const MAX_SEED = 2_147_483_647;
+
+/**
+ * The seed for job `batch.i` of a batch, as SQL.
+ *
+ * Seed 0 means "pick one", and the backend picks a fresh one per job, so a
+ * batch of four comes back as four different images. A fixed seed would make
+ * four identical ones, so job i gets seed + i instead, wrapped to stay a valid
+ * positive int: a seed you can still reproduce one image of the batch from.
+ */
+export function batchSeed(seed: number) {
+  return sql`CASE WHEN ${seed} = 0 THEN 0 ELSE ((${seed} - 1 + batch.i) % ${MAX_SEED}) + 1 END`;
+}
+
 const FREE: Charge = { priceMicros: 0, mode: null };
 
 /**
- * Queue a job, paying for it.
+ * Queue a batch of `n` jobs from one request, paying for all of them.
  *
- * Returns null when the balance does not cover the price, in which case
- * nothing at all was written. For a paid job the debit, the job row and the
- * ledger entry are one statement: the conditional UPDATE on the balance row is
+ * Returns null when the balance does not cover the whole batch, in which case
+ * nothing at all was written: a batch is paid for in full or not created, never
+ * half-charged. For a paid batch the debit, the job rows and one ledger entry
+ * per job are a single statement: the conditional UPDATE on the balance row is
  * what makes two concurrent requests unable to spend the same credit, and the
- * CHECK on that table is the backstop if anything ever tried.
+ * CHECK on that table is the backstop if anything ever tried. One ledger row
+ * per job keeps refunds one-to-one with jobs.
  *
- * A free job (the anonymous allowance, or a fixture) moves no money and writes
- * no ledger row.
+ * A free batch (a fixture; visitors go through lib/repo/anonymous.ts) moves no
+ * money and writes no ledger rows.
  */
+export async function createGenerations(
+  actor: Actor,
+  input: GenerationInput,
+  charge: Charge,
+  n: number,
+): Promise<Generation[] | null> {
+  if (!Number.isInteger(n) || n < 1) throw new Error(`batch size must be a positive integer: ${n}`);
+
+  if (charge.priceMicros === 0) {
+    return db
+      .insert(generations)
+      .values(
+        Array.from({ length: n }, (_, i) => ({
+          ...input,
+          // Same rule as batchSeed(), for the rows built here rather than in SQL.
+          seed: input.seed === 0 ? 0 : ((input.seed - 1 + i) % MAX_SEED) + 1,
+          ownerId: actor.userId,
+          apiKeyId: actor.apiKeyId,
+          status: "queued" as const,
+          mode: charge.mode,
+        })),
+      )
+      .returning();
+  }
+
+  const reason = charge.mode ? `Image, ${charge.mode} mode` : `Image, ${input.variantId} at ${input.steps} steps`;
+  const result = await db.execute(sql`
+    WITH spend AS (
+      UPDATE credit_balances
+        SET micros = micros - ${charge.priceMicros * n}, updated_at = now()
+        WHERE owner_id = ${actor.userId} AND micros >= ${charge.priceMicros * n}
+        RETURNING owner_id
+    ), job AS (
+      INSERT INTO generations (
+        id, owner_id, api_key_id, status, variant_id, prompt, negative_prompt,
+        steps, guidance, seed, width, height, mode, price_micros
+      )
+      SELECT gen_random_uuid()::text, owner_id, ${actor.apiKeyId}, 'queued', ${input.variantId}, ${input.prompt},
+             ${input.negativePrompt}, ${input.steps}, ${input.guidance}, ${batchSeed(input.seed)},
+             ${input.width}, ${input.height}, ${charge.mode}, ${charge.priceMicros}
+      FROM spend, generate_series(0, ${n - 1}) AS batch(i)
+      RETURNING id, owner_id
+    ), entry AS (
+      INSERT INTO credit_ledger (id, owner_id, kind, amount_micros, reason, generation_id, idempotency_key)
+      SELECT gen_random_uuid()::text, owner_id, 'debit', ${-charge.priceMicros}, ${reason}, id, 'debit:' || id
+      FROM job
+      RETURNING id
+    )
+    SELECT id FROM job
+  `);
+  const ids = rowsOf<{ id: string }>(result).map((row) => row.id);
+  if (ids.length === 0) return null;
+  return getGenerationsByIds(actor, ids);
+}
+
+/** Queue one job, paying for it. Null when the balance does not cover it. */
 export async function createGeneration(actor: Actor, input: GenerationInput): Promise<Generation>;
 export async function createGeneration(
   actor: Actor,
@@ -65,42 +137,19 @@ export async function createGeneration(
   input: GenerationInput,
   charge: Charge = FREE,
 ): Promise<Generation | null> {
-  if (charge.priceMicros === 0) {
-    const [row] = await db
-      .insert(generations)
-      .values({ ...input, ownerId: actor.userId, apiKeyId: actor.apiKeyId, status: "queued", mode: charge.mode })
-      .returning();
-    return row;
-  }
+  const created = await createGenerations(actor, input, charge, 1);
+  return created?.[0] ?? null;
+}
 
-  const id = crypto.randomUUID();
-  const reason = charge.mode ? `Image, ${charge.mode} mode` : `Image, ${input.variantId} at ${input.steps} steps`;
-  const result = await db.execute(sql`
-    WITH spend AS (
-      UPDATE credit_balances
-        SET micros = micros - ${charge.priceMicros}, updated_at = now()
-        WHERE owner_id = ${actor.userId} AND micros >= ${charge.priceMicros}
-        RETURNING owner_id
-    ), job AS (
-      INSERT INTO generations (
-        id, owner_id, api_key_id, status, variant_id, prompt, negative_prompt,
-        steps, guidance, seed, width, height, mode, price_micros
-      )
-      SELECT ${id}, owner_id, ${actor.apiKeyId}, 'queued', ${input.variantId}, ${input.prompt},
-             ${input.negativePrompt}, ${input.steps}, ${input.guidance}, ${input.seed},
-             ${input.width}, ${input.height}, ${charge.mode}, ${charge.priceMicros}
-      FROM spend
-      RETURNING id, owner_id
-    ), entry AS (
-      INSERT INTO credit_ledger (id, owner_id, kind, amount_micros, reason, generation_id, idempotency_key)
-      SELECT ${crypto.randomUUID()}, owner_id, 'debit', ${-charge.priceMicros}, ${reason}, id, 'debit:' || id
-      FROM job
-      RETURNING id
-    )
-    SELECT id FROM job
-  `);
-  if (rowsOf(result).length === 0) return null;
-  return getGeneration(actor, id);
+/** Several of an owner's jobs by id, in the order asked for. Others' ids are skipped. */
+export async function getGenerationsByIds(actor: Actor, ids: string[]): Promise<Generation[]> {
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select()
+    .from(generations)
+    .where(and(inArray(generations.id, ids), eq(generations.ownerId, actor.userId)));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return ids.map((id) => byId.get(id)).filter((row): row is Generation => row !== undefined);
 }
 
 export async function getGeneration(actor: Actor, id: string): Promise<Generation | null> {

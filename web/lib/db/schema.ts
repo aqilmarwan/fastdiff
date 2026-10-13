@@ -17,6 +17,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -230,6 +231,45 @@ export const creditBalances = pgTable(
   (t) => [check("credit_balances_non_negative", sql`${t.micros} >= 0`)],
 );
 
+/* ----------------------------------------------------------- Anonymous -- */
+
+/**
+ * A visitor generating without an account (the no-signup playground).
+ *
+ * Each one is backed by a "shadow" row in `user` -- no name, no email, never
+ * signed in -- so every generation still has an owner, and the authorization
+ * boundary (every query scoped by owner) needs no anonymous special case. The
+ * browser holds a random token in a cookie; only its SHA-256 lives here, the
+ * same reasoning as API keys.
+ *
+ * `ipHash` is an HMAC of the client address under AUTH_SECRET: enough to cap
+ * how many free images one address takes per day across cleared cookies, not
+ * enough to recover the address. Claiming on sign-in moves the shadow user's
+ * generations to the real account and retires the token.
+ */
+export const anonymousSessions = pgTable(
+  "anonymous_sessions",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    ipHash: text("ip_hash").notNull(),
+    /**
+     * Today's free images, as a counter rather than a count of rows: a
+     * conditional UPDATE on this row, in the same statement that creates the
+     * jobs, is what keeps parallel requests from taking the allowance twice
+     * (counting then inserting would let two requests both see "0 used").
+     */
+    allowanceDay: date("allowance_day", { mode: "string" }),
+    allowanceUsed: integer("allowance_used").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    claimedBy: text("claimed_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("anonymous_sessions_ip_created_idx").on(t.ipHash, t.createdAt)],
+);
+
 /* --------------------------------------------------------------- Usage -- */
 
 /**
@@ -264,3 +304,4 @@ export type ApiKey = typeof apiKeys.$inferSelect;
 export type Generation = typeof generations.$inferSelect;
 export type UsageEvent = typeof usageEvents.$inferSelect;
 export type LedgerEntry = typeof creditLedger.$inferSelect;
+export type AnonymousSession = typeof anonymousSessions.$inferSelect;

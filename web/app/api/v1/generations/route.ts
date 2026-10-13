@@ -12,26 +12,18 @@
  * cron at /api/cron/reconcile fails the stranded row so it can't hang forever.
  */
 
-import { after } from "next/server";
-
 import { insufficientCredit, invalidRequest } from "@/lib/api/errors";
 import { authenticated, ok } from "@/lib/api/handler";
-import { runGeneration } from "@/lib/api/inference";
 import { enforceGenerationQuota } from "@/lib/api/ratelimit";
 import { assertSellable } from "@/lib/api/sellable";
+import { dispatch } from "@/lib/generation/dispatch";
 import { quote } from "@/lib/pricing/price";
 import { balanceMicros } from "@/lib/repo/credits";
 import { createGenerationBody, listGenerationsQuery } from "@/lib/api/schemas";
 import { paginate, serializeGeneration } from "@/lib/api/serialize";
 import { parseBody, parseQuery } from "@/lib/api/validate";
 import { preflight } from "@/lib/api/cors";
-import {
-  createGeneration,
-  listGenerations,
-  markFailed,
-  markRunning,
-  markSucceeded,
-} from "@/lib/repo/generations";
+import { createGeneration, listGenerations } from "@/lib/repo/generations";
 
 export const OPTIONS = preflight;
 
@@ -58,18 +50,7 @@ export const POST = authenticated("/v1/generations", async ({ request, actor, lo
     priceMicros: job.priceMicros,
   });
 
-  after(async () => {
-    try {
-      await markRunning(job.id);
-      const result = await runGeneration(input);
-      await markSucceeded(job.id, result);
-      log.info("generation succeeded", { generationId: job.id });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      await markFailed(job.id, message);
-      log.error("generation failed", { generationId: job.id, error: message });
-    }
-  });
+  dispatch([job], log);
 
   return ok(serializeGeneration(job), 202, { Location: `/v1/generations/${job.id}` });
 });

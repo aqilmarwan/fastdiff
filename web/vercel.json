@@ -101,6 +101,9 @@
   "functions": {
     "app/api/v1/generations/route.ts": {
       "maxDuration": 300
+    },
+    "app/api/studio/generations/route.ts": {
+      "maxDuration": 300
     }
   }
 }
