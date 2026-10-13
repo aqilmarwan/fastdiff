@@ -37,7 +37,9 @@ import NextAuth from "next-auth";
 import { cookies } from "next/headers";
 import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
+import Resend from "next-auth/providers/resend";
 
+import { emailSignInEnabled, sendSignInEmail } from "./auth/email";
 import { getDb } from "./db";
 import { accounts, sessions, users, verificationTokens } from "./db/schema";
 import { withContext } from "./api/logger";
@@ -57,9 +59,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
   }),
   // Passed bare: Auth.js derives AUTH_GITHUB_ID / AUTH_GOOGLE_ID and their
   // secrets from each provider's id, so there is nothing to wire by hand.
-  providers: [GitHub, Google],
+  providers: [
+    GitHub,
+    Google,
+    // A magic link, for creators without a GitHub or Google account they want
+    // to use. Only when configured: lib/auth/email.ts. The key is read from
+    // AUTH_RESEND_KEY by the provider itself.
+    ...(emailSignInEnabled()
+      ? [Resend({ from: process.env.AUTH_EMAIL_FROM, sendVerificationRequest: sendSignInEmail })]
+      : []),
+  ],
   session: { strategy: "database" },
-  pages: { signIn: "/signin", error: "/signin" },
+  pages: { signIn: "/signin", error: "/signin", verifyRequest: "/signin/check-email" },
   events: {
     /**
      * A new account starts with the welcome bonus. Fired once, when the

@@ -48,6 +48,33 @@ export async function signInAction(formData: FormData) {
  * the current session rather than creating a user, because a database session is
  * present when the callback lands.
  */
+/**
+ * Email a magic link. The address is checked here, not trusted: a malformed
+ * one would otherwise surface as a provider error with nothing useful to say.
+ */
+export async function emailSignInAction(formData: FormData) {
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const redirectTo = safeCallbackUrl(formData.get("callbackUrl"));
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    redirect(`/signin?error=EmailSignin&callbackUrl=${encodeURIComponent(redirectTo)}`);
+  }
+
+  const failed = `/signin?error=EmailSignin&callbackUrl=${encodeURIComponent(redirectTo)}`;
+  let destination: string;
+  try {
+    // redirect: false, because Auth.js handles a failed send itself: it
+    // redirects to its error page with the generic "Configuration" code, and
+    // this action would never see it. Asked for the destination instead, it
+    // can tell the check-your-email page from an error and say the right thing.
+    destination = await signIn("resend", { email, redirectTo, redirect: false });
+  } catch (error) {
+    if (error instanceof AuthError) redirect(failed);
+    throw error;
+  }
+  if (new URL(destination, "http://local").searchParams.has("error")) redirect(failed);
+  redirect(destination);
+}
+
 export async function linkProviderAction(formData: FormData) {
   const provider = formData.get("provider");
   if (!isProviderId(provider)) redirect("/console/settings?error=Configuration");

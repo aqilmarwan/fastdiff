@@ -20,7 +20,9 @@ const MESSAGES: Record<string, string> = {
   OAuthCallbackError:
     "The provider did not finish signing you in. That usually means the request was cancelled or expired. Try again.",
   MissingCSRF: "Your sign-in request expired. Reload the page and try again.",
-  Verification: "That sign-in link has expired or was already used.",
+  Verification: "That sign-in link has expired or was already used. Ask for a new one below.",
+  // Set by our own email sign-in action (Auth.js would collapse it to Configuration).
+  EmailSignin: "We could not send the sign-in email. Check the address and try again.",
   Configuration:
     "Sign-in is misconfigured on our side. This has been logged; please try again shortly.",
 };
