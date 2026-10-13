@@ -1,7 +1,7 @@
 <a id="readme-top"></a>
 
 <p align="center">
-  <img src="public/fastdiff-logo.svg" alt="fastdiff" width="350" height=auto />
+  <img src="public/fastdiff-logo.svg" alt="Centshot" width="350" height=auto />
 </p>
 
 <div align="center">
@@ -17,7 +17,7 @@
   <a href="">
     <img src="https://img.shields.io/github/last-commit/aqilmarwan/fastdiff?style=flat-square" alt="last update" /></a>
   <h4>
-    <a href="https://fastdiff.vercel.app">Live demo</a>
+    <a href="https://centshot.ai">Live demo</a>
   </h4>
 </div>
 
@@ -72,7 +72,7 @@
 
 ## Overview
 
-**fastdiff** exists to answer one question with real numbers: *what does quantising
+**Centshot** exists to answer one question with real numbers: *what does quantising
 SDXL actually cost you, and what does it buy?* It serves the same SDXL 1.0 model as
 a matrix of **precision × style** TensorRT engines — FP16, INT8, FP8, each as Base
 or LoRA — and measures the tradeoff for each on **consistent, dedicated GPU
@@ -189,7 +189,7 @@ stateDiagram-v2
 - `GET /healthz`
 - `POST /v1/images/generations` - the OpenAI Images shape, non-streaming. Same
   backend, same engines; it exists so a standard harness (NVIDIA AIPerf, or any
-  OpenAI client) can drive the service without speaking fastdiff's SSE contract.
+  OpenAI client) can drive the service without speaking Centshot's SSE contract.
   The variant is chosen with the OpenAI `model` field, and the server-measured
   metrics ride back in a `fastdiff` block alongside the image.
 - `GET /gpu/metrics` - GPU telemetry (power, utilization, VRAM, temperature) in
@@ -430,7 +430,7 @@ paid for them. [**AIPerf**](https://github.com/ai-dynamo/aiperf) - NVIDIA's
 generative-AI load generator, part of [Dynamo](https://github.com/ai-dynamo) and
 the successor to `genai-perf` - is the independent second opinion: an outside
 tool, driving the same warm GPU through the OpenAI-compatible endpoint, with no
-knowledge of fastdiff at all.
+knowledge of Centshot at all.
 
 `serverless/bench_aiperf.py` wraps it: it writes the prompt file, invokes
 `aiperf profile` with the flags the endpoint needs, and reports the percentile +
