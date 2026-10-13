@@ -6,6 +6,8 @@ import { FOCUS_RING, LinkButton } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import type { Viewer } from "@/lib/studio/wallet";
 
+import { MobileMenu } from "@/components/site/MobileMenu";
+
 import { AppNav } from "./AppNav";
 import { WalletChip } from "./WalletChip";
 
@@ -33,6 +35,18 @@ export function AppBar({ viewer }: { viewer: Viewer }) {
               Sign up free
             </LinkButton>
           )}
+          <MobileMenu
+            links={[
+              { href: "/studio", label: "Studio" },
+              ...(viewer.user
+                ? [
+                    { href: "/console/generations", label: "Library" },
+                    { href: "/billing", label: "Billing" },
+                  ]
+                : [{ href: "/pricing", label: "Pricing" }]),
+              { href: "/docs", label: "API" },
+            ]}
+          />
         </div>
       </div>
     </header>
