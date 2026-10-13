@@ -75,12 +75,12 @@ export default async function SettingsPage({
 
         <Panel
           title="Limits"
-          hint="Rate limits shape bursts. The monthly quota is what bounds GPU spend."
+          hint="Credit is what bounds spending. These stop bursts, and a leaked key draining a balance."
         >
           <dl className="divide-y divide-line">
             <Row label="Rate limit" value={`${limits.perMinute()} requests / minute / key`} />
             <Row
-              label="Monthly quota"
+              label="Monthly safety cap"
               value={`${limits.monthlyQuota().toLocaleString()} generations`}
             />
           </dl>

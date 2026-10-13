@@ -8,6 +8,7 @@
 
 import { db } from "@/lib/db";
 import { accounts, users } from "@/lib/db/schema";
+import { grantWelcomeBonus } from "@/lib/repo/credits";
 import { createKey } from "@/lib/repo/keys";
 import type { Actor } from "@/lib/repo/actor";
 
@@ -31,7 +32,7 @@ let counter = 0;
  */
 export async function makeUser(
   name = "user",
-  { providers = [] as string[] } = {},
+  { providers = [] as string[], credit = true } = {},
 ): Promise<TestUser> {
   counter += 1;
   const [row] = await db
@@ -49,6 +50,10 @@ export async function makeUser(
       })),
     );
   }
+
+  // What a real sign-up gets (lib/auth.ts, events.createUser), so a fixture
+  // user can spend like a new customer can.
+  if (credit) await grantWelcomeBonus(row.id);
 
   const sessionActor: Actor = { userId: row.id, apiKeyId: null, via: "session" };
   const { key, plaintext } = await createKey(sessionActor, "test key");

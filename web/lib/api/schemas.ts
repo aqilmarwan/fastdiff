@@ -98,6 +98,14 @@ export const generationSchema = z
     seed: z.int(),
     width: z.int(),
     height: z.int(),
+    mode: z.enum(["draft", "fast", "max"]).nullable().meta({
+      description: "The creator mode this was charged as, or null when priced by steps beyond every mode.",
+    }),
+    priceMicros: z.int().meta({
+      description:
+        "What it cost, in millionths of a US dollar, debited when queued. Refunded in full if the job fails or is canceled.",
+      example: 1400,
+    }),
     imageUrl: z.string().nullable().meta({
       description: "Base64 data URL of the image. Null until the job succeeds.",
     }),

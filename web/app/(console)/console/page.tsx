@@ -12,9 +12,11 @@ import {
   StatusBadge,
   Surface,
 } from "@/components/ui";
-import { limits } from "@/lib/api/ratelimit";
+import { DEFAULT_MODE, microsToUsd, modeById } from "@/lib/pricing/config";
+import { formatUsd } from "@/lib/pricing/format";
 import { precisionOf } from "@/lib/precision";
 import { requireActor } from "@/lib/console/session";
+import { balanceMicros } from "@/lib/repo/credits";
 import { countSince, listGenerations } from "@/lib/repo/generations";
 import { listKeys } from "@/lib/repo/keys";
 
@@ -27,23 +29,24 @@ function monthStart(): Date {
 
 async function Stats() {
   const actor = await requireActor();
-  const [used, keys, recent] = await Promise.all([
+  const [balance, used, keys] = await Promise.all([
+    balanceMicros(actor),
     countSince(actor, monthStart()),
     listKeys(actor),
-    listGenerations(actor, { limit: 1, offset: 0, sort: "created_at", order: "desc" }),
   ]);
 
-  const quota = limits.monthlyQuota();
+  const fast = modeById(DEFAULT_MODE)!;
   const live = keys.filter((key) => !key.revokedAt).length;
 
   return (
     <div className="grid gap-3 sm:grid-cols-3">
+      {/* Credit first: it is what decides whether the next request runs. */}
       <StatTile
-        label="Generations this month"
-        value={used.toLocaleString()}
-        hint={`${Math.max(quota - used, 0).toLocaleString()} of ${quota.toLocaleString()} remaining`}
+        label="Credit"
+        value={formatUsd(microsToUsd(balance))}
+        hint={`About ${Math.floor(balance / fast.priceMicros).toLocaleString()} ${fast.label} images`}
       />
-      <StatTile label="Total generations" value={recent.total.toLocaleString()} />
+      <StatTile label="Generations this month" value={used.toLocaleString()} />
       <StatTile
         label="Active API keys"
         value={live.toLocaleString()}

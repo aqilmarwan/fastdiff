@@ -39,6 +39,7 @@ import Google from "next-auth/providers/google";
 
 import { getDb } from "./db";
 import { accounts, sessions, users, verificationTokens } from "./db/schema";
+import { grantWelcomeBonus } from "./repo/credits";
 
 // Config is a function, not an object, so the adapter is built per request. It
 // inspects the handle to detect the dialect, which means it needs the real
@@ -56,6 +57,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
   providers: [GitHub, Google],
   session: { strategy: "database" },
   pages: { signIn: "/signin", error: "/signin" },
+  events: {
+    /**
+     * A new account starts with the welcome bonus. Fired once, when the
+     * adapter creates the user row; idempotent anyway, keyed on the user id.
+     */
+    async createUser({ user }) {
+      if (user.id) await grantWelcomeBonus(user.id);
+    },
+  },
   callbacks: {
     /**
      * Refuse an unverified Google identity outright. Without this, someone could
