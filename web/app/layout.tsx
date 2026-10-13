@@ -21,6 +21,11 @@ const interTight = Inter_Tight({ variable: "--font-inter-tight", subsets: ["lati
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"], display: "swap" });
 
 export const metadata: Metadata = {
+  // Absolute URLs for Open Graph, canonicals and anything else Next resolves
+  // relatively. Without it Next falls back to VERCEL_URL -- the per-deployment
+  // hostname -- so a shared link's card pointed at a URL that changes every
+  // deploy. It reads BRAND.origin so the rename stays a one-line change.
+  metadataBase: new URL(BRAND.origin),
   title: {
     default: `${BRAND.name} - SDXL inference, honestly measured`,
     template: `%s · ${BRAND.name}`,
