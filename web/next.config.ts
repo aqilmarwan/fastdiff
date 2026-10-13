@@ -20,13 +20,14 @@ const nextConfig: NextConfig = {
       { source: "/openapi.json", destination: "/api/openapi" },
     ];
   },
-  // The studio used to be the whole site. It is now a signed-in playground that
-  // runs through /v1, so the old public URLs point there rather than 404ing.
+  // /studio is the product again: the creator studio, open without an account.
+  // The old compare URLs, and the console playground it replaces, lead there.
+  // Temporary (307) for the playground, since the console is being rebuilt.
   async redirects() {
     return [
-      { source: "/studio", destination: "/console/playground", permanent: true },
-      { source: "/studio/compare", destination: "/console/playground", permanent: true },
-      { source: "/compare", destination: "/console/playground", permanent: true },
+      { source: "/studio/compare", destination: "/studio", permanent: true },
+      { source: "/compare", destination: "/studio", permanent: true },
+      { source: "/console/playground", destination: "/studio", permanent: false },
     ];
   },
 };

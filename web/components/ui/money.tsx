@@ -14,7 +14,7 @@
 
 import type { ReactNode } from "react";
 
-import { formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
+import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
 import type { Saving } from "@/lib/pricing/market";
 
 /** A price as a tag: on image tiles, plan cards, anywhere money is the point. */
@@ -58,6 +58,7 @@ export function Receipt({
   images,
   lines = [],
   saving,
+  note,
 }: {
   paidUsd: number;
   seconds: number;
@@ -65,12 +66,15 @@ export function Receipt({
   /** Extra rows, e.g. model and mode. Paid, time and images are always shown. */
   lines?: ReceiptLine[];
   saving: Saving | null;
+  /** Replaces the footnote, e.g. on a free image, where the useful line is what it would have cost. */
+  note?: ReactNode;
 }) {
   const rows: ReceiptLine[] = [
     ...lines,
     { label: "Images", value: images.toLocaleString("en-US") },
     { label: "Time", value: formatSeconds(seconds) },
-    { label: "Paid", value: formatUsd(paidUsd) },
+    // When the headline is already what was paid, a "Paid" row only repeats it.
+    ...(saving ? [{ label: "Paid", value: formatUsd(paidUsd) }] : []),
   ];
 
   return (
@@ -80,7 +84,7 @@ export function Receipt({
         {saving ? formatPercent(saving.fraction) : formatUsd(paidUsd)}
       </p>
 
-      <dl className="mt-6 grid grid-cols-[repeat(auto-fit,minmax(4.5rem,1fr))] gap-3 border-t border-current pt-4 text-sm">
+      <dl className="mt-6 grid grid-cols-[repeat(auto-fit,minmax(4rem,1fr))] gap-x-3 gap-y-4 border-t border-current pt-4 text-sm">
         {rows.map(({ label, value }) => (
           <div key={label}>
             <dt className="opacity-80">{label}</dt>
@@ -90,11 +94,13 @@ export function Receipt({
       </dl>
 
       <p className="mt-4 text-xs leading-relaxed opacity-80">
-        {saving ? (
+        {note ? (
+          note
+        ) : saving ? (
           <>
             {formatUsd(saving.usd)} less per image than {saving.reference.price.competitor} at{" "}
             {formatUsd(saving.reference.usd)}, the cheapest comparable price we found (checked{" "}
-            {saving.reference.price.verifiedOn}).
+            {formatDay(saving.reference.price.verifiedOn)}).
           </>
         ) : (
           "No current market price to compare against, so no saving is claimed."

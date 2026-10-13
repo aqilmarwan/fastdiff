@@ -60,7 +60,7 @@ describe("a first-time visitor", () => {
     const body = await json<Created>(response);
     expect(body.data).toHaveLength(4);
     expect(body.data.every((job) => job.priceMicros === 0 && job.mode === "fast")).toBe(true);
-    expect(body.wallet).toEqual({ kind: "visitor", freeRemaining: 0 });
+    expect(body.wallet).toEqual({ kind: "visitor", freeRemaining: 0, freeDaily: FREE.anonymousDailyImages });
   });
 
   it("is refused once today's allowance is spent, with when it resets", async () => {
@@ -135,6 +135,16 @@ describe("what a visitor can see", () => {
       undefined,
     );
     expect(response.status).toBe(401);
+  });
+
+  it("gets the same wallet shape from a generation as from the wallet route", async () => {
+    // The studio replaces its wallet with whichever arrived last; a field one
+    // response lacks rendered as "0 of undefined" on screen.
+    const created = await generate({ n: 1 });
+    const cookie = cookieFrom(created);
+    const fromGenerate = (await json<Created>(created)).wallet;
+    const fromWallet = await json(await walletRoute(request("/api/studio/wallet", { headers: { cookie } }), undefined));
+    expect(Object.keys(fromGenerate).sort()).toEqual(Object.keys(fromWallet).sort());
   });
 
   it("reads its wallet", async () => {

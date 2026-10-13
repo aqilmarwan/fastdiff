@@ -19,7 +19,7 @@ import { studioGenerationBody } from "@/lib/api/schemas";
 import { serializeGeneration } from "@/lib/api/serialize";
 import { parseBody } from "@/lib/api/validate";
 import { dispatch } from "@/lib/generation/dispatch";
-import { modeById } from "@/lib/pricing/config";
+import { FREE, modeById } from "@/lib/pricing/config";
 import {
   PER_IP_DAILY,
   allowance,
@@ -68,7 +68,13 @@ export const POST = authenticated(
       return ok(
         {
           data: jobs.map(serializeGeneration),
-          wallet: { kind: "visitor", freeRemaining: (await allowance(actor)).remaining },
+          // The same shape as GET /api/studio/wallet: the studio replaces its
+          // wallet with this, so a missing field shows up as "undefined" on screen.
+          wallet: {
+            kind: "visitor",
+            freeRemaining: (await allowance(actor)).remaining,
+            freeDaily: FREE.anonymousDailyImages,
+          },
         },
         202,
       );
