@@ -33,6 +33,12 @@ export default function BrandLabIndex() {
             pricing. Pick one to build on, or name what to borrow from each. Every palette here clears WCAG AA,
             measured by the test suite rather than by eye.
           </p>
+          <p className="mt-4 text-sm">
+            <span className="text-white/60">Chosen: Pop editorial. </span>
+            <Link href="/_brand/system" className="font-medium text-white underline underline-offset-4">
+              See it built as the production design system &rarr;
+            </Link>
+          </p>
 
           <div className="mt-12 grid gap-5 lg:grid-cols-3">
             {DIRECTIONS.map((dir) => (
