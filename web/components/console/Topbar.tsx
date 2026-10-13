@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { FOCUS_RING, FOCUS_RING_INSET, LinkButton } from "@/components/ui";
 
 import { UserMenu } from "./UserMenu";
+import { BRAND } from "@/lib/brand";
 
 const TABS = [
   { href: "/console", label: "Overview", icon: LayoutGrid },
@@ -40,7 +41,7 @@ export function Topbar({ user }: { user: { name?: string | null; email?: string 
           >
             f
           </span>
-          <span className="text-sm tracking-tight text-fg">fastdiff</span>
+          <span className="text-sm tracking-tight text-fg">{BRAND.name}</span>
         </Link>
 
         <span className="hidden text-faint sm:inline" aria-hidden>

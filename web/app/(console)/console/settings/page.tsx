@@ -11,7 +11,7 @@ import { PROVIDERS, PROVIDER_LABELS } from "@/lib/auth/providers";
 import { requireActor } from "@/lib/console/session";
 import { listConnections } from "@/lib/repo/accounts";
 
-export const metadata: Metadata = { title: "Settings · fastdiff console" };
+export const metadata: Metadata = { title: "Settings" };
 
 export default async function SettingsPage({
   searchParams,

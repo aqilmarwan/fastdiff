@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton } from "@/components/ui";
+import { BRAND } from "@/lib/brand";
 
 const LINKS = [
   { href: "/docs", label: "API reference" },
@@ -67,7 +68,7 @@ export function Footer() {
           {/* The two pieces of fine print, on one line: whose site this is, and
               whose photograph the hero is built from. */}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-faint">
-            <p>&copy; {COPYRIGHT_YEAR} fastdiff</p>
+            <p>&copy; {COPYRIGHT_YEAR} {BRAND.name}</p>
 
             {/* Not decoration. The hero band and every model plate derive from
                 Wikimedia Commons photographs, and the CC BY ones carry

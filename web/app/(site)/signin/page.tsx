@@ -8,10 +8,11 @@ import { auth } from "@/lib/auth";
 import { safeCallbackUrl } from "@/lib/auth/callback-url";
 import { signInErrorMessage } from "@/lib/auth/errors";
 import { PROVIDERS, PROVIDER_LABELS } from "@/lib/auth/providers";
+import { BRAND } from "@/lib/brand";
 
 export const metadata: Metadata = {
-  title: "Sign in · fastdiff",
-  description: "Sign in to the fastdiff console to manage API keys and generations.",
+  title: "Sign in",
+  description: `Sign in to the ${BRAND.name} console to manage API keys and generations.`,
 };
 
 export default async function SignInPage({

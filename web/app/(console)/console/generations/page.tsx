@@ -19,7 +19,7 @@ import { requireActor } from "@/lib/console/session";
 import { listGenerations } from "@/lib/repo/generations";
 import type { Generation } from "@/lib/db/schema";
 
-export const metadata: Metadata = { title: "Generations · fastdiff console" };
+export const metadata: Metadata = { title: "Generations" };
 
 const PAGE_SIZE = 20;
 

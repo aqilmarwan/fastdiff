@@ -130,3 +130,28 @@ describe("tone maps use literal classes", () => {
     expect(interpolated, `${file} interpolates a Tailwind class name`).toEqual([]);
   });
 });
+
+describe("the brand name lives in one place", () => {
+  // The product is being renamed (docs/brand/naming.md). That has to be a
+  // one-line change in lib/brand.ts, which it only is if nothing else spells
+  // the name out. Comments are stripped first: prose may mention it freely.
+  //
+  // Exempt, because they are protocol rather than branding (see lib/brand.ts):
+  // the inference service's `fastdiff` response field. The `fd_live_` key
+  // prefix needs no exemption -- it does not contain the name.
+  const EXEMPT = new Set(["lib/brand.ts", "lib/api/inference.ts"]);
+
+  it.each(SOURCES.filter((file) => !EXEMPT.has(file)))("%s does not hardcode it", (file) => {
+    const hits = stripComments(read(file))
+      .split("\n")
+      .filter((line) => /fastdiff/i.test(line));
+    expect(hits, `${file} spells out the brand; read it from BRAND instead`).toEqual([]);
+  });
+
+  it("lib/api/inference.ts mentions it only as the backend's wire field", () => {
+    const hits = stripComments(read("lib/api/inference.ts"))
+      .split("\n")
+      .filter((line) => /fastdiff/i.test(line));
+    for (const line of hits) expect(line).toMatch(/\bfastdiff\??[.:]/);
+  });
+});

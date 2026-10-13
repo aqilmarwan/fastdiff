@@ -7,6 +7,7 @@ import { useTransition } from "react";
 
 import { signOutAction } from "@/app/(console)/actions";
 import { FOCUS_RING, FOCUS_RING_INSET } from "@/components/ui";
+import { BRAND } from "@/lib/brand";
 
 type Props = {
   user: { name?: string | null; email?: string | null; image?: string | null };
@@ -89,7 +90,7 @@ export function UserMenu({ user }: Props) {
               className={`flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted data-highlighted:bg-panel-2 data-highlighted:text-fg ${FOCUS_RING_INSET}`}
             >
               <Home size={14} aria-hidden />
-              fastdiff home
+              {BRAND.name} home
             </Link>
           </DropdownMenu.Item>
 

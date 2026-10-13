@@ -19,6 +19,7 @@
  */
 
 import { ApiReference } from "@scalar/nextjs-api-reference";
+import { BRAND } from "@/lib/brand";
 
 // Must lead the stylesheet -- @import is only valid before other rules.
 const customCss = `
@@ -80,9 +81,9 @@ const renderReference = ApiReference({
   customCss,
   // `pageTitle`, not `metaData.title`: this Scalar version reads the former, and
   // was rendering the tab as the default "Scalar API Reference".
-  pageTitle: "fastdiff API reference",
+  pageTitle: `${BRAND.name} API reference`,
   metaData: {
-    title: "fastdiff API reference",
+    title: `${BRAND.name} API reference`,
     description: "Quantised SDXL image generation with server-measured metrics.",
   },
 });
