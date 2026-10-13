@@ -286,7 +286,9 @@ export function Playground({ initialVariantId }: { initialVariantId?: string }) 
                     </option>
                   ))
                 ) : (
-                  <option>Loading…</option>
+                  // The field's error already says why; the control must not keep
+                  // claiming it is still loading something that has failed.
+                  <option>{catalogError ? "Unavailable" : "Loading…"}</option>
                 )}
               </Select>
             )}
