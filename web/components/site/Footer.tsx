@@ -2,12 +2,15 @@ import { ArrowRight } from "lucide-react";
 
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton } from "@/components/ui";
+import { FREE } from "@/lib/pricing/config";
 import { BRAND } from "@/lib/brand";
 
 const LINKS = [
-  { href: "/docs", label: "API reference" },
+  { href: "/studio", label: "Studio" },
+  { href: "/pricing", label: "Pricing" },
+  { href: "/models", label: "Models" },
   { href: "/docs/getting-started", label: "Quickstart" },
-  { href: "/console", label: "Console" },
+  { href: "/docs", label: "API reference" },
 ];
 
 /**
@@ -35,13 +38,13 @@ export function Footer() {
       <Container className="py-16">
         <div className="flex flex-wrap items-end justify-between gap-8">
           <div>
-            <h2 className="text-2xl text-fg">A key and one request</h2>
+            <h2 className="display text-4xl text-fg">Your first batch is free.</h2>
             <p className="mt-3 max-w-sm text-base leading-relaxed text-muted">
-              Sign in with GitHub or Google, create a key, and you are one curl away.
+              {FREE.anonymousDailyImages} images, no account. Sign up and get {FREE.signupImages} more.
             </p>
           </div>
-          <LinkButton href="/signin" variant="primary" size="lg">
-            Start building
+          <LinkButton href="/studio" variant="primary" size="lg">
+            Open the studio
             <ArrowRight size={16} aria-hidden />
           </LinkButton>
         </div>

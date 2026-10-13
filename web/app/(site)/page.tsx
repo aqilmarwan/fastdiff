@@ -1,168 +1,256 @@
 import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
+import Link from "next/link";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
-import { ModelCard } from "@/components/models/ModelCard";
 import { Container } from "@/components/site/Container";
-import { LinkButton, TextLink } from "@/components/ui";
-import { fetchVariants, type InferenceVariant } from "@/lib/api/inference";
-import { FALLBACK_VARIANTS } from "@/lib/catalog";
-import { ANNOUNCED, galleryModels } from "@/lib/models";
+import { FOCUS_RING, LinkButton, Price, PriceTag } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
+import { compareModes } from "@/lib/pricing/compare";
+import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
+import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
+import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
-  title: { absolute: `${BRAND.name} - SDXL image generation API with measured metrics` },
-  description:
-    "Generate images from prompts with SDXL running as prebuilt TensorRT engines, and get back the server-measured latency, throughput and VRAM behind every run.",
+  title: { absolute: `${BRAND.name} - the cheapest image you'll make today` },
+  description: `Make images for a fraction of a cent each, with a receipt for every one. Your first ${FREE.anonymousDailyImages} are free, no account needed.`,
 };
 
-/** The catalog changes only on redeploy of the inference service. */
-export const revalidate = 300;
+/** Prices and the market move on redeploy and re-verification, not per request. */
+export const revalidate = 3600;
 
-const QUICKSTART = `curl -X POST ${BRAND.origin}/v1/generations \\
-  -H "Authorization: Bearer $${BRAND.apiKeyEnv}" \\
-  -d '{ "prompt": "a lighthouse at dusk", "variantId": "fp16-base" }'`;
+const STARTERS = [
+  { label: "lighthouse at dusk", prompt: "a lighthouse at dusk, dramatic sky, long exposure" },
+  { label: "snow leopard", prompt: "a snow leopard in falling snow, telephoto, shallow depth of field" },
+  { label: "night market", prompt: "a rain-slicked night market, neon reflections, 35mm, bokeh" },
+];
 
-const RESPONSE = `{
-  "status": "succeeded",
-  "imageUrl": "data:image/png;base64,…",
-  "metrics": {
-    "latencyMs": { "denoise": 2640, "total": 2930 },
-    "throughputStepsPerSec": 11.4,
-    "vramPeakGB": 18.4
-  }
-}`;
+const studioLink = (prompt: string) => `/studio?${new URLSearchParams({ prompt, go: "1" })}`;
 
-/**
- * The catalog, live when possible and static when not.
- *
- * This page used to render nothing where the models should be whenever the
- * inference service was unreachable, which includes every moment the GPU is
- * scaled down or stopped. That is the wrong tradeoff for the first thing anyone
- * sees: the catalog only changes when the service redeploys, so a snapshot is
- * perfectly good content and the page should never be empty because a GPU is
- * asleep.
- *
- * Every variant is shown, including ones whose engine bundle is not currently
- * on the serving volume. Which engines happen to be warm is an operational
- * detail, and the landing page is a shop window, not a status board.
- */
-async function variants(): Promise<InferenceVariant[]> {
-  let live: InferenceVariant[] = [];
-  try {
-    live = await fetchVariants();
-  } catch {
-    // Every backend unreachable. The snapshot alone still fills the page.
-  }
-
-  // Union, live winning on id. Not "live if any, else snapshot": the catalog is
-  // served by two GPUs now, and either can be asleep independently. Preferring
-  // whatever came back would quietly delete five SDXL models from the gallery
-  // the moment their app scaled down and only FLUX answered -- a page that
-  // loses half its products because a machine is idle.
-  const byId = new Map(FALLBACK_VARIANTS.map((variant) => [variant.id, variant]));
-  for (const variant of live) byId.set(variant.id, variant);
-  return [...byId.values()];
-}
-
-/**
- * One column, generous gaps, no frames.
- *
- * Sections are separated by space rather than cards. The only rule on the page
- * is the hairline under each section heading, which carries structure; the
- * bordered `.card` this used to use was decoration competing with the content.
- */
-function Section({ title, children }: { title?: string; children: React.ReactNode }) {
+function SectionHead({ kicker, title, children }: { kicker: string; title: string; children?: React.ReactNode }) {
   return (
-    <section className="pt-section">
-      {title ? (
-        <h2 className="mb-8 border-b border-line pb-4 text-sm text-muted">{title}</h2>
-      ) : null}
-      {children}
-    </section>
+    <div className="mb-10 max-w-3xl">
+      <p className="text-xs font-medium uppercase tracking-[0.14em] text-faint">{kicker}</p>
+      <h2 className="display mt-3 text-4xl sm:text-5xl">{title}</h2>
+      {children ? <p className="mt-4 text-lg text-muted">{children}</p> : null}
+    </div>
   );
 }
 
-export default async function LandingPage() {
-  const catalog = await variants();
+export default function HomePage() {
+  const fast = modeById(DEFAULT_MODE)!;
+  const comparisons = compareModes();
+  const fastComparison = comparisons.find((c) => c.mode.id === fast.id)!;
+  const cards = modeCards();
+  const cheapestPlan = PLANS[0];
 
   return (
     <>
-      <section>
+      {/* -------------------------------------------------------------- hero */}
+      <section className="border-b border-line">
         <Container>
-          <div className="pt-24 pb-4 sm:pt-36">
-            <h1 className="display max-w-4xl text-5xl text-fg sm:text-7xl">
-              Inference you can measure
-            </h1>
-            <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
-              SDXL on prebuilt TensorRT engines. Every response carries the latency
-              breakdown, throughput and peak VRAM measured around the real work.
-            </p>
+          <div className="pt-16 pb-20 sm:pt-28">
+            {/* Full width: squeezed into a column, the poster headline stacked
+                six words deep. Sized down on phones, where 8xl expanded type is
+                wider than the screen. */}
+            <h1 className="display max-w-6xl text-5xl sm:text-7xl lg:text-8xl">The cheapest image you&apos;ll make today.</h1>
+            <div className="mt-12 grid gap-10 lg:grid-cols-[1.25fr_1fr] lg:items-end">
+              <div>
+                <p className="max-w-xl text-lg text-muted">
+                  Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first{" "}
+                  {FREE.anonymousDailyImages} are free. No account needed.
+                </p>
 
-            <div className="mt-10 flex flex-wrap items-center gap-6">
-              <LinkButton href="/signin" variant="primary" size="lg">
-                Start building
-                <ArrowRight size={16} aria-hidden />
-              </LinkButton>
-              <TextLink href="/docs">Read the docs</TextLink>
+                {/* A plain form: works before any JavaScript arrives, and lands in
+                    the studio already generating. */}
+                <form action="/studio" method="get" className="mt-10 flex max-w-2xl flex-col gap-3 sm:flex-row">
+                  <input type="hidden" name="go" value="1" />
+                  <label className="flex-1">
+                    <span className="sr-only">Describe an image</span>
+                    <input
+                      name="prompt"
+                      required
+                      maxLength={2000}
+                      placeholder="Describe an image…"
+                      className="h-14 w-full border border-control bg-ink-2 px-4 text-lg text-fg placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className={`inline-flex h-14 items-center justify-center gap-2 bg-primary px-6 text-base font-semibold text-on-primary hover:brightness-110 ${FOCUS_RING}`}
+                  >
+                    Generate {FREE.anonymousDailyImages} free <ArrowRight size={18} aria-hidden />
+                  </button>
+                </form>
+                <p className="mt-4 text-sm text-muted">
+                  Or try{" "}
+                  {STARTERS.map((starter, index) => (
+                    <span key={starter.label}>
+                      <Link href={studioLink(starter.prompt)} className={`text-fg underline underline-offset-4 hover:text-link ${FOCUS_RING}`}>
+                        {starter.label}
+                      </Link>
+                      {index < STARTERS.length - 2 ? ", " : index === STARTERS.length - 2 ? " or " : "."}
+                    </span>
+                  ))}
+                </p>
+              </div>
+
+              {/* The price, as big as the promise. */}
+              <div className="bg-price p-8 text-on-price">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em]">One {fast.label} image</p>
+                <p className="display mt-3 text-6xl tabular-nums sm:text-8xl">{formatUsd(microsToUsd(fast.priceMicros))}</p>
+                {fastComparison.saving ? (
+                  <p className="mt-5 text-sm leading-relaxed">
+                    {formatPercent(fastComparison.saving.fraction)} under the cheapest price we found elsewhere (
+                    {fastComparison.saving.reference.price.competitor},{" "}
+                    {formatUsd(fastComparison.saving.reference.usd)}).
+                  </p>
+                ) : null}
+              </div>
             </div>
-
           </div>
         </Container>
       </section>
 
       <Container>
+        {/* ------------------------------------------------------ the proof */}
+        {fastComparison.market.length > 0 ? (
+          <section className="pt-section">
+            <SectionHead kicker="The receipt" title="Same image, elsewhere.">
+              {/* One string: a line break after an {expression} makes the JSX
+                  compiler drop the space that follows it ("30steps"). */}
+              {`A 1024 × 1024 SDXL image at ${fast.steps} steps, priced by each provider's own published rates.`}
+            </SectionHead>
+            <table className="w-full max-w-3xl border-collapse text-left">
+              <thead>
+                <tr className="border-b border-line text-xs uppercase tracking-[0.12em] text-faint">
+                  <th scope="col" className="py-3 font-medium">Provider</th>
+                  <th scope="col" className="py-3 text-right font-medium">Per image</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-b border-line">
+                  <th scope="row" className="py-4 font-semibold text-fg">
+                    {BRAND.name} {fast.label}
+                  </th>
+                  <td className="py-4 text-right">
+                    <PriceTag usd={microsToUsd(fast.priceMicros)} className="text-sm" />
+                  </td>
+                </tr>
+                {fastComparison.market.map((row) => (
+                  <tr key={row.price.competitor} className="border-b border-line">
+                    <th scope="row" className="py-4 font-normal text-muted">
+                      <a href={row.price.source} target="_blank" rel="noreferrer" className={`underline-offset-4 hover:underline ${FOCUS_RING}`}>
+                        {row.price.competitor}
+                      </a>{" "}
+                      <span className="text-xs text-faint">{row.price.product}</span>
+                    </th>
+                    <td className="py-4 text-right tabular-nums text-fg">{formatUsd(row.usd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-4 max-w-3xl text-xs leading-relaxed text-faint">
+              Prices from each provider&apos;s public pricing page, checked{" "}
+              {formatDay(fastComparison.market[0].price.verifiedOn)}, normalised to one 1024 × 1024 image the way each
+              one bills it. We drop any figure we have not re-checked in 30 days rather than show a stale one.
+            </p>
+          </section>
+        ) : null}
 
-      {/* Stacked, not a two-column grid. At 64rem each column got about 30rem,
-          so both <pre> blocks scrolled sideways and the reader got two truncated
-          things instead of one legible one. Vertically they also read in the
-          order you actually make the calls. */}
-      <Section title="Two calls">
-        <CodeBlock label="POST /v1/generations" code={QUICKSTART} />
-        <p className="my-6 max-w-xl text-sm leading-relaxed text-muted">
-          You get a job id straight away. One warm GPU serves one request at a time,
-          so there is nothing to hold a connection open for.
-        </p>
-        <CodeBlock label="GET /v1/generations/:id" code={RESPONSE} />
-        <p className="mt-6 max-w-xl text-sm leading-relaxed text-muted">
-          <TextLink href="/docs/getting-started">The quickstart</TextLink> has the same
-          two calls in JavaScript and Python.
-        </p>
-      </Section>
-
-      {catalog.length > 0 ? (
-        <Section title="Available engines">
-
-          <p className="mb-8 max-w-xl text-sm leading-relaxed text-muted">
-            Throughput and peak VRAM are measured on the serving GPU, not estimated.
-            Pick one and it opens in the playground once you have signed in.
-          </p>
-
-          {/* Fastest first: the whole point of the section is the tradeoff, and
-              the top of the grid should be the end of the curve people came for. */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[
-              ...galleryModels([...catalog].sort((a, b) => b.stepsPerSec - a.stepsPerSec)),
-              // Announced models come last: what you can run today should be
-              // what you see first.
-              ...ANNOUNCED,
-            ].map((model) => (
-              <ModelCard
-                key={model.id}
-                model={model}
-                href={
-                  model.status === "announced"
-                    ? "/docs"
-                    : `/signin?callbackUrl=${encodeURIComponent(
-                        `/console/playground?variant=${model.id}`,
-                      )}`
-                }
-              />
+        {/* ---------------------------------------------------------- modes */}
+        <section className="pt-section">
+          <SectionHead kicker="Three ways to make it" title="Pick the speed. See the price first.">
+            Every image shows what it costs before you make it, and what it cost after.
+          </SectionHead>
+          <div className="grid gap-4 md:grid-cols-3">
+            {cards.map((card) => (
+              <div key={card.id} className="flex flex-col border border-line p-6">
+                <div className="flex items-baseline justify-between">
+                  <h3 className="display text-3xl">{card.label}</h3>
+                  <Price usd={microsToUsd(card.priceMicros)} className="text-lg font-semibold" />
+                </div>
+                <p className="mt-4 text-muted">{card.pitch}</p>
+                {card.seconds ? <p className="mt-2 text-sm text-faint">About {formatSeconds(card.seconds)} an image</p> : null}
+              </div>
             ))}
           </div>
-        </Section>
-      ) : null}
+        </section>
 
+        {/* ------------------------------------------------------------ why */}
+        <section className="pt-section">
+          <SectionHead kicker="How it is this cheap" title="No magic. Better engineering." />
+          <div className="grid gap-px bg-line md:grid-cols-3">
+            {[
+              {
+                title: "Same open models",
+                body: "SDXL 1.0, licensed for commercial use. What you make is yours to use.",
+              },
+              {
+                title: "Smarter engines",
+                body: "Compiled to TensorRT and quantised to INT8, so each image takes a fraction of the GPU time, with its quality measured against the full-precision original.",
+              },
+              {
+                title: "Cheaper GPUs, kept busy",
+                body: "Workhorse cards rather than flagship ones, and prices set from what an image actually costs us to make.",
+              },
+            ].map((item) => (
+              <div key={item.title} className="bg-ink p-6">
+                <h3 className="text-lg text-fg">{item.title}</h3>
+                <p className="mt-3 text-muted">{item.body}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* ---------------------------------------------------------- plans */}
+        <section className="pt-section">
+          <SectionHead kicker="Plans" title={`From $${cheapestPlan.monthlyUsd} a month.`}>
+            Or pay as you go. A plan buys more credit than it costs, so images get cheaper the more you make.
+          </SectionHead>
+          <div className="grid gap-4 md:grid-cols-3">
+            {PLANS.map((plan) => (
+              <div
+                key={plan.id}
+                className={`border p-6 ${plan.recommended ? "border-primary bg-primary/10" : "border-line"}`}
+              >
+                <div className="flex items-baseline justify-between">
+                  <h3 className="text-lg text-fg">{plan.label}</h3>
+                  <p className="tabular-nums text-fg">${plan.monthlyUsd}/mo</p>
+                </div>
+                <p className="mt-4 text-sm text-muted">
+                  {imagesPerMonth(plan, fast).toLocaleString("en-US")} {fast.label} images a month
+                </p>
+                <p className="mt-1 text-sm">
+                  <Price usd={microsToUsd(effectivePriceMicros(plan, fast))} /> an image
+                </p>
+              </div>
+            ))}
+          </div>
+          <LinkButton href="/pricing" variant="secondary" size="lg" className="mt-8">
+            See pricing
+          </LinkButton>
+        </section>
+
+        {/* ------------------------------------------------------ developers */}
+        <section className="pt-section">
+          <div className="grid gap-10 lg:grid-cols-2 lg:items-center">
+            <div>
+              <SectionHead kicker="For developers" title="Same images, over an API.">
+                One request, the same prices, and the measured latency on every response. Credit is shared with the studio.
+              </SectionHead>
+              <LinkButton href="/docs/getting-started" variant="secondary" size="lg">
+                Read the quickstart
+              </LinkButton>
+            </div>
+            <CodeBlock
+              label="POST /v1/generations"
+              code={`curl -X POST ${BRAND.origin}/v1/generations \\
+  -H "Authorization: Bearer $${BRAND.apiKeyEnv}" \\
+  -d '{ "prompt": "a lighthouse at dusk", "variantId": "${fast.variantId}" }'`}
+            />
+          </div>
+        </section>
       </Container>
     </>
   );
