@@ -33,8 +33,3 @@ export function compareModes(now = new Date()): ModeComparison[] {
     market: marketRowsFor(mode, now),
   }));
 }
-
-/** Whether Stripe is configured, so plans can actually be bought. */
-export function paymentsEnabled(): boolean {
-  return Boolean(process.env.STRIPE_SECRET_KEY);
-}

@@ -231,6 +231,41 @@ export const creditBalances = pgTable(
   (t) => [check("credit_balances_non_negative", sql`${t.micros} >= 0`)],
 );
 
+/* ------------------------------------------------------------- Billing -- */
+
+/** The Stripe customer behind an account, created the first time it pays. */
+export const billingCustomers = pgTable("billing_customers", {
+  ownerId: text("owner_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  stripeCustomerId: text("stripe_customer_id").notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * A plan subscription, mirrored from Stripe's webhooks. Stripe is the truth;
+ * this is what the billing page reads so it does not call Stripe per render.
+ * Credit itself never comes from here -- only paid invoices grant it, through
+ * the ledger.
+ */
+export const subscriptions = pgTable(
+  "subscriptions",
+  {
+    stripeSubscriptionId: text("stripe_subscription_id").primaryKey(),
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    plan: text("plan").notNull(),
+    period: text("period").notNull(),
+    /** Stripe's status: active, past_due, canceled, ... */
+    status: text("status").notNull(),
+    currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+    cancelAtPeriodEnd: integer("cancel_at_period_end").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("subscriptions_owner_idx").on(t.ownerId)],
+);
+
 /* ----------------------------------------------------------- Anonymous -- */
 
 /**
@@ -305,3 +340,4 @@ export type Generation = typeof generations.$inferSelect;
 export type UsageEvent = typeof usageEvents.$inferSelect;
 export type LedgerEntry = typeof creditLedger.$inferSelect;
 export type AnonymousSession = typeof anonymousSessions.$inferSelect;
+export type Subscription = typeof subscriptions.$inferSelect;

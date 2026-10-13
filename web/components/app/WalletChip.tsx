@@ -30,7 +30,7 @@ export function WalletChip() {
   const mode = modeById(DEFAULT_MODE)!;
   const images = Math.floor(wallet.balanceMicros / mode.priceMicros);
   return (
-    <Link href="/console/usage" className={base} title={`${images.toLocaleString("en-US")} ${mode.label} images`}>
+    <Link href="/billing" className={base} title={`${images.toLocaleString("en-US")} ${mode.label} images`}>
       <span className="font-semibold tabular-nums text-price">{formatBalance(wallet.balanceMicros)}</span>
       <span aria-hidden>·</span>
       <span className="tabular-nums">{images.toLocaleString("en-US")} images</span>

@@ -6,6 +6,7 @@ import { FOCUS_RING, LinkButton } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import type { Viewer } from "@/lib/studio/wallet";
 
+import { AppNav } from "./AppNav";
 import { WalletChip } from "./WalletChip";
 
 /**
@@ -22,19 +23,7 @@ export function AppBar({ viewer }: { viewer: Viewer }) {
         <Link href="/" aria-label={`${BRAND.name} home`} className={`text-fg ${FOCUS_RING}`}>
           <Logo />
         </Link>
-        <nav aria-label="App" className="hidden items-center gap-1 sm:flex">
-          <LinkButton href="/studio" variant="ghost" size="sm" aria-current="page" className="text-fg">
-            Studio
-          </LinkButton>
-          {viewer.user ? (
-            <LinkButton href="/console/generations" variant="ghost" size="sm">
-              Library
-            </LinkButton>
-          ) : null}
-          <LinkButton href="/docs" variant="ghost" size="sm">
-            API
-          </LinkButton>
-        </nav>
+        <AppNav signedIn={Boolean(viewer.user)} />
         <div className="ml-auto flex items-center gap-3">
           <WalletChip />
           {viewer.user ? (
