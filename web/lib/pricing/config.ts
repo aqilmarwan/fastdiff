@@ -1,0 +1,141 @@
+/**
+ * What things cost: modes, plans and free grants, in one file.
+ *
+ * DRAFT, pending founder approval (docs/pricing-draft.md has the cost basis and
+ * the margin table). Every price on the site, every ledger debit and every
+ * receipt reads from here, so approving a change is an edit to this file and
+ * nothing else. tests/pricing-config.test.ts holds the draft to its promises:
+ * every mode undercuts its cheapest market reference, every plan beats pay-as-
+ * you-go, and annual really saves what it says.
+ *
+ * Money is integer micro-dollars (1 USD = 1,000,000). A ledger that sums
+ * $0.0014 a million times in floating point drifts; integers do not.
+ */
+
+import type { ComparableModel } from "./market";
+
+export const MICROS_PER_USD = 1_000_000;
+
+export const usdToMicros = (usd: number): number => Math.round(usd * MICROS_PER_USD);
+export const microsToUsd = (micros: number): number => micros / MICROS_PER_USD;
+
+export type ModeId = "draft" | "fast" | "max";
+
+export type Mode = {
+  id: ModeId;
+  label: string;
+  /** One line a creator understands, no precision jargon (translate, then reveal). */
+  pitch: string;
+  /** The engine behind it, revealed in the details view. */
+  variantId: string;
+  steps: number;
+  /** Which market prices this competes with (lib/pricing/market.ts). */
+  comparable: ComparableModel;
+  /** Price per image in micro-dollars. */
+  priceMicros: number;
+};
+
+/**
+ * The creator-facing modes. Draft and Fast run the INT8 engine, Max the FP16
+ * reference -- the reference earns its keep here as the quality anchor even
+ * though the gallery does not advertise it as a product.
+ */
+export const MODES: Mode[] = [
+  {
+    id: "draft",
+    label: "Draft",
+    pitch: "Fastest and cheapest. For exploring ideas.",
+    variantId: "int8-base",
+    steps: 20,
+    comparable: "sdxl",
+    priceMicros: 900,
+  },
+  {
+    id: "fast",
+    label: "Fast",
+    pitch: "Full detail at a fraction of the price. The default.",
+    variantId: "int8-base",
+    steps: 30,
+    comparable: "sdxl",
+    priceMicros: 1_400,
+  },
+  {
+    id: "max",
+    label: "Max",
+    pitch: "Reference quality, for the keepers.",
+    variantId: "fp16-base",
+    steps: 30,
+    comparable: "sdxl",
+    priceMicros: 1_900,
+  },
+];
+
+export const DEFAULT_MODE: ModeId = "fast";
+
+export function modeById(id: string): Mode | undefined {
+  return MODES.find((mode) => mode.id === id);
+}
+
+export type QueuePriority = "standard" | "priority" | "top";
+
+export type Plan = {
+  id: "starter" | "plus" | "studio";
+  label: string;
+  monthlyUsd: number;
+  /** Credit granted each month, in micro-dollars. More than the price: the plan bonus. */
+  creditMicros: number;
+  queue: QueuePriority;
+  /** Generations that may run at once. */
+  parallel: number;
+  recommended?: boolean;
+};
+
+export const PLANS: Plan[] = [
+  { id: "starter", label: "Starter", monthlyUsd: 8, creditMicros: usdToMicros(9), queue: "standard", parallel: 1 },
+  {
+    id: "plus",
+    label: "Plus",
+    monthlyUsd: 20,
+    creditMicros: usdToMicros(25),
+    queue: "priority",
+    parallel: 2,
+    recommended: true,
+  },
+  { id: "studio", label: "Studio", monthlyUsd: 60, creditMicros: usdToMicros(80), queue: "top", parallel: 4 },
+];
+
+/** Annual billing discount. The saving shown is computed from this, never typed. */
+export const ANNUAL_DISCOUNT = 0.2;
+
+export function annualUsd(plan: Plan): number {
+  return Math.round(plan.monthlyUsd * 12 * (1 - ANNUAL_DISCOUNT));
+}
+
+/** How many images a plan's monthly credit buys in a mode. */
+export function imagesPerMonth(plan: Plan, mode: Mode): number {
+  return Math.floor(plan.creditMicros / mode.priceMicros);
+}
+
+/** What a plan's images effectively cost in a mode, in micro-dollars. */
+export function effectivePriceMicros(plan: Plan, mode: Mode): number {
+  return (plan.monthlyUsd * MICROS_PER_USD) / imagesPerMonth(plan, mode);
+}
+
+export const FREE = {
+  /** No-signup playground: images per visitor per UTC day. One batch. */
+  anonymousDailyImages: 4,
+  /** Granted on signup, as Fast images' worth of credit. */
+  signupImages: 100,
+  /** Granted to each side once the referred friend makes a first image. */
+  referralImages: 100,
+} as const;
+
+/** Credit for a grant counted in images, valued at the default mode's price. */
+export function grantMicros(images: number): number {
+  return images * modeById(DEFAULT_MODE)!.priceMicros;
+}
+
+export const API = {
+  /** Smallest prepaid top-up. Card fees make anything smaller uneconomic. */
+  minTopUpUsd: 5,
+} as const;

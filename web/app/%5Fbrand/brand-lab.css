@@ -1,0 +1,293 @@
+/* ----------------------------------------------------------------------------
+   Brand lab. Three identity directions rendered with real tokens.
+
+   Tokens arrive as --bl-* custom properties set inline from
+   lib/brand-lab/directions.ts, the same data the contrast test measures, so
+   this file holds structure and each direction's flourishes, never a colour.
+
+   Everything sits in @layer components. Unlayered, these rules beat every
+   Tailwind utility (utilities live in a layer, and unlayered CSS wins), so a
+   `h-10` on a .bl-btn or `items-start` on a .bl-chip silently did nothing.
+---------------------------------------------------------------------------- */
+
+@layer components {
+  .bl-root {
+    background: var(--bl-bg);
+    color: var(--bl-fg);
+    font-family: var(--bl-font-ui);
+    font-feature-settings: "tnum" 1, "cv11" 1;
+    letter-spacing: -0.01em;
+    min-height: 100vh;
+  }
+
+  .bl-display {
+    font-family: var(--bl-font-display);
+    line-height: 0.95;
+    letter-spacing: -0.03em;
+  }
+  .bl-num {
+    font-variant-numeric: tabular-nums;
+  }
+  .bl-mono {
+    font-family: var(--bl-font-mono);
+    letter-spacing: 0;
+  }
+  .bl-muted {
+    color: var(--bl-muted);
+  }
+  .bl-price {
+    color: var(--bl-price);
+  }
+
+  .bl-surface {
+    background: var(--bl-surface);
+    border: 1px solid var(--bl-line);
+    border-radius: var(--bl-radius);
+  }
+  .bl-surface-2 {
+    background: var(--bl-surface2);
+    border-radius: var(--bl-radius-sm);
+  }
+
+  /* Buttons: one primary per screen, labelled with what it costs. */
+  .bl-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    height: 3rem;
+    padding: 0 1.25rem;
+    border-radius: var(--bl-radius-pill);
+    font-weight: 600;
+    font-size: 0.95rem;
+    white-space: nowrap;
+    transition: transform 120ms var(--bl-ease), filter 120ms var(--bl-ease);
+  }
+  .bl-btn:active {
+    transform: translateY(1px) scale(0.98);
+  }
+  .bl-btn-primary {
+    background: var(--bl-primary);
+    color: var(--bl-on-primary);
+  }
+  .bl-btn-primary:hover {
+    filter: brightness(1.08);
+  }
+  .bl-btn-ghost {
+    color: var(--bl-fg);
+    border: 1px solid var(--bl-line);
+  }
+  .bl-btn:focus-visible,
+  .bl-chip:focus-visible {
+    outline: 2px solid var(--bl-fg);
+    outline-offset: 2px;
+  }
+
+  .bl-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.8rem;
+    border-radius: var(--bl-radius-pill);
+    border: 1px solid var(--bl-line);
+    background: var(--bl-surface2);
+    font-size: 0.85rem;
+    color: var(--bl-fg);
+  }
+  .bl-chip[aria-pressed="true"] {
+    border-color: var(--bl-fg);
+    background: var(--bl-surface);
+  }
+
+  /* The price tag: money only. */
+  .bl-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--bl-radius-tag);
+    background: var(--bl-price);
+    color: var(--bl-on-price);
+    font-weight: 700;
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.4;
+  }
+
+  /* Placeholder art: deliberate, abstract, and obviously not a real output. */
+  .bl-art {
+    position: relative;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--bl-radius-sm);
+    isolation: isolate;
+  }
+  .bl-art-0 {
+    background:
+      radial-gradient(circle at 50% 62%, var(--bl-price) 0 13%, transparent 13.5%),
+      repeating-linear-gradient(180deg, transparent 0 9%, color-mix(in oklab, var(--bl-bg) 55%, transparent) 9% 11%),
+      linear-gradient(180deg, var(--bl-accent1) 0%, var(--bl-primary) 58%, var(--bl-bg) 58.5%, var(--bl-surface2) 100%);
+  }
+  .bl-art-1 {
+    background:
+      radial-gradient(circle at 30% 30%, var(--bl-accent2) 0 18%, transparent 18.5%),
+      radial-gradient(circle at 70% 68%, var(--bl-accent1) 0 26%, transparent 26.5%),
+      conic-gradient(from 210deg at 50% 50%, var(--bl-surface2), var(--bl-primary), var(--bl-surface2));
+  }
+  .bl-art-2 {
+    background:
+      radial-gradient(circle, var(--bl-fg) 0 22%, transparent 23%) 0 0 / 25% 25%,
+      linear-gradient(135deg, var(--bl-accent2), var(--bl-accent1));
+  }
+  .bl-art-3 {
+    background:
+      radial-gradient(ellipse 40% 55% at 50% 100%, var(--bl-fg) 0 60%, transparent 61%),
+      linear-gradient(160deg, var(--bl-surface2) 0 40%, var(--bl-accent1) 40% 55%, var(--bl-price) 55% 64%, var(--bl-primary) 64%);
+  }
+
+  /* Promo bar: the truthful countdown. */
+  .bl-promo {
+    background: var(--bl-accent1);
+    color: var(--bl-bg);
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  /* Motion: one curve per direction, and the receipt "prints". */
+  @keyframes bl-print {
+    from {
+      clip-path: inset(0 0 100% 0);
+      transform: translateY(-8px);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+      transform: translateY(0);
+    }
+  }
+  @keyframes bl-pop {
+    0% {
+      transform: scale(0.6);
+      opacity: 0;
+    }
+    60% {
+      transform: scale(1.08);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+  .bl-printing {
+    animation: bl-print 700ms var(--bl-ease) both;
+  }
+  .bl-pop {
+    animation: bl-pop 420ms var(--bl-ease) both;
+  }
+
+  /* ---------------------------------------------------------------- A: sticker */
+
+  [data-dir="sticker"] {
+    --bl-radius: 22px;
+    --bl-radius-sm: 16px;
+    --bl-radius-pill: 999px;
+    --bl-radius-tag: 6px;
+    --bl-ease: cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  [data-dir="sticker"] .bl-display {
+    font-weight: 800;
+    font-variation-settings: "opsz" 96;
+  }
+  /* Stickers sit slightly askew, like they were slapped on by hand. */
+  [data-dir="sticker"] .bl-tag {
+    transform: rotate(-3deg);
+    box-shadow: 2px 3px 0 color-mix(in oklab, var(--bl-bg) 70%, transparent);
+  }
+  [data-dir="sticker"] .bl-btn-primary {
+    box-shadow: 0 4px 0 color-mix(in oklab, var(--bl-primary) 55%, var(--bl-bg));
+  }
+  [data-dir="sticker"] .bl-btn-primary:active {
+    box-shadow: 0 1px 0 color-mix(in oklab, var(--bl-primary) 55%, var(--bl-bg));
+    transform: translateY(3px);
+  }
+  /* The till receipt: paper, monospace, a torn bottom edge. */
+  [data-dir="sticker"] .bl-receipt {
+    background: var(--bl-fg);
+    color: var(--bl-bg);
+    border-radius: 6px 6px 0 0;
+    font-family: var(--bl-font-mono);
+    -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
+    mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
+    padding-bottom: 1.75rem;
+  }
+
+  /* ---------------------------------------------------------------- B: arcade */
+
+  [data-dir="arcade"] {
+    --bl-radius: 6px;
+    --bl-radius-sm: 4px;
+    --bl-radius-pill: 6px;
+    --bl-radius-tag: 2px;
+    --bl-ease: steps(6, end);
+  }
+  [data-dir="arcade"] .bl-display {
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 1;
+    text-transform: uppercase;
+  }
+  /* Pixel bevel: hard light top-left, hard shadow bottom-right. No blur anywhere. */
+  [data-dir="arcade"] .bl-btn-primary {
+    box-shadow:
+      inset 3px 3px 0 color-mix(in oklab, var(--bl-primary) 40%, white),
+      inset -3px -3px 0 color-mix(in oklab, var(--bl-primary) 55%, black),
+      0 0 24px color-mix(in oklab, var(--bl-primary) 35%, transparent);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  [data-dir="arcade"] .bl-surface {
+    box-shadow: inset 0 0 0 1px var(--bl-line), 4px 4px 0 var(--bl-surface2);
+    border: 0;
+  }
+  [data-dir="arcade"] .bl-art {
+    image-rendering: pixelated;
+  }
+  /* CRT scanlines over imagery. Static, so reduced motion has nothing to remove. */
+  [data-dir="arcade"] .bl-art::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(0deg, color-mix(in oklab, var(--bl-bg) 22%, transparent) 0 2px, transparent 2px 4px);
+    pointer-events: none;
+  }
+  [data-dir="arcade"] .bl-receipt {
+    background: var(--bl-surface);
+    box-shadow: inset 0 0 0 2px var(--bl-primary), 6px 6px 0 var(--bl-accent1);
+    border-radius: 4px;
+  }
+
+  /* ------------------------------------------------------------- C: editorial */
+
+  [data-dir="editorial"] {
+    --bl-radius: 0px;
+    --bl-radius-sm: 0px;
+    --bl-radius-pill: 0px;
+    --bl-radius-tag: 0px;
+    --bl-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  [data-dir="editorial"] .bl-display {
+    font-weight: 800;
+    font-stretch: 125%;
+    letter-spacing: -0.045em;
+    line-height: 0.88;
+  }
+  [data-dir="editorial"] .bl-btn {
+    height: 3.25rem;
+    font-weight: 700;
+  }
+  [data-dir="editorial"] .bl-receipt {
+    background: var(--bl-price);
+    color: var(--bl-on-price);
+  }
+  [data-dir="editorial"] .bl-chip {
+    border-radius: 0;
+  }
+}

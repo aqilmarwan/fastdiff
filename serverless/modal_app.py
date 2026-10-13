@@ -58,7 +58,7 @@ serve_image = (
             "PYTHONPATH": "/root/inference",  # make main/pipelines importable
             "STUDIO_ENGINE_DIR": ENGINE_MOUNT,
             "STUDIO_MAX_RESIDENT": "1",
-            "STUDIO_CORS_ORIGINS": "https://fastdiff.vercel.app,http://localhost:3000",
+            "STUDIO_CORS_ORIGINS": "https://centshot.ai,https://www.centshot.ai,https://fastdiff.vercel.app,http://localhost:3000",
         }
     )
     .workdir("/root/inference")

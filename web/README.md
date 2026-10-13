@@ -75,7 +75,9 @@ Full annotated list in [`.env.example`](.env.example).
 | `INFERENCE_URL` | yes | FastAPI service. **Server-side only** — it has no auth of its own |
 | `INFERENCE_TOKEN` | no | Shared secret, if you put one in front of the backend |
 | `RATE_LIMIT_PER_MINUTE` | no | Per-key sliding window. Default 60 |
-| `MONTHLY_GENERATION_QUOTA` | no | Per-user ceiling. Default 500 |
+| `MONTHLY_GENERATION_QUOTA` | no | Monthly safety cap per user; credits gate spend. Default 100000 |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | for payments | Both on, or plans show "open soon". Webhook at `/api/stripe/webhook` |
+| `AUTH_RESEND_KEY` / `AUTH_EMAIL_FROM` | for email sign-in | Magic links through Resend; from-address on a verified domain |
 | `CRON_SECRET` | prod | Bearer token guarding the reconcile cron |
 | `API_CORS_ORIGINS` | no | Comma-separated browser origins. Empty = same-origin only |
 

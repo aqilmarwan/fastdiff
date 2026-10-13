@@ -44,6 +44,20 @@ export const createGenerationBody = z
   })
   .meta({ id: "CreateGenerationRequest" });
 
+/**
+ * The studio's request: a creator mode and a batch, not an engine and steps.
+ * Not part of the public API (it is served under /api/studio, not /v1), so it
+ * can follow the product rather than a published contract.
+ */
+export const studioGenerationBody = z.object({
+  prompt: z.string().min(1).max(2000),
+  mode: z.enum(["draft", "fast", "max"]).default("fast"),
+  negativePrompt: z.string().max(2000).default(""),
+  guidance: z.number().min(0).max(20).default(6.5),
+  seed: z.int().min(0).max(2_147_483_647).default(0),
+  n: z.int().min(1).max(8).default(4),
+});
+
 export const listGenerationsQuery = z
   .object({
     limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -98,6 +112,14 @@ export const generationSchema = z
     seed: z.int(),
     width: z.int(),
     height: z.int(),
+    mode: z.enum(["draft", "fast", "max"]).nullable().meta({
+      description: "The creator mode this was charged as, or null when priced by steps beyond every mode.",
+    }),
+    priceMicros: z.int().meta({
+      description:
+        "What it cost, in millionths of a US dollar, debited when queued. Refunded in full if the job fails or is canceled.",
+      example: 1400,
+    }),
     imageUrl: z.string().nullable().meta({
       description: "Base64 data URL of the image. Null until the job succeeds.",
     }),

@@ -1,73 +1,102 @@
 @import "tailwindcss";
 
 /* ----------------------------------------------------------------------------
-   Inference Lab — design system
-   Dark, minimal, premium. A single dark-green accent does the highlighting.
-   Precision is color-coded so the speed↔quality tradeoff reads at a glance.
+   Centshot design system: Pop editorial.
+
+   A loud art magazine where the images are the cover story. Dark canvas, hard
+   edges, huge expanded display type, saturated colour used in blocks rather
+   than glows. Chosen at the P0 identity gate from three directions; the lab
+   that compared them lives at /_brand (docs/brand/directions.md).
+
+   Every text colour below is measured against every surface it can sit on by
+   tests/design-system.test.ts. Change a value, and the test tells you whether
+   it still clears WCAG AA, before a reviewer has to squint at it.
 ---------------------------------------------------------------------------- */
 
 @theme {
-  /* surfaces — near-black with a faint cool-green undertone */
-  --color-ink: #060908;
-  --color-ink-2: #0a0e0c;
-  --color-panel: #0e1312;
-  --color-panel-2: #131917;
-  --color-line: #ffffff10;
-  --color-line-strong: #ffffff1f;
+  /* Surfaces: four steps of near-black, solid rather than translucent, so the
+     contrast test can measure what is actually painted. */
+  --color-ink: #0f0f0f;
+  --color-ink-2: #141414;
+  --color-panel: #1a1a1a;
+  --color-panel-2: #242424;
 
-  /* text. Three weights, and all three clear WCAG AA (4.5:1) on every surface
-     they are used on -- ink, ink-2, panel, panel-2. `faint` is the constraint:
-     it is the de-emphasis colour, so it decides whether the quiet parts of the
-     UI are readable at all. At its old value it was 3.30:1 on ink and 2.94:1
-     under the `quiet` badge, i.e. below the threshold in the ~15 places it
-     appears. Do not darken it back for looks. */
-  --color-fg: #e7ece9;
-  --color-muted: #92a19a;
-  --color-faint: #7e8b84;
+  /* Rules. `line` and `line-strong` divide content and are decorative.
+     `control` outlines inputs, where the border is the only thing telling you
+     the field is there, so it clears 3:1 on every surface (WCAG 1.4.11) and
+     the decorative lines do not have to. */
+  --color-line: #2b2b2b;
+  --color-line-strong: #3d3d3d;
+  --color-control: #77726a;
 
-  /* brand / generation accent */
-  --color-accent: #3ecf8e;   /* emerald highlight */
+  /* Text. Three weights, all AA (4.5:1) on all four surfaces. `faint` is the
+     constraint, being the de-emphasis colour: it decides whether the quiet
+     parts of the UI are readable at all. */
+  --color-fg: #f6f1e7;
+  --color-muted: #b3ac9f;
+  --color-faint: #99938a;
 
-  /* precision palette (the headline) — analogous green scale, still distinct.
-     BF16 sits outside that scale on purpose: fp16/int8/fp8 are points on one
-     speed-quality curve for the same SDXL weights, and FLUX is a different
-     model family rather than a fourth point on it. A cool blue reads as
-     "different thing" instead of "faster or slower than the greens". */
-  --color-bf16: #38bdf8; /* sky   — FLUX, a separate family */
-  --color-fp16: #2dd4bf; /* teal  — full quality, slowest */
-  --color-int8: #4ade80; /* green — balanced */
-  --color-fp8: #a3e635; /* lime  — fastest, lightest */
+  /* Brand. Cobalt is a fill: buttons, the mark, active states. At 4.04:1 on
+     ink it is fine for shapes and large display type and NOT for body text,
+     which is what `link` is for -- the same hue, lifted until it reads. */
+  --color-primary: #3d63ff;
+  --color-on-primary: #ffffff;
+  --color-link: #8ea6ff;
 
-  /* status */
-  --color-good: #3ecf8e;
-  --color-warn: #fbbf24;
-  --color-bad: #f87171;
+  /* Money, and only money. Prices, savings, balances, the receipt. Nothing
+     else wears mint, so people learn to read it at a glance -- which is why
+     success is not green here (see `good`). */
+  --color-price: #7df0a0;
+  --color-on-price: #06200f;
 
-  /* Typography, after fal.ai's docs.
-     Sans is Public Sans (open, SIL OFL) -- see app/layout.tsx for why not Focal.
-     Mono is their stack verbatim: system-first, no webfont, so code renders in
-     SF Mono on macOS. `ui-monospace, monospace` is appended as the tail they
-     omit, so Windows and Linux still land somewhere sensible. */
-  --font-sans: var(--font-public-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "SF Mono", "Monaco", "Inconsolata", "Fira Code", ui-monospace, monospace;
+  /* Pop colours for blocks, illustration and emphasis. Never body text on a
+     surface; ink on top of them is fine (8.2:1 on pink). */
+  --color-pop-1: #ff7dc8;
+  --color-pop-2: #ffb21e;
 
-  /* fal tracks everything at a consistent -0.02em: their 56px hero is -1.12px,
-     the 20px subtitle -0.4px, 16px body -0.32px, 14px UI -0.28px. One ratio,
-     so it is a token rather than a per-size value. */
-  --tracking-text: -0.02em;
-  /* The exception: uppercase mono eyebrows/badges open up instead. */
+  /* Status. `good` is cyan rather than green so it can never be mistaken for a
+     price; every status also carries a label, so colour is never the only
+     signal. */
+  --color-good: #5cd6e0;
+  --color-warn: #ffb21e;
+  --color-bad: #ff8a8a;
 
-  --leading-body: 1.6;   /* prose */
-  --leading-display: 1.05;
+  /* Precision, shown only where the details are revealed (translate, then
+     reveal). BF16 sits apart in blue because FLUX is a different family, not
+     a fourth point on SDXL's speed-quality curve. */
+  --color-bf16: #38bdf8;
+  --color-fp16: #2dd4bf;
+  --color-int8: #4ade80;
+  --color-fp8: #a3e635;
 
-  /* Space between major sections. The reference separates by whitespace rather
-     than frames, so this is the load-bearing value of the whole site layout. */
+  /* Type. Archivo carries display at its expanded width; Inter Tight is the
+     interface; Geist Mono for code and ids. All SIL Open Font Licence, loaded
+     through next/font in app/layout.tsx. */
+  --font-display: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter-tight), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --tracking-text: -0.01em;
+  --leading-body: 1.55;
+  --leading-display: 0.9;
+
+  /* Hard edges. Every rounded-* step is square, which is the direction: a
+     colour block has corners. rounded-full survives for avatars and dots. */
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-4xl: 0px;
+
+  /* Motion. One curve with confidence: fast out of the gate, settling gently.
+     Durations stay Tailwind's scale. */
+  --ease-editorial: cubic-bezier(0.2, 0.8, 0.2, 1);
+
   --spacing-section: 7.5rem;
-  --container-site: 64rem;
-
-  /* Headings sit at 500, not 700. This is the single biggest reason their type
-     reads calm rather than shouty, and it only works with a real 500 weight. */
-  --font-weight-heading: 500;
+  --container-site: 72rem;
 }
 
 @layer base {
@@ -84,21 +113,25 @@
     text-rendering: optimizeLegibility;
   }
 
-  /* 500, with the tracking tightening as size grows -- the fal heading recipe.
-     Tailwind's font-* and tracking-* utilities still override per element. */
+  /* Interface headings: the sans at 600, tight. The poster voice is opt-in
+     through `.display`, so a console page title never shouts. */
   h1, h2, h3, h4, h5, h6 {
-    font-weight: var(--font-weight-heading);
-    letter-spacing: var(--tracking-text);
-    line-height: var(--leading-display);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    text-wrap: balance;
   }
 
-  /* Negative tracking is a proportional-text fix. Monospace is already spaced
-     on a fixed advance, and tightening it makes code columns drift. */
+  /* Numbers line up in columns everywhere: prices, timings, counts. */
+  table, dl, data, output {
+    font-variant-numeric: tabular-nums;
+  }
+
   code, kbd, pre, samp {
     letter-spacing: normal;
   }
   ::selection {
-    background: color-mix(in oklab, var(--color-accent) 40%, transparent);
+    background: color-mix(in oklab, var(--color-primary) 55%, transparent);
   }
   * {
     scrollbar-width: thin;
@@ -110,85 +143,36 @@
   }
   *::-webkit-scrollbar-thumb {
     background: var(--color-line-strong);
-    border-radius: 999px;
   }
 }
 
 @layer components {
-  /* ambient page backdrop: faint grid + two brand glows */
-  /* One faint wash, nothing more. The grid overlay and second glow that used to
-     live here were decoration competing with the content for attention. */
-  .app-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    background:
-      radial-gradient(70rem 45rem at 50% -15%, color-mix(in oklab, var(--color-accent) 7%, transparent), transparent 65%),
-      var(--color-ink);
+  /* The poster voice: Archivo at its expanded width, heavy, tightly set. For
+     heroes and section openers; never for a sentence someone has to read. */
+  .display {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-stretch: 125%;
+    letter-spacing: -0.045em;
+    line-height: var(--leading-display);
+    text-wrap: balance;
   }
 
-  /* Sticky header. A hairline beneath, not a border box around -- a full border
-     on a full-width sticky bar draws a rectangle nobody asked for. */
+  /* Sticky header. A hairline beneath, not a border box around. */
   .glass {
-    background: color-mix(in oklab, var(--color-ink) 72%, transparent);
+    background: color-mix(in oklab, var(--color-ink) 88%, transparent);
     border-bottom: 1px solid var(--color-line);
     backdrop-filter: blur(12px);
   }
 
-
-  /* Console surface. Flat and quiet on purpose: `.card` above is marketing
-     chrome, and its gradient and 20px radius read as decoration when it is
-     wrapping data you are trying to scan. */
+  /* Console surface: flat panels with a hairline, square like everything. */
   .surface {
     background: var(--color-panel);
     border: 1px solid var(--color-line);
-    border-radius: 0.75rem;
   }
   .surface-hover:hover {
     border-color: var(--color-line-strong);
     background: var(--color-panel-2);
-  }
-
-  /* The hero band: a silicon wafer, pixelated. See scripts/wafer.py for the
-     source, its CC BY 2.0 licence, and how the PNG is derived.
-
-     The file is 110x37 and is meant to be seen enlarged -- `pixelated` is the
-     design, not a fallback for a missing high-res asset. That is also why the
-     whole thing costs 1.2 kB and no runtime filter.
-
-     It masks out to nothing on the left rather than sitting behind the whole
-     hero, so the headline is on flat ink: the brightest pixel anywhere under
-     the text is #070b0a, where --color-fg holds 16.56:1. A mask rather than a
-     gradient overlay because an overlay would have to hardcode --color-ink and
-     would paint over the .app-backdrop wash instead of letting it through.
-
-     -webkit-mask-image is required alongside mask-image for Safari <= 15.4.
-     Drop it and the band runs at full strength straight across the headline in
-     that browser only -- and nothing catches it, because the measured contrast
-     figure above is taken over the band and still passes.
-
-     The band matches the image's own aspect ratio and is painted at exactly
-     100% 100%, so the whole composition is always visible and never cropped.
-     This is load-bearing, not tidiness. With `cover` and a fixed height, a
-     narrow viewport crops to the image's *right-hand* end -- which is the
-     brightest part -- and the dark left third that protects the text is thrown
-     away exactly when the text needs it most. Measured on the rendered page at
-     390px, that put --color-muted at 4.11:1, under the 4.5:1 AA threshold,
-     while desktop still read a comfortable 15.78:1. Anything that reintroduces
-     cropping here reintroduces that.
-
-     no-repeat because a 110px source tiled horizontally shows a seam every ~13
-     enlarged pixels. */
-  .hero-wafer {
-    position: absolute;
-    top: 0;
-    right: 0;
-    left: 0;
-    aspect-ratio: 110 / 37;
-    background: url("/wafer.png") center / 100% 100% no-repeat;
-    image-rendering: pixelated;
-    -webkit-mask-image: linear-gradient(to right, transparent 38%, #000 100%);
-    mask-image: linear-gradient(to right, transparent 38%, #000 100%);
   }
 }
 
@@ -196,12 +180,8 @@
    150ms colour fade on hover. None of it carries meaning, so under a reduced
    motion preference all of it goes.
 
-   One global block rather than `motion-reduce:` on each component. There are
-   seven animated sites and thirteen files carrying `transition`, so the
-   per-component route means fattening every primitive's class string with
-   nothing to stop the next one forgetting: no lint rule enforces it, and the
-   class-literal test checks spelling, not semantics. It also reaches two places
-   a utility cannot -- the inline `style` bar heights in the usage chart, and the
+   One global block rather than `motion-reduce:` on each component: it also
+   reaches places a utility cannot, like inline `style` bar heights and the
    animations Radix injects into its own portals.
 
    Deliberately outside `@layer components`: tests/design-system.test.ts harvests
@@ -209,9 +189,7 @@
 
    `0.01ms`, never `animation: none`. Radix waits on `animationend` before it
    unmounts a portal, so `none` means the event never fires and the dialog or
-   menu stays mounted forever. Both terminal keyframes are already harmless --
-   `pulse` ends at opacity 1 and `spin` at 360deg -- so skeletons and spinners
-   settle as static placeholders rather than needing carve-outs. */
+   menu stays mounted forever. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -222,5 +200,3 @@
     scroll-behavior: auto !important;
   }
 }
-
-

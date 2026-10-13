@@ -8,8 +8,8 @@
  */
 
 export const FOCUS_RING =
-  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link";
 
 /** For children clipped by a parent's rounded overflow: list rows, tabs. */
 export const FOCUS_RING_INSET =
-  "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+  "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-link";

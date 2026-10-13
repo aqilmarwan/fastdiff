@@ -19,6 +19,7 @@ import { z } from "zod";
 
 import "./schemas";
 import { limits } from "./ratelimit";
+import { BRAND } from "@/lib/brand";
 
 type Json = Record<string, unknown>;
 
@@ -51,7 +52,7 @@ const errorResponse = (description: string) => ({
 /** Errors every authenticated endpoint can return. */
 const commonErrors = {
   "401": errorResponse("Missing, malformed, or revoked credentials."),
-  "429": errorResponse("Rate limit or monthly quota exceeded."),
+  "429": errorResponse("Rate limit or monthly safety cap exceeded."),
   "500": errorResponse("Unexpected server error. The requestId identifies the request."),
 };
 
@@ -86,7 +87,7 @@ export function openApiDocument(origin: string): Json {
   return {
     openapi: "3.1.0",
     info: {
-      title: "fastdiff API",
+      title: `${BRAND.name} API`,
       version: "1.0.0",
       summary: "Quantised SDXL image generation with honest, server-measured metrics.",
       description: [
@@ -124,13 +125,21 @@ export function openApiDocument(origin: string): Json {
             "Accepts the job and returns immediately with `status: \"queued\"`.",
             "Poll the returned id, or the `Location` header, until it settles.",
             "",
-            "Counts against your monthly generation quota at submission time, not",
-            "on success.",
+            "The price is debited from your credit balance when the job is queued,",
+            "and `priceMicros` on the job says how much (in millionths of a dollar).",
+            "A job that fails or is canceled is refunded in full, automatically.",
+            "",
+            "Priced by engine and step count: the cheapest mode on that engine that",
+            "covers your steps, scaling with steps beyond the largest. An engine with",
+            "no price yet is refused with 400.",
           ].join("\n"),
           requestBody: jsonBody("CreateGenerationRequest"),
           responses: {
-            "202": jsonResponse("Job accepted and queued.", "Generation"),
-            "400": errorResponse("Body failed validation. `details` lists the fields."),
+            "202": jsonResponse("Job accepted, queued and paid for.", "Generation"),
+            "400": errorResponse("Body failed validation, or the engine is not on sale. `details` lists the fields."),
+            "402": errorResponse(
+              "Not enough credit. `details` carries `requiredMicros` and `balanceMicros`. Nothing was charged.",
+            ),
             ...commonErrors,
           },
         },

@@ -5,7 +5,7 @@ import { NextResponse, type NextRequest } from "next/server";
  *
  * Server components cannot read the request pathname, so `app/(console)/layout.tsx`
  * has no way to build a callback URL: it can only redirect to a bare `/signin`,
- * which lands everyone on `/console` regardless of where they were going. This
+ * which lands everyone on the default page regardless of where they were going. This
  * runs earlier, where the URL is still available.
  *
  * **This is not an authorization check.** It asks one question -- "is there a
@@ -34,4 +34,7 @@ export default function proxy(request: NextRequest) {
   return NextResponse.redirect(signin);
 }
 
-export const config = { matcher: ["/console/:path*"] };
+// The signed-in pages. Each also redirects on its own (they cannot rely on
+// this running), but only here is the full requested URL available to carry
+// through sign-in.
+export const config = { matcher: ["/library/:path*", "/billing", "/developers", "/settings"] };

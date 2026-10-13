@@ -9,7 +9,7 @@
  * function rather than an inline check.
  */
 
-export const DEFAULT_CALLBACK = "/console";
+export const DEFAULT_CALLBACK = "/studio";
 
 export function safeCallbackUrl(raw: unknown): string {
   if (typeof raw !== "string" || raw.length === 0) return DEFAULT_CALLBACK;

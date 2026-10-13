@@ -34,11 +34,17 @@
 
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import NextAuth from "next-auth";
+import { cookies } from "next/headers";
 import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
+import Resend from "next-auth/providers/resend";
 
+import { emailSignInEnabled, sendSignInEmail } from "./auth/email";
 import { getDb } from "./db";
 import { accounts, sessions, users, verificationTokens } from "./db/schema";
+import { withContext } from "./api/logger";
+import { ANON_COOKIE, claimVisitor } from "./repo/anonymous";
+import { grantWelcomeBonus } from "./repo/credits";
 
 // Config is a function, not an object, so the adapter is built per request. It
 // inspects the handle to detect the dialect, which means it needs the real
@@ -53,9 +59,50 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
   }),
   // Passed bare: Auth.js derives AUTH_GITHUB_ID / AUTH_GOOGLE_ID and their
   // secrets from each provider's id, so there is nothing to wire by hand.
-  providers: [GitHub, Google],
+  providers: [
+    GitHub,
+    Google,
+    // A magic link, for creators without a GitHub or Google account they want
+    // to use. Only when configured: lib/auth/email.ts. The key is read from
+    // AUTH_RESEND_KEY by the provider itself.
+    ...(emailSignInEnabled()
+      ? [Resend({ from: process.env.AUTH_EMAIL_FROM, sendVerificationRequest: sendSignInEmail })]
+      : []),
+  ],
   session: { strategy: "database" },
-  pages: { signIn: "/signin", error: "/signin" },
+  pages: { signIn: "/signin", error: "/signin", verifyRequest: "/signin/check-email" },
+  events: {
+    /**
+     * A new account starts with the welcome bonus. Fired once, when the
+     * adapter creates the user row; idempotent anyway, keyed on the user id.
+     */
+    async createUser({ user }) {
+      if (user.id) await grantWelcomeBonus(user.id);
+    },
+    /**
+     * Images made before signing up come with you: the visitor's generations
+     * move into this account and the visitor token is retired. "Keep these"
+     * on the signup wall is this.
+     *
+     * Best effort. A claim that fails must not fail the sign-in it rode in
+     * on; the visitor's images stay where they were and the token stays live,
+     * so a later sign-in claims them.
+     */
+    async signIn({ user }) {
+      if (!user.id) return;
+      try {
+        const jar = await cookies();
+        const token = jar.get(ANON_COOKIE)?.value;
+        if (!token) return;
+        await claimVisitor(token, user.id);
+        jar.delete(ANON_COOKIE);
+      } catch (error) {
+        withContext({ route: "auth.signIn" }).error("claiming visitor generations failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  },
   callbacks: {
     /**
      * Refuse an unverified Google identity outright. Without this, someone could

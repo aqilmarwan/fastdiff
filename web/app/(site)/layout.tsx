@@ -7,7 +7,6 @@ export default function SiteLayout({ children }: { children: React.ReactNode }) 
   return (
     <>
       <SkipLink />
-      <div className="app-backdrop" />
       <Nav />
       <main id="main" tabIndex={-1} className="flex-1">
         {children}

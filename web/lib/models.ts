@@ -1,3 +1,5 @@
+import { isSellable } from "@/lib/licensing";
+
 /**
  * Which engines can actually serve a request right now.
  *
@@ -213,7 +215,11 @@ function productName(variant: { id: string; base: string; style: string }): stri
 }
 
 export function galleryModels(variants: InferenceVariantLike[]): GalleryModel[] {
-  const advertised = variants.filter((v) => !REFERENCE_PRECISIONS.has(v.precision));
+  // Not for sale is not in the shop, whatever the caller passed in: the landing
+  // page merges in a static snapshot that still lists non-commercial engines.
+  const advertised = variants.filter(
+    (v) => isSellable(v) && !REFERENCE_PRECISIONS.has(v.precision),
+  );
 
   // A family shipping more than one quantisation needs the precision back, or
   // two different products would carry the same name.

@@ -23,6 +23,8 @@ export function serializeGeneration(row: Generation) {
     seed: row.seed,
     width: row.width,
     height: row.height,
+    mode: row.mode,
+    priceMicros: row.priceMicros,
     imageUrl: row.imageUrl,
     metrics: row.metrics ?? null,
     error: row.error,

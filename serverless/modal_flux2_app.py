@@ -63,7 +63,7 @@ serve_image = (
             "STUDIO_CATALOGS": CATALOG,
             # A 64.5 GB plan plus a 48 GB encoder. One bundle is all that fits.
             "STUDIO_MAX_RESIDENT": "1",
-            "STUDIO_CORS_ORIGINS": "https://fastdiff.vercel.app,http://localhost:3000",
+            "STUDIO_CORS_ORIGINS": "https://centshot.ai,https://www.centshot.ai,https://fastdiff.vercel.app,http://localhost:3000",
             "PYTORCH_ALLOC_CONF": "expandable_segments:True",
         }
     )

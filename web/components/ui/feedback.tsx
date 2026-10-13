@@ -97,7 +97,7 @@ export function ErrorState({
 export function Spinner({ className = "size-6" }: { className?: string }) {
   return (
     <div
-      className={`animate-spin rounded-full border-2 border-line-strong border-t-accent ${className}`}
+      className={`animate-spin rounded-full border-2 border-line-strong border-t-primary ${className}`}
       aria-hidden
     />
   );
@@ -138,7 +138,7 @@ export function ListSkeleton({ rows = 4 }: { rows?: number }) {
             <Skeleton className="h-3 w-1/3" />
             <Skeleton className="h-3 w-1/5" />
           </div>
-          <Skeleton className="h-6 w-20 rounded-full" />
+          <Skeleton className="h-6 w-20" />
         </div>
       ))}
     </Surface>

@@ -20,13 +20,21 @@ const nextConfig: NextConfig = {
       { source: "/openapi.json", destination: "/api/openapi" },
     ];
   },
-  // The studio used to be the whole site. It is now a signed-in playground that
-  // runs through /v1, so the old public URLs point there rather than 404ing.
+  // /studio is the product again, and the console has moved into the app:
+  // every old URL leads to its new home. Permanent, because the console is not
+  // coming back, so bookmarks and old emails should update.
   async redirects() {
     return [
-      { source: "/studio", destination: "/console/playground", permanent: true },
-      { source: "/studio/compare", destination: "/console/playground", permanent: true },
-      { source: "/compare", destination: "/console/playground", permanent: true },
+      { source: "/studio/compare", destination: "/studio", permanent: true },
+      { source: "/compare", destination: "/studio", permanent: true },
+      { source: "/console", destination: "/studio", permanent: true },
+      { source: "/console/playground", destination: "/studio", permanent: true },
+      { source: "/console/generations", destination: "/library", permanent: true },
+      { source: "/console/generations/:id", destination: "/library/:id", permanent: true },
+      { source: "/console/models", destination: "/models", permanent: true },
+      { source: "/console/keys", destination: "/developers", permanent: true },
+      { source: "/console/usage", destination: "/developers", permanent: true },
+      { source: "/console/settings", destination: "/settings", permanent: true },
     ];
   },
 };
