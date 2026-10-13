@@ -17,6 +17,7 @@ export type ErrorCode =
   | "conflict"
   | "rate_limited"
   | "quota_exceeded"
+  | "insufficient_credit"
   | "upstream_error"
   | "internal_error";
 
@@ -28,6 +29,8 @@ const STATUS: Record<ErrorCode, number> = {
   conflict: 409,
   rate_limited: 429,
   quota_exceeded: 429,
+  // 402 Payment Required: the request is fine, the balance is not.
+  insufficient_credit: 402,
   upstream_error: 502,
   internal_error: 500,
 };
@@ -86,6 +89,13 @@ export const quotaExceeded = (limit: number) =>
     "quota_exceeded",
     `Monthly generation quota of ${limit} reached. It resets at the start of next month.`,
     { details: { limit } },
+  );
+
+export const insufficientCredit = (requiredMicros: number, balanceMicros: number) =>
+  new ApiError(
+    "insufficient_credit",
+    "Not enough credit for this generation. Top up or choose a plan to keep going.",
+    { details: { requiredMicros, balanceMicros } },
   );
 
 export const upstreamError = (message: string) =>

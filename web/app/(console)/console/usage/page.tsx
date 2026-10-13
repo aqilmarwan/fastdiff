@@ -10,8 +10,10 @@ import {
   Panel,
   StatTile,
 } from "@/components/ui";
-import { limits } from "@/lib/api/ratelimit";
+import { DEFAULT_MODE, microsToUsd, modeById } from "@/lib/pricing/config";
+import { formatUsd } from "@/lib/pricing/format";
 import { requireActor } from "@/lib/console/session";
+import { balanceMicros } from "@/lib/repo/credits";
 import { countSince } from "@/lib/repo/generations";
 import { summarize } from "@/lib/repo/usage";
 
@@ -60,9 +62,10 @@ function windowStart(): Date {
 async function UsageBody() {
   const actor = await requireActor();
 
-  const [summary, used] = await Promise.all([
+  const [summary, used, balance] = await Promise.all([
     summarize(actor, windowStart()),
     countSince(actor, monthStart()),
+    balanceMicros(actor),
   ]);
 
   if (summary.totalRequests === 0) {
@@ -70,7 +73,7 @@ async function UsageBody() {
       <EmptyState
         icon={<Activity size={18} aria-hidden />}
         title="No requests yet"
-        description="Once you start calling the API, request volume, error rate, and quota usage will appear here."
+        description="Once you start calling the API, request volume, error rate, and spending will appear here."
         action={
           <LinkButton href="/docs/getting-started" variant="primary">
             Make your first request
@@ -80,7 +83,7 @@ async function UsageBody() {
     );
   }
 
-  const quota = limits.monthlyQuota();
+  const fast = modeById(DEFAULT_MODE)!;
   const errorRate = (summary.errorRequests / summary.totalRequests) * 100;
 
   return (
@@ -96,9 +99,9 @@ async function UsageBody() {
           hint={`${summary.errorRequests.toLocaleString()} failed`}
         />
         <StatTile
-          label="Quota used"
-          value={`${used} / ${quota}`}
-          hint={`${Math.max(quota - used, 0)} generations left this month`}
+          label="Credit"
+          value={formatUsd(microsToUsd(balance))}
+          hint={`${used.toLocaleString()} generations this month · about ${Math.floor(balance / fast.priceMicros).toLocaleString()} ${fast.label} images left`}
         />
       </div>
 
@@ -134,7 +137,7 @@ export default function UsagePage() {
     <>
       <PageHeader
         title="Usage"
-        description={`Request volume and quota over the last ${WINDOW_DAYS} days.`}
+        description={`Request volume and spending over the last ${WINDOW_DAYS} days.`}
       />
       <Suspense fallback={<ListSkeleton rows={5} />}>
         <UsageBody />

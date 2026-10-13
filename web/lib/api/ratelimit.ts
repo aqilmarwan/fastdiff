@@ -28,9 +28,20 @@ function perMinute(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 60;
 }
 
+/**
+ * A monthly safety cap on generations, not a free allowance.
+ *
+ * Before credits this was the only thing bounding GPU spend, at 500. Credits
+ * gate spending now -- a request with no balance is refused with 402 -- so the
+ * cap only has to stop the pathological case, a leaked key draining a large
+ * balance, without ever blocking an honest customer: 100,000 is above what the
+ * biggest plan buys in a month (about 57,000 Fast images). It stays because
+ * GET /v1/usage publishes it as `monthlyQuota`, and a published limit that is
+ * not enforced would be a lie.
+ */
 function monthlyQuota(): number {
   const parsed = Number(process.env.MONTHLY_GENERATION_QUOTA);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 500;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 100_000;
 }
 
 export async function enforceRateLimit(apiKeyId: string): Promise<void> {
