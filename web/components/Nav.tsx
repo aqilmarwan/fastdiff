@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 import { Logo } from "@/components/brand/Logo";
 import { Container } from "@/components/site/Container";
+import { MobileMenu } from "@/components/site/MobileMenu";
 import { LinkButton } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { BRAND } from "@/lib/brand";
@@ -51,7 +52,7 @@ export function Nav() {
             variant="ghost"
             size="sm"
             aria-current={pathname === "/signin" ? "page" : undefined}
-            className={cn(pathname === "/signin" && "text-fg")}
+            className={cn("hidden sm:inline-flex", pathname === "/signin" && "text-fg")}
           >
             Sign in
           </LinkButton>
@@ -60,6 +61,7 @@ export function Nav() {
           <LinkButton href="/studio" variant="primary" size="sm">
             Start free
           </LinkButton>
+          <MobileMenu links={[...TABS, { href: "/signin", label: "Sign in" }]} />
         </div>
       </Container>
     </header>
