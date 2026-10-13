@@ -19,11 +19,23 @@ import { afterAll, beforeAll, vi } from "vitest";
 import { setDb } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
 
-// Deferred `after()` work runs inline, so assertions can observe its effects.
-// Failures propagate rather than vanishing, which is what we want in a test.
+// Deferred `after()` work starts inline, so assertions can observe its effects,
+// and is tracked: a test can end while it is still writing (a route queues a
+// job, the test asserts on the 202 and returns), and closing the database under
+// those writes left the worker hanging forever. afterAll drains them first.
+const background = new Set<Promise<unknown>>();
 vi.mock("next/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("next/server")>();
-  return { ...actual, after: (task: () => unknown) => task() };
+  return {
+    ...actual,
+    after: (task: () => unknown) => {
+      // Started synchronously, as before; only now remembered.
+      const running = Promise.resolve(task());
+      background.add(running);
+      void running.finally(() => background.delete(running));
+      return running;
+    },
+  };
 });
 
 vi.mock("@/lib/api/inference", () => ({
@@ -66,6 +78,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // Rejections included: a failed background task must not keep the database
+  // open, and the test that caused it has already reported.
+  while (background.size > 0) await Promise.allSettled([...background]);
   setDb(null);
   await client?.close();
 });
