@@ -5,19 +5,12 @@ import { usePathname } from "next/navigation";
 import { LinkButton } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
+import { appLinks } from "./links";
+
 /** The app's sections, with the current one marked for sight and for screen readers. */
 export function AppNav({ signedIn }: { signedIn: boolean }) {
   const pathname = usePathname();
-  const tabs = [
-    { href: "/studio", label: "Studio" },
-    ...(signedIn
-      ? [
-          { href: "/console/generations", label: "Library" },
-          { href: "/billing", label: "Billing" },
-        ]
-      : []),
-    { href: "/docs", label: "API" },
-  ];
+  const tabs = appLinks(signedIn);
 
   return (
     <nav aria-label="App" className="hidden items-center gap-1 sm:flex">

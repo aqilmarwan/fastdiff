@@ -20,14 +20,21 @@ const nextConfig: NextConfig = {
       { source: "/openapi.json", destination: "/api/openapi" },
     ];
   },
-  // /studio is the product again: the creator studio, open without an account.
-  // The old compare URLs, and the console playground it replaces, lead there.
-  // Temporary (307) for the playground, since the console is being rebuilt.
+  // /studio is the product again, and the console has moved into the app:
+  // every old URL leads to its new home. Permanent, because the console is not
+  // coming back, so bookmarks and old emails should update.
   async redirects() {
     return [
       { source: "/studio/compare", destination: "/studio", permanent: true },
       { source: "/compare", destination: "/studio", permanent: true },
-      { source: "/console/playground", destination: "/studio", permanent: false },
+      { source: "/console", destination: "/studio", permanent: true },
+      { source: "/console/playground", destination: "/studio", permanent: true },
+      { source: "/console/generations", destination: "/library", permanent: true },
+      { source: "/console/generations/:id", destination: "/library/:id", permanent: true },
+      { source: "/console/models", destination: "/models", permanent: true },
+      { source: "/console/keys", destination: "/developers", permanent: true },
+      { source: "/console/usage", destination: "/developers", permanent: true },
+      { source: "/console/settings", destination: "/settings", permanent: true },
     ];
   },
 };

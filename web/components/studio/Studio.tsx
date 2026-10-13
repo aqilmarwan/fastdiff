@@ -8,7 +8,7 @@ import { Button, FOCUS_RING, LinkButton, Price, Receipt } from "@/components/ui"
 import { BRAND } from "@/lib/brand";
 import { modeById, microsToUsd, type ModeId } from "@/lib/pricing/config";
 import { formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { savingAgainstMarket } from "@/lib/pricing/market";
+import { savingForImage } from "@/lib/pricing/compare";
 import type { ModeCard } from "@/lib/studio/modes";
 
 import { CopyAsCode } from "./CopyAsCode";
@@ -33,12 +33,6 @@ const EXAMPLES = [
   "a rain-slicked night market, neon reflections, 35mm, bokeh",
 ];
 
-/** What an image would cost against the cheapest market price, if anything true can be said. */
-function savingFor(mode: ModeId | null, steps: number, priceMicros: number) {
-  const comparable = mode ? modeById(mode)?.comparable : undefined;
-  if (!comparable || priceMicros <= 0) return null;
-  return savingAgainstMarket(comparable, { width: 1024, height: 1024, steps }, microsToUsd(priceMicros));
-}
 
 export function Studio({
   modes,
@@ -428,10 +422,10 @@ function Detail({
   canGenerate: boolean;
 }) {
   const mode = job.mode ? modeById(job.mode) : undefined;
-  const saving = savingFor(job.mode, job.steps, job.priceMicros);
+  const saving = savingForImage(job.mode, job.steps, job.priceMicros);
   const seconds = (job.metrics?.latencyMs.total ?? 0) / 1000;
   // A free image's useful footnote is what it would have cost on a plan.
-  const planSaving = mode ? savingFor(mode.id, mode.steps, mode.priceMicros) : null;
+  const planSaving = mode ? savingForImage(mode.id, mode.steps, mode.priceMicros) : null;
 
   return (
     <aside

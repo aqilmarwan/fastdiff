@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { Check } from "lucide-react";
 
-import { linkProviderAction, signOutAction } from "@/app/(console)/actions";
+import { linkProviderAction, signOutAction } from "@/app/actions";
 import { ProviderIcon } from "@/components/console/ProviderIcon";
-import { Alert, Badge, Button, PageHeader, Panel, Row } from "@/components/ui";
+import { Alert, Badge, Button, Panel, Row } from "@/components/ui";
 import { limits } from "@/lib/api/ratelimit";
 import { auth } from "@/lib/auth";
 import { signInErrorMessage } from "@/lib/auth/errors";
@@ -19,7 +19,7 @@ export default async function SettingsPage({
   searchParams: Promise<{ error?: string }>;
 }) {
   const { error } = await searchParams;
-  const actor = await requireActor();
+  const actor = await requireActor("/settings");
   const session = await auth();
   const user = session?.user;
 
@@ -28,8 +28,9 @@ export default async function SettingsPage({
   const message = signInErrorMessage(error);
 
   return (
-    <>
-      <PageHeader title="Settings" description="Your account and the limits applied to it." />
+    <div className="mx-auto max-w-3xl px-5 py-12">
+      <h1 className="display text-5xl sm:text-6xl">Settings</h1>
+      <p className="mt-3 mb-10 text-muted">Your account, how you sign in, and the limits applied to it.</p>
 
       <div className="max-w-2xl space-y-6">
         {message ? <Alert>{message}</Alert> : null}
@@ -95,6 +96,6 @@ export default async function SettingsPage({
           </form>
         </Panel>
       </div>
-    </>
+    </div>
   );
 }

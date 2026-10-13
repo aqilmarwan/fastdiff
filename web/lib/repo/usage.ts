@@ -7,7 +7,7 @@
  * that the limiter and the reported usage can never disagree.
  */
 
-import { and, count, desc, eq, gte, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, like, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db";
 import { usageEvents } from "@/lib/db/schema";
@@ -57,7 +57,14 @@ export type UsageSummary = {
 };
 
 export async function summarize(actor: Actor, since: Date): Promise<UsageSummary> {
-  const scope = and(eq(usageEvents.ownerId, actor.userId), gte(usageEvents.createdAt, since));
+  // API usage: the /v1 routes a key (or a session) called. The studio's own
+  // routes are not the API -- and its per-second polling once was recorded,
+  // so those older rows are filtered here as well as no longer written.
+  const scope = and(
+    eq(usageEvents.ownerId, actor.userId),
+    gte(usageEvents.createdAt, since),
+    like(usageEvents.route, "/v1/%"),
+  );
   const isError = sql<number>`count(*) filter (where ${usageEvents.status} >= 400)`;
 
   const [[totals], byDay, recent] = await Promise.all([

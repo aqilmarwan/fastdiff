@@ -9,6 +9,7 @@ import type { Viewer } from "@/lib/studio/wallet";
 import { MobileMenu } from "@/components/site/MobileMenu";
 
 import { AppNav } from "./AppNav";
+import { appLinks } from "./links";
 import { WalletChip } from "./WalletChip";
 
 /**
@@ -35,18 +36,7 @@ export function AppBar({ viewer }: { viewer: Viewer }) {
               Sign up free
             </LinkButton>
           )}
-          <MobileMenu
-            links={[
-              { href: "/studio", label: "Studio" },
-              ...(viewer.user
-                ? [
-                    { href: "/console/generations", label: "Library" },
-                    { href: "/billing", label: "Billing" },
-                  ]
-                : [{ href: "/pricing", label: "Pricing" }]),
-              { href: "/docs", label: "API" },
-            ]}
-          />
+          <MobileMenu links={appLinks(Boolean(viewer.user))} />
         </div>
       </div>
     </header>

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
-import { emailSignInAction, signInAction } from "@/app/(console)/actions";
+import { emailSignInAction, signInAction } from "@/app/actions";
 import { ProviderIcon } from "@/components/console/ProviderIcon";
 import { Alert, Button, Surface } from "@/components/ui";
 import { auth } from "@/lib/auth";
@@ -27,9 +27,9 @@ export default async function SignInPage({
   const target = safeCallbackUrl(callbackUrl);
 
   if (session?.user) {
-    // Honour the callback rather than always landing on /console. The models
+    // Honour the callback rather than always landing on the default. The models
     // cards on the public site link here with
-    // ?callbackUrl=/console/playground?variant=<id>, and anyone already signed
+    // ?callbackUrl=/billing/checkout?plan=..., and anyone already signed
     // in would otherwise be dumped on the overview with their choice silently
     // dropped -- which is every visit after the first.
     //
@@ -40,7 +40,7 @@ export default async function SignInPage({
     // The exception is a failed provider link. Auth.js routes that error to
     // `pages.signIn`, so following the callback here would swallow it and
     // Settings would look like nothing had happened.
-    redirect(error ? `/console/settings?error=${encodeURIComponent(error)}` : target);
+    redirect(error ? `/settings?error=${encodeURIComponent(error)}` : target);
   }
 
   const message = signInErrorMessage(error);

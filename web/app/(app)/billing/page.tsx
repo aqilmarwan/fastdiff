@@ -169,7 +169,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                     <td className="py-2.5 pr-4 text-fg">
                       {entry.generationId ? (
                         <Link
-                          href={`/console/generations/${entry.generationId}`}
+                          href={`/library/${entry.generationId}`}
                           className={`underline-offset-4 hover:underline ${FOCUS_RING}`}
                         >
                           {entry.reason}

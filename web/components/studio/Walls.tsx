@@ -2,7 +2,7 @@
 
 import { X } from "lucide-react";
 
-import { signInAction } from "@/app/(console)/actions";
+import { signInAction } from "@/app/actions";
 import { ProviderIcon } from "@/components/console/ProviderIcon";
 import { Button, FOCUS_RING, LinkButton } from "@/components/ui";
 import { PROVIDERS, PROVIDER_LABELS } from "@/lib/auth/providers";
