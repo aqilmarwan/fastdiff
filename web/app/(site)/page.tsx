@@ -3,12 +3,15 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
+import { HeroDemo } from "@/components/marketing/HeroDemo";
+import { ShowcaseGallery } from "@/components/marketing/ShowcaseGallery";
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton, Price, PriceTag } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
-import { compareModes } from "@/lib/pricing/compare";
+import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
+import { CATEGORIES, byCategory, heroBatch } from "@/lib/showcase";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -43,20 +46,26 @@ export default function HomePage() {
   const fastComparison = comparisons.find((c) => c.mode.id === fast.id)!;
   const cards = modeCards();
   const cheapestPlan = PLANS[0];
+  const hero = heroBatch();
+  const heroSaving = hero ? savingForImage(hero[0].mode, hero[0].steps, hero[0].priceMicros) : null;
+  const gallery = CATEGORIES.map((category) => ({ ...category, images: byCategory(category.id, 12) })).filter(
+    (category) => category.images.length > 0,
+  );
 
   return (
     <>
       {/* -------------------------------------------------------------- hero */}
       <section className="border-b border-line">
         <Container>
-          <div className="pt-16 pb-20 sm:pt-28">
-            {/* Full width: squeezed into a column, the poster headline stacked
-                six words deep. Sized down on phones, where 8xl expanded type is
-                wider than the screen. */}
-            <h1 className="display max-w-6xl text-5xl sm:text-7xl lg:text-8xl">The cheapest image you&apos;ll make today.</h1>
-            <div className="mt-12 grid gap-10 lg:grid-cols-[1.25fr_1fr] lg:items-end">
+          <div className="pt-16 pb-20 sm:pt-24">
+            {/* Headline, form and demo side by side, so all three are in the
+                first screen on a laptop; on phones they stack in that order.
+                Sized down on phones, where 8xl expanded type is wider than the
+                screen. */}
+            <div className="grid gap-12 lg:grid-cols-[1.15fr_1fr] lg:items-center">
               <div>
-                <p className="max-w-xl text-lg text-muted">
+                <h1 className="display text-5xl sm:text-7xl">The cheapest image you&apos;ll make today.</h1>
+                <p className="mt-8 max-w-xl text-lg text-muted">
                   Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first{" "}
                   {FREE.anonymousDailyImages} are free. No account needed.
                 </p>
@@ -95,18 +104,30 @@ export default function HomePage() {
                 </p>
               </div>
 
-              {/* The price, as big as the promise. */}
-              <div className="bg-price p-8 text-on-price">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em]">One {fast.label} image</p>
-                <p className="display mt-3 text-6xl tabular-nums sm:text-8xl">{formatUsd(microsToUsd(fast.priceMicros))}</p>
-                {fastComparison.saving ? (
-                  <p className="mt-5 text-sm leading-relaxed">
-                    {formatPercent(fastComparison.saving.fraction)} under the cheapest price we found elsewhere (
-                    {fastComparison.saving.reference.price.competitor},{" "}
-                    {formatUsd(fastComparison.saving.reference.usd)}).
-                  </p>
-                ) : null}
-              </div>
+              {hero ? (
+                // The product in one loop, with real outputs and their receipt.
+                <HeroDemo
+                  images={hero}
+                  saving={
+                    heroSaving
+                      ? `${formatPercent(heroSaving.fraction)} under the cheapest price we found elsewhere (${heroSaving.reference.price.competitor}, ${formatUsd(heroSaving.reference.usd)} an image).`
+                      : null
+                  }
+                />
+              ) : (
+                // Until the showcase is rendered: the price, as big as the promise.
+                <div className="bg-price p-8 text-on-price">
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em]">One {fast.label} image</p>
+                  <p className="display mt-3 text-6xl tabular-nums sm:text-8xl">{formatUsd(microsToUsd(fast.priceMicros))}</p>
+                  {fastComparison.saving ? (
+                    <p className="mt-5 text-sm leading-relaxed">
+                      {formatPercent(fastComparison.saving.fraction)} under the cheapest price we found elsewhere (
+                      {fastComparison.saving.reference.price.competitor},{" "}
+                      {formatUsd(fastComparison.saving.reference.usd)}).
+                    </p>
+                  ) : null}
+                </div>
+              )}
             </div>
           </div>
         </Container>
@@ -155,6 +176,16 @@ export default function HomePage() {
               {formatDay(fastComparison.market[0].price.verifiedOn)}, normalised to one 1024 × 1024 image the way each
               one bills it. We drop any figure we have not re-checked in 30 days rather than show a stale one.
             </p>
+          </section>
+        ) : null}
+
+        {/* -------------------------------------------------------- gallery */}
+        {gallery.length > 0 ? (
+          <section className="pt-section">
+            <SectionHead kicker="Made here" title="Every one of these has a receipt.">
+              Real images from the models we sell, each with what it cost to make. Pick one to make your own.
+            </SectionHead>
+            <ShowcaseGallery categories={gallery} />
           </section>
         ) : null}
 

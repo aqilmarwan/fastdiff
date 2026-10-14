@@ -95,6 +95,56 @@
      Durations stay Tailwind's scale. */
   --ease-editorial: cubic-bezier(0.2, 0.8, 0.2, 1);
 
+  /* The signature moments, one each, used wherever they happen: a receipt
+     printing, an image resolving out of the render, a price tag landing.
+     Defined here so the studio and the marketing demo move the same way. All
+     collapse under prefers-reduced-motion (the block at the end of this file). */
+  --animate-print: print 700ms var(--ease-editorial) both;
+  --animate-resolve: resolve 900ms var(--ease-editorial) both;
+  --animate-pop: pop 380ms var(--ease-editorial) both;
+  --animate-caret: caret 1s steps(1) infinite;
+
+  @keyframes print {
+    from {
+      clip-path: inset(0 0 100% 0);
+      transform: translateY(-6px);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+      transform: translateY(0);
+    }
+  }
+  @keyframes resolve {
+    from {
+      filter: blur(18px) saturate(0.6);
+      transform: scale(1.04);
+      opacity: 0.4;
+    }
+    to {
+      filter: blur(0) saturate(1);
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+  @keyframes pop {
+    0% {
+      transform: scale(0.6);
+      opacity: 0;
+    }
+    70% {
+      transform: scale(1.06);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+  @keyframes caret {
+    50% {
+      opacity: 0;
+    }
+  }
+
   --spacing-section: 7.5rem;
   --container-site: 72rem;
 }

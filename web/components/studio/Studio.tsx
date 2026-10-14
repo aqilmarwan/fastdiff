@@ -463,7 +463,8 @@ function Detail({
         </Button>
       </div>
 
-      <div className="mt-5">
+      {/* Keyed on the job, so each new image's receipt prints rather than swapping in place. */}
+      <div key={job.id} className="mt-5 animate-print">
         <Receipt
           paidUsd={microsToUsd(job.priceMicros)}
           seconds={seconds}
