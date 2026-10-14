@@ -100,13 +100,6 @@
       "seed": 210293295
     },
     {
-      "id": "product-014",
-      "category": "product",
-      "prompt": "cold sparkling water can with condensation on crushed ice, lime slices, bright summer advertising photo",
-      "mode": "fast",
-      "seed": 500888462
-    },
-    {
       "id": "product-015",
       "category": "product",
       "prompt": "potted monstera plant in a white ceramic pot against a sage wall, soft daylight, home decor product photo",
@@ -177,13 +170,6 @@
       "seed": 922198095
     },
     {
-      "id": "product-025",
-      "category": "product",
-      "prompt": "cold brew coffee bottle on a beach towel with sunglasses, bright summer light, lifestyle advertising photo",
-      "mode": "fast",
-      "seed": 1106284761
-    },
-    {
       "id": "product-026",
       "category": "product",
       "prompt": "sunglasses reflecting a desert road on a hot sand surface, high noon, fashion accessory advertising photo",
@@ -210,13 +196,6 @@
       "prompt": "stack of hardcover books with a pair of reading glasses, warm library light, lifestyle product photo",
       "mode": "draft",
       "seed": 1212603636
-    },
-    {
-      "id": "product-030",
-      "category": "product",
-      "prompt": "protein powder tub with a shaker bottle on a gym bench, dramatic side light, fitness product photo",
-      "mode": "fast",
-      "seed": 679564567
     },
     {
       "id": "product-031",
@@ -296,13 +275,6 @@
       "seed": 281539400
     },
     {
-      "id": "product-042",
-      "category": "product",
-      "prompt": "fictional woman wearing oversized headphones dancing in a sunlit apartment, joyful lifestyle advertising photo",
-      "mode": "fast",
-      "seed": 312020734
-    },
-    {
       "id": "product-043",
       "category": "product",
       "prompt": "fictional barista pouring latte art, close up of hands, cafe bokeh, lifestyle advertising photo",
@@ -350,13 +322,6 @@
       "prompt": "cosmetic products on floating pastel podiums, geometric shapes, soft gradient background, 3d style product ad",
       "mode": "fast",
       "seed": 505183094
-    },
-    {
-      "id": "product-050",
-      "category": "product",
-      "prompt": "energy drink can bursting through ice and splashing water, dynamic motion, bold advertising photo",
-      "mode": "max",
-      "seed": 128343697
     },
     {
       "id": "photoreal-001",
@@ -737,13 +702,6 @@
       "seed": 718250097
     },
     {
-      "id": "social-005",
-      "category": "social",
-      "prompt": "fictional chef holding a giant burger with wide eyes, bright red background, food channel thumbnail, empty space left",
-      "mode": "fast",
-      "seed": 1573425383
-    },
-    {
       "id": "social-006",
       "category": "social",
       "prompt": "fictional fitness coach flexing confidently, dramatic gym lighting, fitness channel thumbnail, empty space right",
@@ -826,13 +784,6 @@
       "prompt": "aesthetic coffee and open notebook on a cream background, minimal instagram post, empty space for a quote",
       "mode": "draft",
       "seed": 866659468
-    },
-    {
-      "id": "social-018",
-      "category": "social",
-      "prompt": "soft pastel gradient sky with fluffy clouds, calm background for a quote post, minimal",
-      "mode": "draft",
-      "seed": 979557659
     },
     {
       "id": "social-019",

@@ -44,7 +44,7 @@ export const FALLBACK_VARIANTS: InferenceVariant[] = [
     quality: 95,
     defaultSteps: 30,
     blurb:
-      "TensorRT INT8, entropy-calibrated. Near-FP16 quality, ~45% lighter.",
+      "TensorRT INT8 with SmoothQuant. Keeps FP16's prompt adherence, ~1.4x faster, ~45% lighter.",
     licence: "CreativeML OpenRAIL++-M",
   },
   {

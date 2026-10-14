@@ -4,13 +4,13 @@
 
 ## What one image costs us
 
-Measured on a warm L40S at 1024x1024 (`serverless/results/modal-fp16-base.txt`, INT8 speedup from `docs/int8-sdxl-tensorrt-notes.md`). GPU time is the server-measured time the GPU is busy, not client wall time.
+Measured on a warm L40S at 1024x1024: the median server-reported GPU time across the 2026-10-14 showcase render (149 images), on the SmoothQuant INT8 engine that replaced the one that lost prompts (`docs/int8-prompt-adherence.md`). That fix costs about 9% of INT8's speed. GPU time is the server-measured time the GPU is busy, not client wall time.
 
 | Mode | Engine | GPU time | Capacity per GPU-hour |
 |---|---|---|---|
-| Draft | SDXL INT8, 20 steps | 1.24s | 2,910 images |
-| Fast | SDXL INT8, 30 steps | 1.81s | 1,994 images |
-| Max | SDXL FP16, 30 steps | 2.59s | 1,390 images |
+| Draft | SDXL INT8, 20 steps | 1.33s | 2,717 images |
+| Fast | SDXL INT8, 30 steps | 1.95s | 1,851 images |
+| Max | SDXL FP16, 30 steps | 2.55s | 1,413 images |
 
 A warm GPU costs money while idle, so **cost per image depends on utilisation** (the share of the day the GPU is actually generating): GPU rate × GPU time ÷ utilisation.
 
@@ -18,14 +18,14 @@ A warm GPU costs money while idle, so **cost per image depends on utilisation** 
 
 | Host (L40S rate) | Mode | 100% busy | 70% | 40% | 20% |
 |---|---|---|---|---|---|
-| RunPod ($0.79/hr, $19/day warm) | Draft $0.0009 | +70% | +57% | +25% | -51% |
-| | Fast $0.0014 | +72% | +60% | +29% | -42% |
-| | Max $0.0019 | +70% | +57% | +25% | -50% |
-| Modal ($1.95/hr, $47/day warm) | Draft $0.0009 | +26% | -6% | -86% | -272% |
-| | Fast $0.0014 | +30% | 0% | -75% | -249% |
-| | Max $0.0019 | +26% | -5% | -85% | -269% |
+| RunPod ($0.79/hr, $19/day warm) | Draft $0.0009 | +68% | +54% | +19% | -62% |
+| | Fast $0.0014 | +70% | +56% | +24% | -52% |
+| | Max $0.0019 | +71% | +58% | +26% | -47% |
+| Modal ($1.95/hr, $47/day warm) | Draft $0.0009 | +20% | -14% | -99% | -299% |
+| | Fast $0.0014 | +25% | -8% | -88% | -276% |
+| | Max $0.0019 | +27% | -4% | -82% | -263% |
 
-**The finding:** "cheapest per image" is a sustainable business on RunPod-class GPU pricing above roughly 30% utilisation. On Modal it is not: Fast breaks even only at 70% utilisation. Launch traffic will start well below either figure, so early months run at a loss by design. That loss is the customer acquisition cost of the headline promise.
+**The finding:** "cheapest per image" is a sustainable business on RunPod-class GPU pricing above roughly a third utilisation (Fast breaks even at 31%, Draft at 32%). On Modal it is not: Fast breaks even only at 75% utilisation. Launch traffic will start well below either figure, so early months run at a loss by design. That loss is the customer acquisition cost of the headline promise.
 
 ## Draft prices
 
@@ -68,7 +68,7 @@ Per-image prices as above. Prepaid balance, minimum top-up $5, optional auto top
 
 ## [ASK] To approve
 
-1. **Hosting.** Does the "cheapest" promise commit us to RunPod-class pricing for serving? On Modal it loses money below 70% utilisation.
+1. **Hosting.** Does the "cheapest" promise commit us to RunPod-class pricing for serving? On Modal it loses money below 75% utilisation.
 2. **Target margin.** The draft aims for about 60% gross margin at 70% utilisation. Is that the right target?
 3. **The prices and plans above.**
 4. **FLUX.1-schnell.** May the faster BF16 build be sold when FP8 is slower?
