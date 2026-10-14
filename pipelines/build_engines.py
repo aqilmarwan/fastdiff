@@ -78,14 +78,74 @@ def _normalise_lora(lora_path: Path) -> dict:
     return out
 
 
-def _quantize_unet_modelopt(unet, precision: str, calib_dir: Path, calib_size: Optional[int] = None) -> None:
+# Layers every recipe keeps in FP16. SDXL is numerically fragile: quantising the
+# input/output convs, the time/added embeddings and the norms drives the UNet output
+# to NaN -- a solid-black image even though the engine builds and runs. NVIDIA's SDXL
+# recipe keeps these out (modelopt examples/diffusers/quantization/utils.py).
+# Module-name substrings, matched as ModelOpt "*<name>*" wildcards.
+KEEP_FP16 = ("time_emb_proj", "time_embedding", "conv_in", "conv_out", "conv_shortcut",
+             "add_embedding", "pos_embed", "time_proj", "proj_out", "norm")
+
+# The cross-attention projections that read the text: attn2's key and value take
+# encoder_hidden_states, the CLIP token embeddings, as input. Those embeddings carry
+# a few huge outlier channels, so a per-tensor INT8 scale sized to the outliers
+# leaves the rest of the prompt a handful of levels -- the subject goes missing.
+CROSS_ATTN_KV = ("attn2.to_k", "attn2.to_v")
+
+# name -> (ModelOpt base config, SmoothQuant alpha or None, extra layers kept FP16).
+# "max" is what shipped first and lost prompts (docs/int8-prompt-adherence.md). The
+# recipe probe (serverless/modal_diag.py::compare_recipes) on 16 held-out prompts,
+# mean CLIP score: fp16 29.18 | max 18.89 | max-xattn16 28.77 | smoothquant 29.21 |
+# smoothquant-xattn16 29.13. SmoothQuant moves the text embeddings' outliers into
+# the weights, so the whole UNet can stay INT8 and keep the prompt.
+INT8_RECIPES: dict[str, tuple[str, Optional[float], tuple[str, ...]]] = {
+    "max": ("INT8_DEFAULT_CFG", None, ()),
+    "max-xattn16": ("INT8_DEFAULT_CFG", None, CROSS_ATTN_KV),
+    "smoothquant": ("INT8_SMOOTHQUANT_CFG", 0.8, ()),
+    "smoothquant-xattn16": ("INT8_SMOOTHQUANT_CFG", 0.8, CROSS_ATTN_KV),
+}
+DEFAULT_INT8_RECIPE = "smoothquant"
+
+
+def _spread(files: list, n: int) -> list:
+    """n files evenly across the list, not its first n.
+
+    capture_calib writes each prompt's timesteps consecutively, so the first 64 of
+    300 batches were 6 prompts out of 30 -- the rest never shaped a scale.
+    """
+    if len(files) <= n:
+        return list(files)
+    return [files[(i * len(files)) // n] for i in range(n)]
+
+
+def _quant_config(precision: str, recipe: str) -> dict:
+    """The ModelOpt config for a precision and recipe, with the FP16 layers excluded
+    up front -- so they never calibrate, and SmoothQuant never folds a smoothing
+    scale into a layer whose quantizer is then switched off."""
+    import copy
+
+    import modelopt.torch.quantization as mtq
+
+    if precision == "int8":
+        base, alpha, extra_fp16 = INT8_RECIPES[recipe]
+        cfg = copy.deepcopy(getattr(mtq, base))
+        if alpha is not None:
+            cfg["algorithm"] = {"method": "smoothquant", "alpha": alpha}
+    else:
+        cfg, extra_fp16 = copy.deepcopy(mtq.FP8_DEFAULT_CFG), ()
+    for name in KEEP_FP16 + extra_fp16:
+        cfg["quant_cfg"][f"*{name}*"] = {"enable": False}
+    return cfg
+
+
+def _quantize_unet_modelopt(unet, precision: str, calib_dir: Path, calib_size: Optional[int] = None,
+                            recipe: str = DEFAULT_INT8_RECIPE) -> None:
     """PTQ the UNet to INT8/FP8 with NVIDIA ModelOpt, calibrating on the real
     activations captured by pipelines/capture_calib.py.
 
     In place: the UNet gains Q/DQ modules that export to ONNX QuantizeLinear/
-    DequantizeLinear (via the legacy exporter, opset 20) for a strongly-typed TRT
-    build. Replaces the fragile IInt8EntropyCalibrator2 path. Only the UNet is
-    quantized -- encoders and VAE stay fp16.
+    DequantizeLinear (via the legacy exporter, opset 20). Only the UNet is
+    quantized -- encoders and VAE stay fp16. `recipe` picks an INT8_RECIPES entry.
     """
     import modelopt.torch.quantization as mtq
     import torch
@@ -95,17 +155,17 @@ def _quantize_unet_modelopt(unet, precision: str, calib_dir: Path, calib_size: O
     # minutes -- that looked like a hang and blew the 3 h build timeout. Move it.
     unet.to("cuda")
 
-    cfg = mtq.INT8_DEFAULT_CFG if precision == "int8" else mtq.FP8_DEFAULT_CFG
+    cfg = _quant_config(precision, recipe)
     default_n = 64 if precision == "int8" else 128        # NVIDIA's SDXL calib sizes
-    files = sorted(Path(calib_dir).glob("batch_*.pt"))[: (calib_size or default_n)]
+    files = _spread(sorted(Path(calib_dir).glob("batch_*.pt")), calib_size or default_n)
     if not files:
         raise FileNotFoundError(f"no calibration batches in {calib_dir} -- run capture_calib.py")
-    print(f"[calib] ModelOpt {precision} PTQ: calibrating the UNet on {len(files)} batches", flush=True)
+    print(f"[calib] ModelOpt {precision} PTQ ({recipe if precision == 'int8' else 'fp8'}): "
+          f"calibrating the UNet on {len(files)} batches", flush=True)
 
     def forward_loop(model):
         for i, f in enumerate(files):
             b = torch.load(f, map_location=unet.device, weights_only=True)  # trusted tensor dicts
-            print(f"[calib] forward {i + 1}/{len(files)} START", flush=True)
             with torch.no_grad():
                 model(
                     b["sample"].to(torch.float16),
@@ -116,36 +176,19 @@ def _quantize_unet_modelopt(unet, precision: str, calib_dir: Path, calib_size: O
                         "time_ids": b["time_ids"].to(torch.float16),
                     },
                 )
-            print(f"[calib] forward {i + 1}/{len(files)} done", flush=True)
+            if (i + 1) % 16 == 0 or i + 1 == len(files):
+                print(f"[calib] forward {i + 1}/{len(files)}", flush=True)
 
-    print("[calib] calling mtq.quantize ...", flush=True)
     mtq.quantize(unet, cfg, forward_loop)
-    print(f"[calib] mtq.quantize DONE -- {precision} Q/DQ inserted", flush=True)
-
-    # SDXL is numerically fragile: quantising the input/output convs, the time/added
-    # embeddings and the norms drives the UNet output to NaN -- a solid-black image even
-    # though the engine builds and runs. NVIDIA's SDXL INT8/FP8 recipe keeps exactly
-    # these layers in FP16 (modelopt.torch.quantization.utils.filter_func).
-    import re
-    keep_fp16 = re.compile(
-        r".*(time_emb_proj|time_embedding|conv_in|conv_out|conv_shortcut|"
-        r"add_embedding|pos_embed|time_proj|proj_out|norm).*")
-    disabled = 0
-    for name, module in unet.named_modules():
-        if keep_fp16.match(name) and hasattr(module, "input_quantizer"):
-            for qname in ("input_quantizer", "weight_quantizer", "output_quantizer"):
-                q = getattr(module, qname, None)
-                if q is not None:
-                    q.disable()
-            disabled += 1
-    print(f"[calib] kept {disabled} fragile layers (convs/embeddings/norms) in FP16", flush=True)
+    enabled = sum(1 for name, m in unet.named_modules()
+                  if name.endswith("input_quantizer") and getattr(m, "is_enabled", False))
+    print(f"[calib] mtq.quantize DONE -- {enabled} quantized layer inputs", flush=True)
 
     # Free the calibration cache but keep the UNet on GPU: the ONNX export runs its
     # tracing forward on the same device, and a CPU export of a 2.6B model is minutes-
     # slow. Freeing the cache here (calibration holds ~20 GB) is what makes the on-GPU
     # export -- constant folding included -- fit on the L40S without OOM.
     torch.cuda.empty_cache()
-    print("[calib] calibration cache freed; UNet stays on GPU for a fast export", flush=True)
 
 
 def _fp8_pre_export(unet) -> None:
@@ -225,7 +268,8 @@ def _patch_unet_norms_for_export(unet) -> int:
 
 
 def build_bundle(spec: EngineSpec, base_model: str, out_root: Path, lora_dir: Path,
-                 calib_dir: Optional[Path] = None, calib_size: Optional[int] = None) -> Path:
+                 calib_dir: Optional[Path] = None, calib_size: Optional[int] = None,
+                 recipe: str = DEFAULT_INT8_RECIPE) -> Path:
     """Build a full engine bundle for one variant. Returns its local directory."""
     import torch
     from diffusers import StableDiffusionXLPipeline
@@ -285,7 +329,7 @@ def build_bundle(spec: EngineSpec, base_model: str, out_root: Path, lora_dir: Pa
     if quantized:
         if calib_dir is None:
             raise ValueError(f"{spec.precision} build needs calib_dir -- run capture_calib.py first")
-        _quantize_unet_modelopt(pipe.unet, spec.precision, calib_dir, calib_size=calib_size)
+        _quantize_unet_modelopt(pipe.unet, spec.precision, calib_dir, calib_size=calib_size, recipe=recipe)
         if spec.precision == "fp8":
             # FP8 builds strongly-typed, which rejects the mixed fp32/fp16 LayerNorm the
             # exporter emits -- so make every norm type-consistent (fp32-fused) first.
@@ -335,6 +379,7 @@ def build_bundle(spec: EngineSpec, base_model: str, out_root: Path, lora_dir: Pa
     (bundle / "metadata.json").write_text(json.dumps({
         "engine": spec.engine, "precision": spec.precision, "lora": spec.lora,
         "base_model": base_model, "resolution": _H,
+        **({"recipe": recipe} if spec.precision == "int8" else {}),
     }, indent=2))
 
     del pipe

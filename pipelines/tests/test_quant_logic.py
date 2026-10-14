@@ -15,14 +15,17 @@ the module *names* (what the filter matches) are identical to stabilityai/SDXL-b
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import Path
 
 import torch
 from diffusers import UNet2DConditionModel
 
-# The filter under test -- keep in sync with build_engines._quantize_unet_modelopt.
-KEEP_FP16 = re.compile(
-    r".*(time_emb_proj|time_embedding|conv_in|conv_out|conv_shortcut|"
-    r"add_embedding|pos_embed|time_proj|proj_out|norm).*")
+# The filter under test, built from the build's own list so the two cannot drift.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from build_engines import KEEP_FP16 as _KEEP_FP16  # noqa: E402
+
+KEEP_FP16 = re.compile(r".*(" + "|".join(re.escape(name) for name in _KEEP_FP16) + r").*")
 
 # NVIDIA demoDiffusion's SDXL filter, for comparison (their exact set).
 NVIDIA_FILTER = re.compile(
@@ -76,7 +79,6 @@ def test_filter_matches_intended_layers():
     extra = [n for n in quantizable if KEEP_FP16.match(n) and not NVIDIA_FILTER.match(n)]
     print(f"[filter]   we keep {len(extra)} MORE layers fp16 than NVIDIA's filter "
           f"(e.g. {extra[:2]})")
-    return kept, quantized
 
 
 def test_layernorm_patch_faithful():

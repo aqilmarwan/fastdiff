@@ -10,6 +10,7 @@ chased hypotheses later disproved by measurement live on in the
     modal run serverless/modal_diag.py::diag_dtypes   --engine int8-base
     modal run serverless/modal_diag.py::diag_optlevel --opt-level 3
     modal run serverless/modal_diag.py::diag_realbuild
+    modal run serverless/modal_diag.py::compare_recipes --out /tmp/recipes
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ sys.path.insert(0, str(HERE))  # import sibling modal_build
 # The build image, its pinned versions and the two Volumes come from modal_build
 # rather than being restated here: a diagnostic is only worth running if it runs
 # against exactly the image that builds the engines.
-from modal_build import build_image, engines, hf_cache  # noqa: E402 - needs the sys.path insert above
+from modal_build import build_image, calibration, engines, hf_cache  # noqa: E402 - needs the sys.path insert above
 
 app = modal.App("fastdiff-diag")
 
@@ -324,3 +325,96 @@ def diag_realbuild(base_model: str = "stabilityai/stable-diffusion-xl-base-1.0")
     ms = (_time.time() - t0) / 30 * 1000
     print(f"\n[rb] VERDICT: {'NaN at step ' + str(first_nan) if first_nan is not None else 'FINITE across all 30 steps'} "
           f"| per-unet-call ~{ms:.1f}ms (fp16 baseline ~82ms)", flush=True)
+
+
+@app.function(image=diag_image, gpu="L40S", volumes={"/cache/hf": hf_cache}, timeout=5400)
+def diag_recipes(recipes: str = "max,max-xattn16,smoothquant,smoothquant-xattn16",
+                 base_model: str = "stabilityai/stable-diffusion-xl-base-1.0") -> dict:
+    """Which INT8 recipe keeps the prompt? Answered in PyTorch, before any engine build.
+
+    ModelOpt's fake quantization runs the UNet with the exact Q/DQ scales an engine
+    would bake in, so each recipe is calibrated and then rendered through diffusers
+    on the held-out adherence prompts -- minutes per recipe instead of a multi-hour
+    ONNX + TensorRT build. Every image is CLIP-scored against its prompt and judged
+    against fp16 at the same seed (pipelines/adherence.py), and the first recipe
+    run is "max", the one that shipped, so the probe must reproduce the failure
+    before its other answers mean anything.
+    """
+    import io
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import adherence
+    from build_engines import _quantize_unet_modelopt
+    from diffusers import AutoencoderKL, EulerDiscreteScheduler, StableDiffusionXLPipeline, UNet2DConditionModel
+    from diffusers.models.attention_processor import AttnProcessor
+
+    calib = calibration(base_model)
+    pipe = StableDiffusionXLPipeline.from_pretrained(
+        base_model, torch_dtype=torch.float16, use_safetensors=True, variant="fp16")
+    pipe.vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=torch.float16)
+    pipe.scheduler = EulerDiscreteScheduler.from_config(pipe.scheduler.config)
+    pipe.unet.set_attn_processor(AttnProcessor())  # as build_bundle exports it
+    pipe = pipe.to("cuda")
+    pipe.set_progress_bar_config(disable=True)
+    prompts = adherence.EVAL_PROMPTS
+
+    def render() -> list:
+        images = []
+        for prompt in prompts:
+            gen = torch.Generator(device="cuda").manual_seed(adherence.EVAL_SEED)
+            with torch.inference_mode():
+                images.append(pipe(prompt=prompt, num_inference_steps=adherence.EVAL_STEPS,
+                                   guidance_scale=adherence.EVAL_GUIDANCE, width=1024, height=1024,
+                                   generator=gen).images[0])
+        return images
+
+    rows = {"fp16": render()}
+    print("[recipes] fp16 reference rendered", flush=True)
+    for recipe in recipes.split(","):
+        unet = UNet2DConditionModel.from_pretrained(
+            base_model, subfolder="unet", torch_dtype=torch.float16, variant="fp16")
+        unet.set_attn_processor(AttnProcessor())
+        _quantize_unet_modelopt(unet, "int8", calib, recipe=recipe)
+        pipe.unet = unet.to("cuda").eval()
+        rows[recipe] = render()
+        print(f"[recipes] {recipe} rendered", flush=True)
+        del unet  # the pipe holds it until the next recipe replaces it
+        torch.cuda.empty_cache()
+
+    pipe.to("cpu")
+    torch.cuda.empty_cache()
+    scorer = adherence.ClipScorer()
+    scores = {label: scorer.scores(images, prompts) for label, images in rows.items()}
+    scorer.close()
+
+    report = {"prompts": list(prompts), "scores": scores, "verdicts": {}}
+    for label in rows:
+        if label == "fp16":
+            continue
+        verdict = adherence.judge(prompts, scores["fp16"], scores[label])
+        report["verdicts"][label] = verdict.summary()
+        print(f"[recipes] {label}: {verdict.summary()}", flush=True)
+
+    buf = io.BytesIO()
+    adherence.contact_sheet(rows).save(buf, format="JPEG", quality=85)
+    report["sheet"] = buf.getvalue()
+    return report
+
+
+@app.local_entrypoint()
+def compare_recipes(out: str = "recipes-out", recipes: str = "max,max-xattn16,smoothquant,smoothquant-xattn16") -> None:
+    """Run diag_recipes and write its contact sheet and scores to `out`."""
+    import json
+    import pathlib
+
+    report = diag_recipes.remote(recipes=recipes)
+    target = pathlib.Path(out)
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "sheet.jpg").write_bytes(report.pop("sheet"))
+    (target / "report.json").write_text(json.dumps(report, indent=2))
+    for label, summary in report["verdicts"].items():
+        print(f"{label:22} {summary}")
+    print(f"wrote {target}/sheet.jpg and report.json")

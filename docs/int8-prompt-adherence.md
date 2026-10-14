@@ -23,34 +23,60 @@ prompt. Roughly half of the Draft and Fast images missed. Several of the
 misses (ramen, red fox, golden retriever, lavender, spider web) are prompts
 in the calibration set itself, so the cause is not calibration coverage.
 
-## Likely cause (not yet verified)
+## Cause: the quantization recipe (confirmed)
 
-`pipelines/build_engines.py` quantizes with ModelOpt's plain
-`INT8_DEFAULT_CFG`, which uses per-tensor max calibration and no smoothing.
-NVIDIA's SDXL INT8 recipe (`examples/diffusers/quantization/quantize.py`)
-uses SmoothQuant together with a percentile or min-mean calibrator.
+`pipelines/build_engines.py` quantized with ModelOpt's plain
+`INT8_DEFAULT_CFG`: per-tensor max calibration and no smoothing. NVIDIA's own
+SDXL INT8 recipe (`examples/diffusers/quantization/quantize.py`) uses
+SmoothQuant.
 
-CLIP text embeddings carry a few very large outlier channels (around the BOS
-token). Under per-tensor max scaling of the cross-attention `to_k`/`to_v`
-inputs, those outliers set the INT8 range, and the rest of the text signal
-falls into a handful of quantization levels. That matches the symptom: the
-image keeps the prompt's broad mood but loses its specific nouns.
+CLIP text embeddings carry a few very large outlier channels. When one
+per-tensor INT8 scale must cover those outliers, the rest of the text signal
+reaching the cross-attention lands in a handful of quantization levels. The
+image keeps the prompt's broad mood but loses its specific nouns. SmoothQuant
+moves the outliers out of the activations and into the weights before
+quantizing.
 
-A secondary flaw: calibration takes the first 64 batch files in sorted order,
-and each prompt produces 10 batches, so only about 6 of the 30 calibration
-prompts are actually used.
+The recipe probe (`modal run serverless/modal_diag.py::compare_recipes`)
+confirmed this without an engine build. It runs each recipe as ModelOpt fake
+quantization in PyTorch, with the same scales an engine would bake in. It then
+renders the 16 held-out prompts in `pipelines/adherence.py` at a fixed seed and
+scores each image against its prompt with CLIP ViT-L/14:
 
-## Fix plan
+| Recipe | Mean CLIP | Notes |
+| --- | --- | --- |
+| fp16 (reference) | 29.18 | |
+| `max` (what shipped) | 18.89 | 15 of 16 prompts dropped by 6-21 points each |
+| `max-xattn16` (text-reading `attn2.to_k`/`to_v` kept fp16) | 28.77 | works, trails SmoothQuant |
+| `smoothquant` (alpha 0.8) | 29.21 | matches fp16, whole UNet stays INT8 |
+| `smoothquant-xattn16` | 29.13 | matches fp16 |
 
-1. Rebuild the INT8 UNet on NVIDIA's recipe: SmoothQuant, a min-mean or
-   percentile calibrator, and calibration batches sampled across every prompt.
-   If adherence is still short, keep the cross-attention `to_k` and `to_v` in
-   fp16.
-2. Add an adherence gate to the build: a CLIP score against the fp16 engine
-   on a held-out prompt set. Fail the publish if INT8 falls more than a small
-   margin below fp16. Speed-only benchmarks would never have caught this.
-3. Re-render the showcase (`pnpm showcase:render` from `web/`); the earlier
-   run is parked in `web/.showcase-candidates/run-2026-10-14/`.
+![fp16 and the four recipes, same seed, one column per prompt](int8-recipes.jpg)
+
+The `max` row reproduces the shipped failure, which is what makes the other rows
+trustworthy. The fp16, `smoothquant` and `smoothquant-xattn16` rows are close to
+indistinguishable.
+
+A secondary flaw is fixed too. Calibration took the first 64 of 300 captured
+batches, which covered only 6 of the 30 calibration prompts. It now spreads the
+64 batches across all 30.
+
+## Fix
+
+1. `smoothquant` is the default INT8 recipe (`build_engines.INT8_RECIPES`).
+2. `build_variant` now gates every quantized bundle before it reaches serving.
+   It renders the held-out prompts through the serving plane's own code, once
+   with the new bundle and once with `fp16-base`. The bundle is promoted only
+   if all of these hold:
+   - its mean CLIP score stays within 1 point of fp16;
+   - at most one prompt drops by more than 5 points;
+   - it is faster than fp16.
+
+   The verdict, the scores and a contact sheet are written to
+   `/engines/_reports/` on the Volume either way.
+3. Re-render the showcase (`pnpm showcase:render` from `web/`) once the new
+   engine serves. The earlier run is parked in
+   `web/.showcase-candidates/run-2026-10-14/`.
 
 Until then, the site ships only the hero batch, which is accurate for the
-current engine.
+engine that was live when it was rendered.

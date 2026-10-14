@@ -1,12 +1,16 @@
 """Offline engine build on Modal (L40S) - the GPU build box for quantized variants.
 
 Captures real calibration activations, builds a quantized TensorRT engine with them,
-and writes the bundle straight into the serving Volume (fastdiff-engines) - so no S3
-write is needed; the serving app picks it up on the next deploy. Optionally also
-publishes to S3 (needs a write-capable secret).
+gates it on prompt adherence against fp16, and only then writes the bundle into the
+serving Volume (fastdiff-engines) - so no S3 write is needed; the serving app picks
+it up on the next deploy. Optionally also publishes to S3 (needs a write-capable
+secret).
 
-  # INT8 base: capture calibration -> build with real scales -> write to the Volume
+  # INT8 base: capture calibration -> build with real scales -> gate -> Volume
   modal run serverless/modal_build.py::build_variant --engine int8-base --precision int8
+
+Pick the recipe with serverless/modal_diag.py::compare_recipes first: it answers
+"which recipe keeps the prompt" in minutes, before a multi-hour engine build.
 
   # later: FP8 (needs ModelOpt wired in) / LoRA variants
   #   modal run serverless/modal_build.py::build_variant --engine fp8-base --precision fp8
@@ -44,6 +48,9 @@ build_image = (
         "pulp",                          # modelopt searcher dep (belt-and-suspenders)
         "safetensors>=0.4",
         "boto3>=1.34",
+        "pydantic>=2.7",                 # the adherence gate renders through inference/
+        "pyyaml>=6.0",
+        "pillow>=10.3",
         extra_index_url="https://download.pytorch.org/whl/cu124",
     )
     # expandable_segments trims the fragmentation that pushed the folding-heavy UNet
@@ -51,9 +58,40 @@ build_image = (
     .env({"HF_HOME": "/cache/hf", "PYTHONPATH": "/root/pipelines",
           "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .add_local_dir("pipelines", "/root/pipelines", copy=True)
+    # The serving plane's code, so the adherence gate judges a new bundle through the
+    # exact path customers' requests take. LoRA weights travel separately below.
+    .add_local_dir("inference", "/root/inference", copy=True, ignore=["loras", "tests", "**/__pycache__"])
     # LoRA weights for the *-lora variants (build_bundle fuses them before export).
     .add_local_dir("inference/loras", "/root/pipelines/loras", copy=True)
 )
+
+
+def calibration(base_model: str, steps: int = 30, every: int = 3, prompts: int = 0):
+    """Real UNet activations for PTQ, captured once and kept on the HF cache Volume.
+
+    capture_calib.py is deterministic (fixed prompts and seeds), so a capture is
+    keyed by its parameters and reused: a build or a recipe experiment does not
+    pay the ~5 min of fp16 SDXL denoising again. Call inside a function that
+    mounts hf_cache at /cache/hf.
+    """
+    import pathlib
+    import subprocess
+    import sys
+
+    key = f"{base_model.replace('/', '--')}-s{steps}-e{every}-p{prompts or 'all'}"
+    out = pathlib.Path("/cache/hf/calib") / key
+    if (out / "DONE").exists():
+        print(f"[calib] reusing captured activations {out}", flush=True)
+        return out
+    print(f"[calib] capturing activations: {steps} steps, every {every} -> {out}", flush=True)
+    cmd = [sys.executable, "/root/pipelines/capture_calib.py", "--out", str(out),
+           "--steps", str(steps), "--every", str(every), "--base-model", base_model]
+    if prompts:
+        cmd += ["--limit-prompts", str(prompts)]
+    subprocess.run(cmd, check=True)
+    (out / "DONE").touch()
+    hf_cache.commit()  # the activations, and the SDXL weights the capture downloaded
+    return out
 
 
 @app.function(image=build_image, gpu="L40S", volumes={"/cache/hf": hf_cache}, timeout=1800)
@@ -114,49 +152,72 @@ def build_variant(
     every: int = 3,
     calib_size: int = 0,        # 0 = ModelOpt default (int8:64, fp8:128); small = fast diagnostic
     capture_prompts: int = 0,   # 0 = all 30; small = fast diagnostic capture
+    recipe: str = "",           # INT8 recipe (build_engines.INT8_RECIPES); "" = the default
+    gate: bool = True,          # quantized bundles must keep fp16's prompt adherence to ship
     publish: bool = False,
 ) -> None:
+    import json
     import pathlib
     import shutil
-    import subprocess
     import sys
+    import time
 
     sys.path.insert(0, "/root/pipelines")
-    from build_engines import EngineSpec, build_bundle, publish_s3
+    from build_engines import DEFAULT_INT8_RECIPE, EngineSpec, build_bundle, publish_s3
+
+    recipe = recipe or DEFAULT_INT8_RECIPE
 
     # 1. Capture real calibration activations (INT8 / FP8 only).
     calib_dir = None
     if precision in ("int8", "fp8"):
-        calib_dir = pathlib.Path("/tmp/calib")
-        print(f"[build] capturing calibration: {steps} steps, every {every} ...", flush=True)
-        cap_cmd = [sys.executable, "/root/pipelines/capture_calib.py",
-                   "--out", str(calib_dir), "--steps", str(steps), "--every", str(every),
-                   "--base-model", base_model]
-        if capture_prompts:
-            cap_cmd += ["--limit-prompts", str(capture_prompts)]
-        subprocess.run(cap_cmd, check=True)
-        hf_cache.commit()  # persist SDXL weights so later builds skip the ~7 GB download
+        calib_dir = calibration(base_model, steps, every, capture_prompts)
 
     # 2. Build the engine bundle with those scales.
     spec = EngineSpec(engine=engine, precision=precision, lora=(lora or None))
     out_root = pathlib.Path("/tmp/out")
-    print(f"[build] building {engine} ({precision}) ...", flush=True)
+    print(f"[build] building {engine} ({precision}{', ' + recipe if precision == 'int8' else ''}) ...",
+          flush=True)
     bundle = build_bundle(spec, base_model, out_root, pathlib.Path("/root/pipelines/loras"),
-                          calib_dir=calib_dir, calib_size=(calib_size or None))
+                          calib_dir=calib_dir, calib_size=(calib_size or None), recipe=recipe)
 
-    # 3. Write into the serving Volume (skip the heavy onnx/ dir).
+    # 3. Gate: a quantized bundle reaches serving only if it still draws what it is
+    #    asked for. The first INT8 engine was fast, finite and wrong -- it dropped the
+    #    subject of half its prompts -- and nothing between the build and customers
+    #    looked. The verdict, scores and a contact sheet land on the Volume either way.
+    if gate and precision in ("int8", "fp8"):
+        import adherence
+
+        verdict, sheet, scores = adherence.gate(out_root, engine, pathlib.Path("/engines"))
+        report_dir = pathlib.Path("/engines/_reports") / f"{engine}-{time.strftime('%Y%m%d-%H%M%S')}"
+        report_dir.mkdir(parents=True)
+        sheet.save(report_dir / "sheet.jpg", quality=85)
+        (report_dir / "report.json").write_text(json.dumps({
+            "engine": engine, "precision": precision, "recipe": recipe, "passed": verdict.passed,
+            "summary": verdict.summary(), "prompts": list(adherence.EVAL_PROMPTS), "scores": scores,
+        }, indent=2))
+        engines.commit()
+        print(f"[gate] {verdict.summary()} (report: {report_dir})", flush=True)
+        if not verdict.passed:
+            raise RuntimeError(f"{engine} failed the adherence gate and was not promoted: {verdict.summary()}")
+
+    # 4. Promote into the serving Volume (skip the heavy onnx/ dir). Copy beside the
+    #    live bundle, then swap, so a failure mid-copy never leaves serving a half bundle.
     dest = pathlib.Path("/engines") / engine
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
+    staging = pathlib.Path("/engines") / f".{engine}.incoming"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
     for item in bundle.iterdir():
         if item.name == "onnx":
             continue
-        (shutil.copytree if item.is_dir() else shutil.copy2)(item, dest / item.name)
+        (shutil.copytree if item.is_dir() else shutil.copy2)(item, staging / item.name)
+    if dest.exists():
+        shutil.rmtree(dest)
+    staging.rename(dest)
     engines.commit()
     print(f"[build] wrote {engine} into the serving Volume (fastdiff-engines)", flush=True)
 
-    # 4. Optionally publish to S3 (needs a write-capable secret attached).
+    # 5. Optionally publish to S3 (needs a write-capable secret attached).
     if publish:
         publish_s3(bundle, "s3://quant-studio-engine-bucket")
         print(f"[build] also published {engine} to S3", flush=True)
