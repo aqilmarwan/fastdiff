@@ -200,18 +200,19 @@ def render_engine(engine_dir, engine: str, prompts=EVAL_PROMPTS, inference_dir=N
     return images, statistics.median(warm_ms)
 
 
-def gate(candidate_dir, engine: str, reference_dir, reference: str = "fp16-base"):
-    """Judge a freshly built bundle against the fp16 reference bundle.
+def gate(candidate_dir, candidate: str, reference_dir, reference: str = "fp16-base"):
+    """Judge a bundle (<candidate_dir>/<candidate>/) against the fp16 reference bundle.
 
-    Returns (verdict, contact sheet, per-prompt scores). The caller decides what a
-    failure means; build_variant refuses to promote the bundle into serving.
+    Returns (verdict, contact sheet, per-prompt scores keyed "reference" and
+    "candidate"). The caller decides what a failure means; serverless/modal_build.py
+    refuses to promote the bundle into serving.
     """
     reference_images, reference_ms = render_engine(reference_dir, reference)
-    candidate_images, candidate_ms = render_engine(candidate_dir, engine)
-    rows = {reference: reference_images, engine: candidate_images}
+    candidate_images, candidate_ms = render_engine(candidate_dir, candidate)
+    rows = {"reference": reference_images, "candidate": candidate_images}
     scorer = ClipScorer()
     scores = {label: scorer.scores(images, EVAL_PROMPTS) for label, images in rows.items()}
     scorer.close()
-    verdict = judge(EVAL_PROMPTS, scores[reference], scores[engine],
+    verdict = judge(EVAL_PROMPTS, scores["reference"], scores["candidate"],
                     reference_ms=reference_ms, candidate_ms=candidate_ms)
-    return verdict, contact_sheet(rows), scores
+    return verdict, contact_sheet({reference: reference_images, candidate: candidate_images}), scores

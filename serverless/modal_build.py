@@ -21,7 +21,13 @@ cache Volume, then capture + calibrated build). Re-runs are much faster.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import modal
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # import sibling modal_app
+from modal_app import serve_image  # noqa: E402 - needs the sys.path insert above
 
 app = modal.App("fastdiff-build")
 
@@ -48,9 +54,6 @@ build_image = (
         "pulp",                          # modelopt searcher dep (belt-and-suspenders)
         "safetensors>=0.4",
         "boto3>=1.34",
-        "pydantic>=2.7",                 # the adherence gate renders through inference/
-        "pyyaml>=6.0",
-        "pillow>=10.3",
         extra_index_url="https://download.pytorch.org/whl/cu124",
     )
     # expandable_segments trims the fragmentation that pushed the folding-heavy UNet
@@ -58,11 +61,21 @@ build_image = (
     .env({"HF_HOME": "/cache/hf", "PYTHONPATH": "/root/pipelines",
           "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .add_local_dir("pipelines", "/root/pipelines", copy=True)
-    # The serving plane's code, so the adherence gate judges a new bundle through the
-    # exact path customers' requests take. LoRA weights travel separately below.
-    .add_local_dir("inference", "/root/inference", copy=True, ignore=["loras", "tests", "**/__pycache__"])
     # LoRA weights for the *-lora variants (build_bundle fuses them before export).
     .add_local_dir("inference/loras", "/root/pipelines/loras", copy=True)
+    .add_local_python_source("modal_app")
+)
+
+# The adherence gate runs in the SERVING image, not the build image: it judges a
+# bundle by what customers would get, so it must load it with serving's TensorRT,
+# torch and transformers. (Run in the build image's pinned transformers 4.44, it
+# could not even load the live fp16 bundle's tokenizer.) The gate code and the
+# CLIP weights' cache are all it adds.
+gate_image = (
+    serve_image
+    .env({"HF_HOME": "/cache/hf"})
+    .add_local_dir("pipelines", "/root/pipelines", copy=True, ignore=["data", "**/__pycache__"])
+    .add_local_python_source("modal_app")
 )
 
 
@@ -74,12 +87,10 @@ def calibration(base_model: str, steps: int = 30, every: int = 3, prompts: int =
     pay the ~5 min of fp16 SDXL denoising again. Call inside a function that
     mounts hf_cache at /cache/hf.
     """
-    import pathlib
     import subprocess
-    import sys
 
     key = f"{base_model.replace('/', '--')}-s{steps}-e{every}-p{prompts or 'all'}"
-    out = pathlib.Path("/cache/hf/calib") / key
+    out = Path("/cache/hf/calib") / key
     if (out / "DONE").exists():
         print(f"[calib] reusing captured activations {out}", flush=True)
         return out
@@ -156,11 +167,7 @@ def build_variant(
     gate: bool = True,          # quantized bundles must keep fp16's prompt adherence to ship
     publish: bool = False,
 ) -> None:
-    import json
-    import pathlib
     import shutil
-    import sys
-    import time
 
     sys.path.insert(0, "/root/pipelines")
     from build_engines import DEFAULT_INT8_RECIPE, EngineSpec, build_bundle, publish_s3
@@ -174,36 +181,16 @@ def build_variant(
 
     # 2. Build the engine bundle with those scales.
     spec = EngineSpec(engine=engine, precision=precision, lora=(lora or None))
-    out_root = pathlib.Path("/tmp/out")
+    out_root = Path("/tmp/out")
     print(f"[build] building {engine} ({precision}{', ' + recipe if precision == 'int8' else ''}) ...",
           flush=True)
-    bundle = build_bundle(spec, base_model, out_root, pathlib.Path("/root/pipelines/loras"),
+    bundle = build_bundle(spec, base_model, out_root, Path("/root/pipelines/loras"),
                           calib_dir=calib_dir, calib_size=(calib_size or None), recipe=recipe)
 
-    # 3. Gate: a quantized bundle reaches serving only if it still draws what it is
-    #    asked for. The first INT8 engine was fast, finite and wrong -- it dropped the
-    #    subject of half its prompts -- and nothing between the build and customers
-    #    looked. The verdict, scores and a contact sheet land on the Volume either way.
-    if gate and precision in ("int8", "fp8"):
-        import adherence
-
-        verdict, sheet, scores = adherence.gate(out_root, engine, pathlib.Path("/engines"))
-        report_dir = pathlib.Path("/engines/_reports") / f"{engine}-{time.strftime('%Y%m%d-%H%M%S')}"
-        report_dir.mkdir(parents=True)
-        sheet.save(report_dir / "sheet.jpg", quality=85)
-        (report_dir / "report.json").write_text(json.dumps({
-            "engine": engine, "precision": precision, "recipe": recipe, "passed": verdict.passed,
-            "summary": verdict.summary(), "prompts": list(adherence.EVAL_PROMPTS), "scores": scores,
-        }, indent=2))
-        engines.commit()
-        print(f"[gate] {verdict.summary()} (report: {report_dir})", flush=True)
-        if not verdict.passed:
-            raise RuntimeError(f"{engine} failed the adherence gate and was not promoted: {verdict.summary()}")
-
-    # 4. Promote into the serving Volume (skip the heavy onnx/ dir). Copy beside the
-    #    live bundle, then swap, so a failure mid-copy never leaves serving a half bundle.
-    dest = pathlib.Path("/engines") / engine
-    staging = pathlib.Path("/engines") / f".{engine}.incoming"
+    # 3. Stage the bundle on the Volume (skip the heavy onnx/ dir) before anything can
+    #    fail: the build is the hour-long part, and a gate or promote failure must not
+    #    throw it away. gate_variant can judge and promote a staged bundle on its own.
+    staging = Path("/engines") / staged_name(engine)
     if staging.exists():
         shutil.rmtree(staging)
     staging.mkdir(parents=True)
@@ -211,13 +198,85 @@ def build_variant(
         if item.name == "onnx":
             continue
         (shutil.copytree if item.is_dir() else shutil.copy2)(item, staging / item.name)
-    if dest.exists():
-        shutil.rmtree(dest)
-    staging.rename(dest)
     engines.commit()
-    print(f"[build] wrote {engine} into the serving Volume (fastdiff-engines)", flush=True)
+    print(f"[build] staged {engine} at {staging}", flush=True)
+
+    # 4. A quantized bundle reaches serving only if it still draws what it is asked
+    #    for. Otherwise (fp16, or gate=False) it is promoted as built.
+    if gate and precision in ("int8", "fp8"):
+        gate_variant.remote(engine=engine)
+    else:
+        _promote(engine)
 
     # 5. Optionally publish to S3 (needs a write-capable secret attached).
     if publish:
         publish_s3(bundle, "s3://quant-studio-engine-bucket")
         print(f"[build] also published {engine} to S3", flush=True)
+
+
+def staged_name(engine: str) -> str:
+    """Where a built bundle waits on the Volume until it is promoted to `engine`."""
+    return f".{engine}.incoming"
+
+
+def _promote(engine: str) -> None:
+    """Swap a staged bundle in as the live one. The staged copy is complete before
+    this runs, so serving never sees a half-written bundle."""
+    import shutil
+
+    staging, dest = Path("/engines") / staged_name(engine), Path("/engines") / engine
+    if not staging.is_dir():
+        raise FileNotFoundError(f"nothing staged for {engine} at {staging}")
+    if dest.exists():
+        shutil.rmtree(dest)
+    staging.rename(dest)
+    engines.commit()
+    print(f"[build] promoted {engine} into the serving Volume (fastdiff-engines)", flush=True)
+
+
+@app.function(
+    image=gate_image,
+    gpu="L40S",
+    volumes={"/engines": engines, "/cache/hf": hf_cache},
+    timeout=1800,
+)
+def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promote: bool = True) -> str:
+    """Judge a staged bundle against fp16 and promote it only if it passes.
+
+    The first INT8 engine was fast, finite and wrong -- it dropped the subject of
+    most prompts -- and nothing between the build and customers looked. This looks:
+    pipelines/adherence.py renders held-out prompts through the serving plane's
+    own code and requires the candidate to keep fp16's CLIP score and be faster.
+    The verdict, scores and a contact sheet land in /engines/_reports either way.
+
+    build_variant calls this after staging; run it alone to re-judge a bundle that
+    is already staged:
+        modal run serverless/modal_build.py::gate_variant --engine int8-base
+    """
+    import json
+    import time
+
+    sys.path.insert(0, "/root/pipelines")
+    import adherence
+
+    engines.reload()  # see the bundle the build container just committed
+    staged = staged_name(engine)
+    metadata = json.loads((Path("/engines") / staged / "metadata.json").read_text())
+    verdict, sheet, scores = adherence.gate(Path("/engines"), staged, Path("/engines"), reference)
+
+    report_dir = Path("/engines/_reports") / f"{engine}-{time.strftime('%Y%m%d-%H%M%S')}"
+    report_dir.mkdir(parents=True)
+    sheet.save(report_dir / "sheet.jpg", quality=85)
+    (report_dir / "report.json").write_text(json.dumps({
+        "engine": engine, "reference": reference, "metadata": metadata, "passed": verdict.passed,
+        "summary": verdict.summary(), "prompts": list(adherence.EVAL_PROMPTS), "scores": scores,
+        "denoiseMs": {"reference": verdict.reference_ms, "candidate": verdict.candidate_ms},
+    }, indent=2))
+    engines.commit()
+    print(f"[gate] {verdict.summary()} (report: {report_dir})", flush=True)
+
+    if not verdict.passed:
+        raise RuntimeError(f"{engine} failed the gate and stays staged, not promoted: {verdict.summary()}")
+    if promote:
+        _promote(engine)
+    return verdict.summary()
