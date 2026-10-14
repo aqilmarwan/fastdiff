@@ -86,7 +86,9 @@ for (const job of jobs) {
     guidance: GUIDANCE,
     seed: job.seed,
     priceMicros: mode.priceMicros,
-    seconds: Math.round(result.metrics.latencyMs.total) / 1000,
+    // Warm time: a cold start's one-off engine load is not what making this
+    // image costs, and the first image of a run would otherwise wear it.
+    seconds: Math.round(result.metrics.latencyMs.total - (result.metrics.cold ? result.metrics.latencyMs.coldLoad : 0)) / 1000,
   };
   const at = manifest.findIndex((image) => image.id === job.id);
   if (at >= 0) manifest[at] = entry;

@@ -16,7 +16,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "showcase:render": "tsx scripts/showcase/render.mts"
+    "showcase:render": "tsx scripts/showcase/render.mts",
+    "showcase:candidates": "tsx scripts/showcase/candidates.mts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "1.11.3",

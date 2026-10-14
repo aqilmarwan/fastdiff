@@ -1,1 +1,54 @@
-[]
+[
+  {
+    "id": "hero-1",
+    "category": "hero",
+    "prompt": "a lighthouse at dusk, dramatic sky, long exposure, rocky coast",
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seed": 20261019,
+    "priceMicros": 1400,
+    "seconds": 1.772
+  },
+  {
+    "id": "hero-2",
+    "category": "hero",
+    "prompt": "a lighthouse at dusk, dramatic sky, long exposure, rocky coast",
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seed": 20261020,
+    "priceMicros": 1400,
+    "seconds": 1.774
+  },
+  {
+    "id": "hero-3",
+    "category": "hero",
+    "prompt": "a lighthouse at dusk, dramatic sky, long exposure, rocky coast",
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seed": 20261021,
+    "priceMicros": 1400,
+    "seconds": 1.772
+  },
+  {
+    "id": "hero-4",
+    "category": "hero",
+    "prompt": "a lighthouse at dusk, dramatic sky, long exposure, rocky coast",
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seed": 20261022,
+    "priceMicros": 1400,
+    "seconds": 1.772
+  }
+]
