@@ -1,0 +1,978 @@
+{
+  "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+  "hero": {
+    "id": "hero",
+    "prompt": "a lighthouse at dusk, dramatic sky, long exposure, rocky coast",
+    "mode": "fast",
+    "n": 4,
+    "seed": 20261019
+  },
+  "items": [
+    {
+      "id": "product-001",
+      "category": "product",
+      "prompt": "amber glass serum bottle with a dropper on wet black slate, water droplets, soft rim light, studio product photography, 85mm",
+      "mode": "fast",
+      "seed": 1957377604
+    },
+    {
+      "id": "product-002",
+      "category": "product",
+      "prompt": "white minimalist sneaker floating above a pastel pink background, hard shadow below, crisp studio lighting, commercial product shot",
+      "mode": "fast",
+      "seed": 1986843642
+    },
+    {
+      "id": "product-003",
+      "category": "product",
+      "prompt": "matte black over-ear headphones on a concrete plinth, single warm spotlight, dark moody studio, product photography",
+      "mode": "fast",
+      "seed": 594527088
+    },
+    {
+      "id": "product-004",
+      "category": "product",
+      "prompt": "kraft paper coffee bag with roasted beans spilling onto a walnut table, morning window light, lifestyle product photo",
+      "mode": "fast",
+      "seed": 79807181
+    },
+    {
+      "id": "product-005",
+      "category": "product",
+      "prompt": "stainless steel dive watch on volcanic rock with sea spray, golden hour, macro product photography",
+      "mode": "max",
+      "seed": 1942418011
+    },
+    {
+      "id": "product-006",
+      "category": "product",
+      "prompt": "glass perfume bottle on a mirror surface surrounded by white peonies, soft diffused light, luxury advertising photo",
+      "mode": "max",
+      "seed": 1939476449
+    },
+    {
+      "id": "product-007",
+      "category": "product",
+      "prompt": "stack of buttermilk pancakes with blueberries and maple syrup pour, overhead, bright natural light, food packshot",
+      "mode": "fast",
+      "seed": 647167863
+    },
+    {
+      "id": "product-008",
+      "category": "product",
+      "prompt": "mid-century lounge chair in a sunlit living room, terracotta wall, long shadows, furniture catalogue photography",
+      "mode": "fast",
+      "seed": 225939176
+    },
+    {
+      "id": "product-009",
+      "category": "product",
+      "prompt": "hand-thrown ceramic mugs in sage green on linen, soft side light, shallow depth of field, artisan product photo",
+      "mode": "draft",
+      "seed": 54209138
+    },
+    {
+      "id": "product-010",
+      "category": "product",
+      "prompt": "wireless earbuds case open on a pale blue gradient background, floating earbuds, clean tech product render",
+      "mode": "fast",
+      "seed": 448214933
+    },
+    {
+      "id": "product-011",
+      "category": "product",
+      "prompt": "soy candle in an amber jar lit on a wooden tray, dusk light, cozy hygge mood, product photography",
+      "mode": "draft",
+      "seed": 1840252675
+    },
+    {
+      "id": "product-012",
+      "category": "product",
+      "prompt": "gold hoop earrings on a beige silk fabric, macro, soft highlights, jewellery advertising photo",
+      "mode": "max",
+      "seed": 105787065
+    },
+    {
+      "id": "product-013",
+      "category": "product",
+      "prompt": "tan leather tote bag on a marble bench outside a cafe, editorial street style product photo",
+      "mode": "fast",
+      "seed": 210293295
+    },
+    {
+      "id": "product-015",
+      "category": "product",
+      "prompt": "potted monstera plant in a white ceramic pot against a sage wall, soft daylight, home decor product photo",
+      "mode": "draft",
+      "seed": 1792918300
+    },
+    {
+      "id": "product-016",
+      "category": "product",
+      "prompt": "skincare jars arranged on stone steps with dappled leaf shadows, natural minimal aesthetic, product photography",
+      "mode": "fast",
+      "seed": 90794658
+    },
+    {
+      "id": "product-017",
+      "category": "product",
+      "prompt": "running shoe splashing through a puddle, frozen motion, dramatic backlight, sports advertising photo",
+      "mode": "max",
+      "seed": 228462136
+    },
+    {
+      "id": "product-018",
+      "category": "product",
+      "prompt": "mechanical keyboard with pastel keycaps on a desk mat, top down, soft light, tech lifestyle product photo",
+      "mode": "fast",
+      "seed": 342671271
+    },
+    {
+      "id": "product-019",
+      "category": "product",
+      "prompt": "artisan chocolate bar broken into pieces with cocoa dust on dark slate, moody food product photo",
+      "mode": "fast",
+      "seed": 1667993393
+    },
+    {
+      "id": "product-020",
+      "category": "product",
+      "prompt": "vintage film camera on a weathered wooden table, warm afternoon light, nostalgic product photo",
+      "mode": "draft",
+      "seed": 832201816
+    },
+    {
+      "id": "product-021",
+      "category": "product",
+      "prompt": "glass bottle of olive oil with a sprig of rosemary on a rustic table, Mediterranean light, food packshot",
+      "mode": "fast",
+      "seed": 1184715970
+    },
+    {
+      "id": "product-022",
+      "category": "product",
+      "prompt": "red lipstick tube standing on a glossy red surface, high contrast, beauty advertising photo",
+      "mode": "max",
+      "seed": 1751019900
+    },
+    {
+      "id": "product-023",
+      "category": "product",
+      "prompt": "smart speaker on a bookshelf in a cozy living room, warm evening light, lifestyle tech photo",
+      "mode": "draft",
+      "seed": 828219886
+    },
+    {
+      "id": "product-024",
+      "category": "product",
+      "prompt": "bamboo toothbrushes in a ceramic cup on a white bathroom shelf, clean morning light, eco product photo",
+      "mode": "draft",
+      "seed": 922198095
+    },
+    {
+      "id": "product-026",
+      "category": "product",
+      "prompt": "sunglasses reflecting a desert road on a hot sand surface, high noon, fashion accessory advertising photo",
+      "mode": "fast",
+      "seed": 1640246627
+    },
+    {
+      "id": "product-027",
+      "category": "product",
+      "prompt": "loose leaf tea tin open with dried tea leaves, steam from a cup behind, calm morning light, product photo",
+      "mode": "draft",
+      "seed": 952720885
+    },
+    {
+      "id": "product-028",
+      "category": "product",
+      "prompt": "electric bicycle leaning on a pastel city wall, morning light, urban mobility advertising photo",
+      "mode": "fast",
+      "seed": 1061284966
+    },
+    {
+      "id": "product-029",
+      "category": "product",
+      "prompt": "stack of hardcover books with a pair of reading glasses, warm library light, lifestyle product photo",
+      "mode": "draft",
+      "seed": 1212603636
+    },
+    {
+      "id": "product-031",
+      "category": "product",
+      "prompt": "handmade soap bars with lavender sprigs on a white towel, soft natural light, spa product photo",
+      "mode": "draft",
+      "seed": 1602643329
+    },
+    {
+      "id": "product-032",
+      "category": "product",
+      "prompt": "polaroid-style instant camera in mint green on a picnic blanket, summer afternoon, lifestyle product photo",
+      "mode": "fast",
+      "seed": 1331273787
+    },
+    {
+      "id": "product-033",
+      "category": "product",
+      "prompt": "frosted glass tumbler of iced matcha latte with layered colours, cafe counter, bright food photography",
+      "mode": "fast",
+      "seed": 978481325
+    },
+    {
+      "id": "product-034",
+      "category": "product",
+      "prompt": "ergonomic office chair in a bright minimalist home office, plants, morning light, furniture advertising photo",
+      "mode": "draft",
+      "seed": 804032784
+    },
+    {
+      "id": "product-035",
+      "category": "product",
+      "prompt": "pair of hiking boots on a mossy rock by a mountain stream, overcast light, outdoor gear advertising photo",
+      "mode": "fast",
+      "seed": 1491837338
+    },
+    {
+      "id": "product-036",
+      "category": "product",
+      "prompt": "fictional woman in her thirties applying moisturiser in a sunlit bathroom, natural skin, beauty advertising photo",
+      "mode": "max",
+      "seed": 1252875300
+    },
+    {
+      "id": "product-037",
+      "category": "product",
+      "prompt": "fictional young man laughing while drinking coffee at a cafe window, candid lifestyle advertising photo, 50mm",
+      "mode": "fast",
+      "seed": 1068510390
+    },
+    {
+      "id": "product-038",
+      "category": "product",
+      "prompt": "fictional couple unboxing a parcel on a living room floor, warm light, candid e-commerce lifestyle photo",
+      "mode": "fast",
+      "seed": 643489061
+    },
+    {
+      "id": "product-039",
+      "category": "product",
+      "prompt": "fictional runner tying her shoelaces at sunrise on a city bridge, athletic wear advertising photo",
+      "mode": "fast",
+      "seed": 1365110195
+    },
+    {
+      "id": "product-040",
+      "category": "product",
+      "prompt": "fictional chef plating a dish in a restaurant kitchen, steam and warm light, food advertising photo",
+      "mode": "max",
+      "seed": 1740686290
+    },
+    {
+      "id": "product-041",
+      "category": "product",
+      "prompt": "fictional older man reading a newspaper in a leather armchair, cozy study, lifestyle catalogue photo",
+      "mode": "draft",
+      "seed": 281539400
+    },
+    {
+      "id": "product-043",
+      "category": "product",
+      "prompt": "fictional barista pouring latte art, close up of hands, cafe bokeh, lifestyle advertising photo",
+      "mode": "fast",
+      "seed": 274623084
+    },
+    {
+      "id": "product-044",
+      "category": "product",
+      "prompt": "fictional friends sharing pizza on a rooftop at golden hour, candid lifestyle advertising photo",
+      "mode": "fast",
+      "seed": 1621952457
+    },
+    {
+      "id": "product-045",
+      "category": "product",
+      "prompt": "fictional woman carrying shopping bags on a colourful street, fashion e-commerce lifestyle photo",
+      "mode": "draft",
+      "seed": 397031263
+    },
+    {
+      "id": "product-046",
+      "category": "product",
+      "prompt": "flat lay of a summer travel kit, passport, sunglasses, sunscreen, straw hat, on a turquoise background",
+      "mode": "fast",
+      "seed": 393073381
+    },
+    {
+      "id": "product-047",
+      "category": "product",
+      "prompt": "flat lay of a minimalist desk, laptop, notebook, coffee, succulent, on a warm beige background",
+      "mode": "draft",
+      "seed": 188296819
+    },
+    {
+      "id": "product-048",
+      "category": "product",
+      "prompt": "flat lay of breakfast ingredients for a recipe card, eggs, flour, berries, on white marble, food styling",
+      "mode": "draft",
+      "seed": 1763396580
+    },
+    {
+      "id": "product-049",
+      "category": "product",
+      "prompt": "cosmetic products on floating pastel podiums, geometric shapes, soft gradient background, 3d style product ad",
+      "mode": "fast",
+      "seed": 505183094
+    },
+    {
+      "id": "photoreal-001",
+      "category": "photoreal",
+      "prompt": "a lighthouse at dusk, dramatic sky, long exposure, rocky coast",
+      "mode": "fast",
+      "seed": 1957707328
+    },
+    {
+      "id": "photoreal-002",
+      "category": "photoreal",
+      "prompt": "misty pine forest at sunrise with light rays through the trees, landscape photography",
+      "mode": "fast",
+      "seed": 1988352902
+    },
+    {
+      "id": "photoreal-003",
+      "category": "photoreal",
+      "prompt": "alpine lake reflecting snowy peaks at blue hour, mirror calm water, landscape photography",
+      "mode": "max",
+      "seed": 596167444
+    },
+    {
+      "id": "photoreal-004",
+      "category": "photoreal",
+      "prompt": "sand dunes under a starry night sky with the milky way, astrophotography",
+      "mode": "fast",
+      "seed": 81447601
+    },
+    {
+      "id": "photoreal-005",
+      "category": "photoreal",
+      "prompt": "rolling green hills with a winding road at golden hour, aerial view, landscape photography",
+      "mode": "draft",
+      "seed": 1943927335
+    },
+    {
+      "id": "photoreal-006",
+      "category": "photoreal",
+      "prompt": "icelandic black sand beach with sea stacks, moody overcast light, long exposure",
+      "mode": "fast",
+      "seed": 1939806109
+    },
+    {
+      "id": "photoreal-007",
+      "category": "photoreal",
+      "prompt": "lavender fields in provence at sunset, rows leading to a stone farmhouse, landscape photography",
+      "mode": "draft",
+      "seed": 647890699
+    },
+    {
+      "id": "photoreal-008",
+      "category": "photoreal",
+      "prompt": "autumn maple trees around a japanese temple, red leaves falling, soft light",
+      "mode": "fast",
+      "seed": 225216156
+    },
+    {
+      "id": "photoreal-009",
+      "category": "photoreal",
+      "prompt": "tropical turquoise lagoon from above, coral reef patterns, aerial photography",
+      "mode": "draft",
+      "seed": 53879310
+    },
+    {
+      "id": "photoreal-010",
+      "category": "photoreal",
+      "prompt": "thunderstorm over a wheat field with lightning, dramatic clouds, landscape photography",
+      "mode": "max",
+      "seed": 447496169
+    },
+    {
+      "id": "photoreal-011",
+      "category": "photoreal",
+      "prompt": "brutalist concrete library at dawn, fog, wide angle, architecture photography",
+      "mode": "fast",
+      "seed": 1839927167
+    },
+    {
+      "id": "photoreal-012",
+      "category": "photoreal",
+      "prompt": "spiral staircase seen from below, white and gold, symmetrical architecture photography",
+      "mode": "fast",
+      "seed": 104281797
+    },
+    {
+      "id": "photoreal-013",
+      "category": "photoreal",
+      "prompt": "glass skyscrapers reflecting sunset clouds, looking up, architectural photography",
+      "mode": "draft",
+      "seed": 208656979
+    },
+    {
+      "id": "photoreal-014",
+      "category": "photoreal",
+      "prompt": "cozy scandinavian living room with fireplace, snow outside the window, interior design photography",
+      "mode": "fast",
+      "seed": 499252210
+    },
+    {
+      "id": "photoreal-015",
+      "category": "photoreal",
+      "prompt": "minimalist japanese tea room with tatami and sliding paper doors, soft light, interior photography",
+      "mode": "fast",
+      "seed": 1791413096
+    },
+    {
+      "id": "photoreal-016",
+      "category": "photoreal",
+      "prompt": "sunlit greenhouse full of tropical plants, humid haze, interior photography",
+      "mode": "draft",
+      "seed": 90469086
+    },
+    {
+      "id": "photoreal-017",
+      "category": "photoreal",
+      "prompt": "modern kitchen with marble island and pendant lights, bright morning, interior design photography",
+      "mode": "draft",
+      "seed": 227743308
+    },
+    {
+      "id": "photoreal-018",
+      "category": "photoreal",
+      "prompt": "old european street after rain at night, cobblestones reflecting warm lamps, street photography",
+      "mode": "fast",
+      "seed": 343390171
+    },
+    {
+      "id": "photoreal-019",
+      "category": "photoreal",
+      "prompt": "rain-slicked night market, neon reflections, 35mm, bokeh, street photography",
+      "mode": "fast",
+      "seed": 1668319053
+    },
+    {
+      "id": "photoreal-020",
+      "category": "photoreal",
+      "prompt": "tokyo crosswalk at night from above, crowds and light trails, long exposure",
+      "mode": "max",
+      "seed": 830565420
+    },
+    {
+      "id": "photoreal-021",
+      "category": "photoreal",
+      "prompt": "vintage tram climbing a steep street in lisbon, golden hour, travel photography",
+      "mode": "draft",
+      "seed": 1183210686
+    },
+    {
+      "id": "photoreal-022",
+      "category": "photoreal",
+      "prompt": "floating market boats piled with fruit, early morning, travel photography",
+      "mode": "fast",
+      "seed": 1750694152
+    },
+    {
+      "id": "photoreal-023",
+      "category": "photoreal",
+      "prompt": "snow leopard in falling snow, telephoto, shallow depth of field, wildlife photography",
+      "mode": "fast",
+      "seed": 827500946
+    },
+    {
+      "id": "photoreal-024",
+      "category": "photoreal",
+      "prompt": "red fox curled up asleep in a snowy forest, soft light, wildlife photography",
+      "mode": "fast",
+      "seed": 921479219
+    },
+    {
+      "id": "photoreal-025",
+      "category": "photoreal",
+      "prompt": "hummingbird hovering at a red flower, frozen wings, macro wildlife photography",
+      "mode": "max",
+      "seed": 1105959077
+    },
+    {
+      "id": "photoreal-026",
+      "category": "photoreal",
+      "prompt": "golden retriever puppy running through autumn leaves, joyful, pet photography",
+      "mode": "fast",
+      "seed": 1638741279
+    },
+    {
+      "id": "photoreal-027",
+      "category": "photoreal",
+      "prompt": "ginger cat asleep in a sunbeam on a windowsill, cozy pet photography",
+      "mode": "draft",
+      "seed": 951084425
+    },
+    {
+      "id": "photoreal-028",
+      "category": "photoreal",
+      "prompt": "humpback whale breaching at sunset, ocean spray, wildlife photography",
+      "mode": "max",
+      "seed": 1062921242
+    },
+    {
+      "id": "photoreal-029",
+      "category": "photoreal",
+      "prompt": "herd of elephants walking across a dusty savanna at sunset, wildlife photography",
+      "mode": "fast",
+      "seed": 1214108816
+    },
+    {
+      "id": "photoreal-030",
+      "category": "photoreal",
+      "prompt": "dew drops on a spider web at sunrise, macro photography, soft bokeh",
+      "mode": "fast",
+      "seed": 681205099
+    },
+    {
+      "id": "photoreal-031",
+      "category": "photoreal",
+      "prompt": "macro photograph of a honeybee on a lavender flower, crisp detail",
+      "mode": "draft",
+      "seed": 1604152829
+    },
+    {
+      "id": "photoreal-032",
+      "category": "photoreal",
+      "prompt": "silicon wafer under a microscope, iridescent diffraction colours, macro photography",
+      "mode": "fast",
+      "seed": 1331603527
+    },
+    {
+      "id": "photoreal-033",
+      "category": "photoreal",
+      "prompt": "still life with citrus and cut glass, studio lighting, film grain",
+      "mode": "fast",
+      "seed": 979204305
+    },
+    {
+      "id": "photoreal-034",
+      "category": "photoreal",
+      "prompt": "steaming bowl of ramen with soft egg and scallions, dark wood table, food photography",
+      "mode": "fast",
+      "seed": 804755828
+    },
+    {
+      "id": "photoreal-035",
+      "category": "photoreal",
+      "prompt": "rustic sourdough loaf on a floured board, scoring detail, warm bakery light, food photography",
+      "mode": "draft",
+      "seed": 1492167142
+    },
+    {
+      "id": "photoreal-036",
+      "category": "photoreal",
+      "prompt": "colourful sushi platter on black slate, overhead, food photography",
+      "mode": "fast",
+      "seed": 1254384736
+    },
+    {
+      "id": "photoreal-037",
+      "category": "photoreal",
+      "prompt": "summer berry tart with powdered sugar, soft window light, food photography",
+      "mode": "draft",
+      "seed": 1070150858
+    },
+    {
+      "id": "photoreal-038",
+      "category": "photoreal",
+      "prompt": "tacos al pastor on a street food stall, smoke and warm light, food photography",
+      "mode": "fast",
+      "seed": 641848665
+    },
+    {
+      "id": "photoreal-039",
+      "category": "photoreal",
+      "prompt": "portrait of a fictional elderly fisherman with weathered skin, overcast light, 85mm, documentary portrait",
+      "mode": "max",
+      "seed": 1363600847
+    },
+    {
+      "id": "photoreal-040",
+      "category": "photoreal",
+      "prompt": "portrait of a fictional young woman with freckles in golden hour light, shallow depth of field, 85mm",
+      "mode": "fast",
+      "seed": 1742457774
+    },
+    {
+      "id": "photoreal-041",
+      "category": "photoreal",
+      "prompt": "portrait of a fictional man with a beard in a knitted sweater, moody window light, editorial portrait",
+      "mode": "fast",
+      "seed": 282917692
+    },
+    {
+      "id": "photoreal-042",
+      "category": "photoreal",
+      "prompt": "fictional dancer mid-leap in an empty studio, motion and light, editorial photography",
+      "mode": "max",
+      "seed": 312481410
+    },
+    {
+      "id": "photoreal-043",
+      "category": "photoreal",
+      "prompt": "fictional climber on a sheer rock face above the clouds, adventure photography",
+      "mode": "fast",
+      "seed": 275214872
+    },
+    {
+      "id": "photoreal-044",
+      "category": "photoreal",
+      "prompt": "fictional surfer riding a turquoise wave, spray in the sunlight, action sports photography",
+      "mode": "fast",
+      "seed": 1622544309
+    },
+    {
+      "id": "photoreal-045",
+      "category": "photoreal",
+      "prompt": "hot air balloons over a canyon at sunrise, travel photography",
+      "mode": "draft",
+      "seed": 397492003
+    },
+    {
+      "id": "photoreal-046",
+      "category": "photoreal",
+      "prompt": "cabin in a snowy forest with warm glowing windows at night, cozy winter photography",
+      "mode": "fast",
+      "seed": 394451609
+    },
+    {
+      "id": "photoreal-047",
+      "category": "photoreal",
+      "prompt": "vintage car parked by a pastel motel at sunset, retro americana photography",
+      "mode": "draft",
+      "seed": 190068239
+    },
+    {
+      "id": "photoreal-048",
+      "category": "photoreal",
+      "prompt": "waterfall in a lush rainforest with mist, long exposure, nature photography",
+      "mode": "fast",
+      "seed": 1761624992
+    },
+    {
+      "id": "photoreal-049",
+      "category": "photoreal",
+      "prompt": "northern lights over a frozen lake with a lone cabin, night photography",
+      "mode": "max",
+      "seed": 503804682
+    },
+    {
+      "id": "photoreal-050",
+      "category": "photoreal",
+      "prompt": "cherry blossoms framing a quiet canal, soft pink light, spring photography",
+      "mode": "draft",
+      "seed": 126576365
+    },
+    {
+      "id": "social-001",
+      "category": "social",
+      "prompt": "fictional young creator with a shocked expression looking at the camera, bright yellow background, empty space on the right, youtube thumbnail style, bold lighting",
+      "mode": "fast",
+      "seed": 1520784640
+    },
+    {
+      "id": "social-002",
+      "category": "social",
+      "prompt": "fictional woman laughing with hands on her face, vivid teal background, empty space on the left, social media thumbnail, high energy",
+      "mode": "fast",
+      "seed": 1282830662
+    },
+    {
+      "id": "social-003",
+      "category": "social",
+      "prompt": "fictional man pointing to the side with an excited face, saturated orange background, empty space for a title, youtube thumbnail",
+      "mode": "fast",
+      "seed": 1031119316
+    },
+    {
+      "id": "social-004",
+      "category": "social",
+      "prompt": "fictional gamer with headphones reacting in disbelief, neon purple and blue lighting, gaming thumbnail, empty space top right",
+      "mode": "fast",
+      "seed": 718250097
+    },
+    {
+      "id": "social-006",
+      "category": "social",
+      "prompt": "fictional fitness coach flexing confidently, dramatic gym lighting, fitness channel thumbnail, empty space right",
+      "mode": "draft",
+      "seed": 1301032285
+    },
+    {
+      "id": "social-007",
+      "category": "social",
+      "prompt": "fictional traveller with arms wide on a cliff edge above a turquoise sea, travel vlog thumbnail, empty sky for a title",
+      "mode": "fast",
+      "seed": 1016159691
+    },
+    {
+      "id": "social-008",
+      "category": "social",
+      "prompt": "fictional student surrounded by floating books with a determined face, study channel thumbnail, pastel background",
+      "mode": "draft",
+      "seed": 595192924
+    },
+    {
+      "id": "social-009",
+      "category": "social",
+      "prompt": "fictional woman holding up a skincare product with a surprised smile, pink background, beauty channel thumbnail",
+      "mode": "fast",
+      "seed": 1417600206
+    },
+    {
+      "id": "social-010",
+      "category": "social",
+      "prompt": "fictional man looking worried at a laptop, cool blue background, tech channel thumbnail, empty space left",
+      "mode": "draft",
+      "seed": 884561193
+    },
+    {
+      "id": "social-011",
+      "category": "social",
+      "prompt": "clean desk setup with a glowing monitor, plants and warm lamp, tech desk thumbnail, empty space on the screen",
+      "mode": "fast",
+      "seed": 1136551359
+    },
+    {
+      "id": "social-012",
+      "category": "social",
+      "prompt": "dramatic close up of a smartphone on a dark background with neon rim light, tech review thumbnail",
+      "mode": "fast",
+      "seed": 1669439493
+    },
+    {
+      "id": "social-013",
+      "category": "social",
+      "prompt": "pile of gold coins and a rising green arrow, dark background, personal finance thumbnail, cinematic light",
+      "mode": "draft",
+      "seed": 913993875
+    },
+    {
+      "id": "social-014",
+      "category": "social",
+      "prompt": "glowing mechanical keyboard in a dark room with rgb light, gaming setup thumbnail",
+      "mode": "fast",
+      "seed": 869568818
+    },
+    {
+      "id": "social-015",
+      "category": "social",
+      "prompt": "plate of colourful pasta with steam, overhead, bright background, cooking channel thumbnail",
+      "mode": "fast",
+      "seed": 1154720168
+    },
+    {
+      "id": "social-016",
+      "category": "social",
+      "prompt": "person silhouette at the summit of a mountain at sunrise, motivational post background, empty sky",
+      "mode": "fast",
+      "seed": 1722113054
+    },
+    {
+      "id": "social-017",
+      "category": "social",
+      "prompt": "aesthetic coffee and open notebook on a cream background, minimal instagram post, empty space for a quote",
+      "mode": "draft",
+      "seed": 866659468
+    },
+    {
+      "id": "social-019",
+      "category": "social",
+      "prompt": "bold abstract fluid shapes in electric blue and orange, background for a social announcement",
+      "mode": "fast",
+      "seed": 1298525581
+    },
+    {
+      "id": "social-020",
+      "category": "social",
+      "prompt": "confetti and streamers falling on a vivid magenta background, celebration post background",
+      "mode": "draft",
+      "seed": 529794796
+    },
+    {
+      "id": "social-021",
+      "category": "social",
+      "prompt": "cozy reading nook with rain on the window, lo-fi aesthetic, background for a playlist cover",
+      "mode": "fast",
+      "seed": 1754478206
+    },
+    {
+      "id": "social-022",
+      "category": "social",
+      "prompt": "retro synthwave sunset over a grid road, neon pink and purple, background for a music post",
+      "mode": "fast",
+      "seed": 53428168
+    },
+    {
+      "id": "social-023",
+      "category": "social",
+      "prompt": "cute cartoon style fictional cat wearing sunglasses on a beach, playful social media post",
+      "mode": "fast",
+      "seed": 258458450
+    },
+    {
+      "id": "social-024",
+      "category": "social",
+      "prompt": "tiny house in a terrarium with miniature trees, whimsical social media post, macro",
+      "mode": "fast",
+      "seed": 419021555
+    },
+    {
+      "id": "social-025",
+      "category": "social",
+      "prompt": "split scene of a messy room and a clean organised room, before and after, home organisation thumbnail",
+      "mode": "fast",
+      "seed": 1878979173
+    },
+    {
+      "id": "social-026",
+      "category": "social",
+      "prompt": "fictional dog wearing a tiny chef hat in a kitchen, funny pet social media post",
+      "mode": "fast",
+      "seed": 143424479
+    },
+    {
+      "id": "social-027",
+      "category": "social",
+      "prompt": "floating island with a waterfall in a pastel sky, dreamy fantasy social post",
+      "mode": "fast",
+      "seed": 180027209
+    },
+    {
+      "id": "social-028",
+      "category": "social",
+      "prompt": "overhead shot of a smoothie bowl with fruit patterns, bright background, healthy food post",
+      "mode": "draft",
+      "seed": 290426586
+    },
+    {
+      "id": "social-029",
+      "category": "social",
+      "prompt": "fictional woman doing yoga on a beach at sunrise, wellness post, calm and airy",
+      "mode": "draft",
+      "seed": 1716043344
+    },
+    {
+      "id": "social-030",
+      "category": "social",
+      "prompt": "fictional skateboarder mid-trick in an urban skatepark, action shot, sports social post",
+      "mode": "fast",
+      "seed": 110049195
+    },
+    {
+      "id": "social-031",
+      "category": "social",
+      "prompt": "vintage microphone with stage lights behind, podcast cover background, empty space for a title",
+      "mode": "fast",
+      "seed": 1904740157
+    },
+    {
+      "id": "social-032",
+      "category": "social",
+      "prompt": "dramatic storm clouds parting with a sunbeam, epic background for a motivational reel cover",
+      "mode": "draft",
+      "seed": 1900790407
+    },
+    {
+      "id": "social-033",
+      "category": "social",
+      "prompt": "neon sign glowing on a brick wall at night, empty frame, background for a title card",
+      "mode": "fast",
+      "seed": 676385297
+    },
+    {
+      "id": "social-034",
+      "category": "social",
+      "prompt": "fictional content creator filming herself with a ring light in a cozy room, behind the scenes post",
+      "mode": "fast",
+      "seed": 31650740
+    },
+    {
+      "id": "social-035",
+      "category": "social",
+      "prompt": "stack of colourful macarons on a pastel pink background, bakery social media post",
+      "mode": "draft",
+      "seed": 1994769190
+    },
+    {
+      "id": "social-036",
+      "category": "social",
+      "prompt": "fictional man surprised by a giant pile of packages, bright background, unboxing video thumbnail",
+      "mode": "fast",
+      "seed": 25258656
+    },
+    {
+      "id": "social-037",
+      "category": "social",
+      "prompt": "cinematic road through autumn trees from a car window, road trip vlog thumbnail, empty sky",
+      "mode": "fast",
+      "seed": 565579274
+    },
+    {
+      "id": "social-038",
+      "category": "social",
+      "prompt": "cozy autumn flat lay with pumpkin latte, scarf and leaves, seasonal instagram post",
+      "mode": "draft",
+      "seed": 139771801
+    },
+    {
+      "id": "social-039",
+      "category": "social",
+      "prompt": "glowing jellyfish in deep blue water, mesmerising background for a reel cover",
+      "mode": "fast",
+      "seed": 136182543
+    },
+    {
+      "id": "social-040",
+      "category": "social",
+      "prompt": "tiny astronaut figure standing on a giant donut planet, playful surreal social post",
+      "mode": "fast",
+      "seed": 1238278510
+    },
+    {
+      "id": "social-041",
+      "category": "social",
+      "prompt": "fictional grandmother proudly holding a homemade pie, warm kitchen, heartwarming family channel thumbnail",
+      "mode": "draft",
+      "seed": 1053397500
+    },
+    {
+      "id": "social-042",
+      "category": "social",
+      "prompt": "fictional kid scientist with goggles and a fizzing experiment, bright background, education channel thumbnail",
+      "mode": "fast",
+      "seed": 814427202
+    },
+    {
+      "id": "social-043",
+      "category": "social",
+      "prompt": "fictional woman holding a plant with a huge smile in a bright apartment, plant care channel thumbnail",
+      "mode": "draft",
+      "seed": 1502764248
+    },
+    {
+      "id": "social-044",
+      "category": "social",
+      "prompt": "fictional man with a magnifying glass looking at a map, mystery channel thumbnail, dramatic lighting",
+      "mode": "fast",
+      "seed": 1319331189
+    },
+    {
+      "id": "social-045",
+      "category": "social",
+      "prompt": "bright modern living room makeover reveal, wide angle, home decor channel thumbnail",
+      "mode": "fast",
+      "seed": 967071203
+    }
+  ]
+}

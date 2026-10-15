@@ -48,8 +48,13 @@ export function ImageTile({
       >
         {/* Base64 from the API, so there is nothing for next/image to optimise. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={job.imageUrl} alt="" className="size-full object-cover transition duration-300 group-hover:scale-[1.02]" />
-        <span className="absolute bottom-2 left-2">
+        <img
+          src={job.imageUrl}
+          alt=""
+          // Mounts once, when the job succeeds: the image resolves out of the render.
+          className="size-full animate-resolve object-cover transition duration-300 group-hover:scale-[1.02]"
+        />
+        <span className="absolute bottom-2 left-2 animate-pop [animation-delay:450ms]">
           {job.priceMicros > 0 ? (
             <PriceTag usd={microsToUsd(job.priceMicros)} />
           ) : (

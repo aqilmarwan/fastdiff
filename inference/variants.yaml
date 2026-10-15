@@ -43,7 +43,7 @@ variants:
     label: "INT8 - Base"
     precision: INT8
     style: Base
-    blurb: "TensorRT INT8, entropy-calibrated. Near-FP16 quality, ~45% lighter."
+    blurb: "TensorRT INT8 with SmoothQuant. Keeps FP16's prompt adherence, ~1.4x faster, ~45% lighter."
     licence: "CreativeML OpenRAIL++-M"
     serving:
       engine: int8-base
