@@ -33,8 +33,28 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "lts/*"
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+      # Not setup-node's own `cache: pnpm`. That resolves the store by running
+      # `pnpm store path` from the repository root, and the root is not a pnpm
+      # project -- this one lives in web/. It therefore cached a directory that
+      # never existed: every run restored nothing, then failed the job on save
+      # with "Path(s) specified in the action for caching do(es) not exist".
+      # Every real step passed, so the job had been red since September while
+      # reporting nothing about the code.
+      #
+      # `defaults.run.working-directory` above puts this in web/, so the path is
+      # the one `pnpm install` actually fills. mkdir -p guarantees it exists
+      # before the save, which is the condition that was failing.
+      - name: Resolve the pnpm store
+        run: |
+          store="$(pnpm store path --silent)"
+          mkdir -p "$store"
+          echo "PNPM_STORE_PATH=$store" >> "$GITHUB_ENV"
+      - name: Cache the pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PNPM_STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('web/pnpm-lock.yaml') }}
+          restore-keys: ${{ runner.os }}-pnpm-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Lint
