@@ -19,6 +19,7 @@ import {
   type FeedTab,
 } from "@/components/media";
 import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
+import { Stage } from "@/components/marketing/Stage";
 import { Button } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import type { MediaItem } from "@/lib/media";
@@ -105,6 +106,24 @@ export function MediaLab({ stills, feed, pair, parallax, clips }: Props) {
           </div>
         ) : (
           <p className="text-sm text-faint">No clips in the manifest yet.</p>
+        )}
+      </Section>
+
+      <Section title="Stage" note="The home page's hero, cycling the lab's Resolve clips (square here; production uses 21:9 and 9:16 cuts).">
+        {clips.filter((item) => item.kind === "resolve").length ? (
+          <div className="-mx-4 sm:-mx-6">
+            <Stage
+              shots={clips.filter((item) => item.kind === "resolve").map((item) => ({ id: item.id, wide: item, tall: item }))}
+              modeLabel="Fast"
+              saving={null}
+              headline={<>The cheapest image you&apos;ll make today.</>}
+              lede="Every image comes with a receipt."
+              cta="Generate 4 free"
+              starters={null}
+            />
+          </div>
+        ) : (
+          <p className="text-sm text-faint">No Resolve clips yet.</p>
         )}
       </Section>
 

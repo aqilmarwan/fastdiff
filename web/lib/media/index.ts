@@ -53,3 +53,17 @@ export function posterUrl(item: MediaItem, width: number): string {
 export function makeThisHref(item: MediaItem): string {
   return `/studio?${new URLSearchParams({ prompt: item.prompts[0] })}`;
 }
+
+/**
+ * The home stage's shots (section 18.5 A): Resolve clips in the "stage"
+ * category, paired by shot -- "A1-wide" with "A1-vert" -- so wide screens play
+ * the 21:9 cut and phones the 9:16 one. Empty until the stage is rendered.
+ */
+export function stageShots(): { id: string; wide: MediaItem; tall: MediaItem | null }[] {
+  const resolves = ITEMS.filter((item) => item.category === "stage" && item.kind === "resolve");
+  const wides = resolves.filter((item) => item.aspect === "21:9" || item.aspect === "16:9");
+  return wides.map((wide) => {
+    const shot = wide.id.replace(/-wide$/, "");
+    return { id: shot, wide, tall: resolves.find((item) => item.id === `${shot}-vert`) ?? null };
+  });
+}

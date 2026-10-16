@@ -6,6 +6,7 @@ import { CodeBlock } from "@/components/docs/CodeBlock";
 import { HeroDemo } from "@/components/marketing/HeroDemo";
 import { DollarRiver } from "@/components/marketing/DollarRiver";
 import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
+import { Stage } from "@/components/marketing/Stage";
 import { Feed } from "@/components/media";
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton, Price, PriceTag } from "@/components/ui";
@@ -13,7 +14,7 @@ import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, allMedia, byCategory, heroBatch, mediaById, type MediaItem } from "@/lib/media";
+import { CATEGORIES, allMedia, byCategory, heroBatch, mediaById, stageShots, type MediaItem } from "@/lib/media";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -63,86 +64,112 @@ export default function HomePage() {
   const comparePair = fastPair.length >= 2 ? ([fastPair[0], fastPair[1]] as [MediaItem, MediaItem]) : null;
   const storyStill = mediaById("photoreal-003") ?? byCategory("photoreal", 1)[0];
 
+  const stage = stageShots();
+  const stageSaving = stage.length
+    ? savingForImage(stage[0].wide.mode, stage[0].wide.steps, stage[0].wide.priceMicros)
+    : null;
+  const starters = (
+    <>
+      Or try{" "}
+      {STARTERS.map((starter, index) => (
+        <span key={starter.label}>
+          <Link href={studioLink(starter.prompt)} className={`text-fg underline underline-offset-4 hover:text-link ${FOCUS_RING}`}>
+            {starter.label}
+          </Link>
+          {index < STARTERS.length - 2 ? ", " : index === STARTERS.length - 2 ? " or " : "."}
+        </span>
+      ))}
+    </>
+  );
+
   return (
     <>
+      {stage.length > 0 ? (
+        // The signature moment, full bleed (8.1, 17.4), once the stage is rendered.
+        <Stage
+          shots={stage}
+          modeLabel={modeById(stage[0].wide.mode)?.label ?? ""}
+          saving={
+            stageSaving
+              ? `${formatPercent(stageSaving.fraction)} under the cheapest price we found elsewhere (${stageSaving.reference.price.competitor}).`
+              : null
+          }
+          headline={<>The cheapest image you&apos;ll make today.</>}
+          lede={`Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first ${FREE.anonymousDailyImages} are free.`}
+          cta={`Generate ${FREE.anonymousDailyImages} free`}
+          starters={starters}
+        />
+      ) : null}
       {/* -------------------------------------------------------------- hero */}
-      <section className="border-b border-line">
-        <Container>
-          <div className="pt-16 pb-20 sm:pt-24">
-            {/* Headline, form and demo side by side, so all three are in the
-                first screen on a laptop; on phones they stack in that order.
-                Sized down on phones, where 8xl expanded type is wider than the
-                screen. */}
-            <div className="grid gap-12 lg:grid-cols-[1.15fr_1fr] lg:items-center">
-              <div>
-                <h1 className="display text-5xl sm:text-7xl">The cheapest image you&apos;ll make today.</h1>
-                <p className="mt-8 max-w-xl text-lg text-muted">
-                  Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first{" "}
-                  {FREE.anonymousDailyImages} are free. No account needed.
-                </p>
+      {stage.length === 0 ? (
+        <section className="border-b border-line">
+          <Container>
+            <div className="pt-16 pb-20 sm:pt-24">
+              {/* Headline, form and demo side by side, so all three are in the
+                  first screen on a laptop; on phones they stack in that order.
+                  Sized down on phones, where 8xl expanded type is wider than the
+                  screen. */}
+              <div className="grid gap-12 lg:grid-cols-[1.15fr_1fr] lg:items-center">
+                <div>
+                  <h1 className="display text-5xl sm:text-7xl">The cheapest image you&apos;ll make today.</h1>
+                  <p className="mt-8 max-w-xl text-lg text-muted">
+                    Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first{" "}
+                    {FREE.anonymousDailyImages} are free. No account needed.
+                  </p>
 
-                {/* A plain form: works before any JavaScript arrives, and lands in
-                    the studio already generating. */}
-                <form action="/studio" method="get" className="mt-10 flex max-w-2xl flex-col gap-3 sm:flex-row">
-                  <input type="hidden" name="go" value="1" />
-                  <label className="flex-1">
-                    <span className="sr-only">Describe an image</span>
-                    <input
-                      name="prompt"
-                      required
-                      maxLength={2000}
-                      placeholder="Describe an image…"
-                      className="h-14 w-full border border-control bg-ink-2 px-4 text-lg text-fg placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    className={`inline-flex h-14 items-center justify-center gap-2 bg-primary px-6 text-base font-semibold text-on-primary hover:brightness-110 ${FOCUS_RING}`}
-                  >
-                    Generate {FREE.anonymousDailyImages} free <ArrowRight size={18} aria-hidden />
-                  </button>
-                </form>
-                <p className="mt-4 text-sm text-muted">
-                  Or try{" "}
-                  {STARTERS.map((starter, index) => (
-                    <span key={starter.label}>
-                      <Link href={studioLink(starter.prompt)} className={`text-fg underline underline-offset-4 hover:text-link ${FOCUS_RING}`}>
-                        {starter.label}
-                      </Link>
-                      {index < STARTERS.length - 2 ? ", " : index === STARTERS.length - 2 ? " or " : "."}
-                    </span>
-                  ))}
-                </p>
-              </div>
-
-              {hero ? (
-                // The product in one loop, with real outputs and their receipt.
-                <HeroDemo
-                  images={hero}
-                  saving={
-                    heroSaving
-                      ? `${formatPercent(heroSaving.fraction)} under the cheapest price we found elsewhere (${heroSaving.reference.price.competitor}, ${formatUsd(heroSaving.reference.usd)} an image).`
-                      : null
-                  }
-                />
-              ) : (
-                // Until the showcase is rendered: the price, as big as the promise.
-                <div className="bg-price p-8 text-on-price">
-                  <p className="text-xs font-semibold uppercase tracking-[0.14em]">One {fast.label} image</p>
-                  <p className="display mt-3 text-6xl tabular-nums sm:text-8xl">{formatUsd(microsToUsd(fast.priceMicros))}</p>
-                  {fastComparison.saving ? (
-                    <p className="mt-5 text-sm leading-relaxed">
-                      {formatPercent(fastComparison.saving.fraction)} under the cheapest price we found elsewhere (
-                      {fastComparison.saving.reference.price.competitor},{" "}
-                      {formatUsd(fastComparison.saving.reference.usd)}).
-                    </p>
-                  ) : null}
+                  {/* A plain form: works before any JavaScript arrives, and lands in
+                      the studio already generating. */}
+                  <form action="/studio" method="get" className="mt-10 flex max-w-2xl flex-col gap-3 sm:flex-row">
+                    <input type="hidden" name="go" value="1" />
+                    <label className="flex-1">
+                      <span className="sr-only">Describe an image</span>
+                      <input
+                        name="prompt"
+                        required
+                        maxLength={2000}
+                        placeholder="Describe an image…"
+                        className="h-14 w-full border border-control bg-ink-2 px-4 text-lg text-fg placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      className={`inline-flex h-14 items-center justify-center gap-2 bg-primary px-6 text-base font-semibold text-on-primary hover:brightness-110 ${FOCUS_RING}`}
+                    >
+                      Generate {FREE.anonymousDailyImages} free <ArrowRight size={18} aria-hidden />
+                    </button>
+                  </form>
+                  <p className="mt-4 text-sm text-muted">{starters}</p>
                 </div>
-              )}
+
+                {hero ? (
+                  // The product in one loop, with real outputs and their receipt.
+                  <HeroDemo
+                    images={hero}
+                    saving={
+                      heroSaving
+                        ? `${formatPercent(heroSaving.fraction)} under the cheapest price we found elsewhere (${heroSaving.reference.price.competitor}, ${formatUsd(heroSaving.reference.usd)} an image).`
+                        : null
+                    }
+                  />
+                ) : (
+                  // Until the showcase is rendered: the price, as big as the promise.
+                  <div className="bg-price p-8 text-on-price">
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em]">One {fast.label} image</p>
+                    <p className="display mt-3 text-6xl tabular-nums sm:text-8xl">{formatUsd(microsToUsd(fast.priceMicros))}</p>
+                    {fastComparison.saving ? (
+                      <p className="mt-5 text-sm leading-relaxed">
+                        {formatPercent(fastComparison.saving.fraction)} under the cheapest price we found elsewhere (
+                        {fastComparison.saving.reference.price.competitor},{" "}
+                        {formatUsd(fastComparison.saving.reference.usd)}).
+                      </p>
+                    ) : null}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </Container>
-      </section>
+          </Container>
+        </section>
+      ) : null}
 
       <Container>
         {/* ------------------------------------------------------ the proof */}
