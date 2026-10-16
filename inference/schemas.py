@@ -59,6 +59,9 @@ class GenerationParams(_Camel):
     seed: int = 0
     width: int = Field(default=1024, ge=256, le=1024)
     height: int = Field(default=1024, ge=256, le=1024)
+    #: Stream small previews of the image as it forms (``preview`` SSE events).
+    #: Off by default, so clients that do not show them do not pay for them.
+    preview: bool = False
 
 
 def clamp_to_limits(params: GenerationParams) -> GenerationParams:

@@ -10,10 +10,12 @@ import type { Job } from "./useStudio";
 /**
  * One image in a batch, in whichever state it is honestly in.
  *
- * Queued and rendering show elapsed time, never a progress bar: the backend
- * does not report progress, and a bar that invents one teaches people to stop
- * trusting every other number on the page. A failed job says it was refunded,
- * because it was (lib/repo/generations.ts).
+ * Rendering shows the image actually forming: real preview frames from the
+ * engine (inference/previews.py), streamed every few steps, with the step each
+ * was taken at and the elapsed time. Before the first frame, and if no
+ * previews arrive, it shows elapsed time only -- never a progress bar the
+ * backend did not report. The finished image resolves over its last preview.
+ * A failed job says it was refunded, because it was (lib/repo/generations.ts).
  */
 export function ImageTile({
   job,
@@ -46,13 +48,18 @@ export function ImageTile({
           selected ? "outline-2 outline-offset-2 outline-fg" : ""
         }`}
       >
+        {job.preview ? (
+          // The last frame it showed while forming, under the image that resolves over it.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={job.preview.image} alt="" aria-hidden className="absolute inset-0 size-full scale-105 object-cover blur-sm" />
+        ) : null}
         {/* Base64 from the API, so there is nothing for next/image to optimise. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={job.imageUrl}
           alt=""
           // Mounts once, when the job succeeds: the image resolves out of the render.
-          className="size-full animate-resolve object-cover transition duration-(--duration-slow) ease-editorial group-hover:scale-[1.02]"
+          className="relative size-full animate-resolve object-cover transition duration-(--duration-slow) ease-editorial group-hover:scale-[1.02]"
         />
         <span className="absolute bottom-2 left-2 animate-pop [animation-delay:450ms]">
           {job.priceMicros > 0 ? (
@@ -79,6 +86,18 @@ export function ImageTile({
   }
 
   const elapsed = Math.max(0, (now - startedAt) / 1000);
+  if (job.preview) {
+    return (
+      <div className="relative aspect-square overflow-hidden bg-panel" aria-busy="true" aria-label="Rendering">
+        {/* A real frame from the engine at this step, small and softened: a glimpse, not the image. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={job.preview.image} alt="" className="size-full scale-105 object-cover blur-[2px]" />
+        <p className="absolute bottom-2 left-2 bg-ink/80 px-2 py-0.5 font-mono text-xs tabular-nums text-fg">
+          {job.preview.finishing ? "Finishing" : `${job.preview.step}/${job.preview.totalSteps}`} · {elapsed.toFixed(1)}s
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="relative grid aspect-square place-items-center overflow-hidden bg-panel" aria-busy="true">
       {/* A slow sweep, not a fake percentage. Collapses under reduced motion. */}

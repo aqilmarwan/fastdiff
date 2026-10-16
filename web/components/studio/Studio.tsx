@@ -228,7 +228,10 @@ export function Studio({
       <section aria-label="Canvas" className="flex min-h-[70vh] flex-col lg:min-h-0">
         <div className="flex-1 space-y-8 p-5 lg:overflow-y-auto">
           {blocker ? <BlockerNotice blocker={blocker} onDismiss={dismissBlocker} /> : null}
-          {outOfFree && !blocker ? <SignupWall /> : null}
+          {/* "Keep these" once there is something to keep (docs/frontend-rebuild-prompt.md,
+              8.3): not while the free batch is still forming, which would push the payoff
+              down the page; straight away for a visitor who used today's allowance earlier. */}
+          {outOfFree && !blocker && (batches.length === 0 || latestImage) ? <SignupWall /> : null}
 
           {batches.length === 0 && !outOfFree ? (
             <div className="mx-auto max-w-2xl py-16 text-center">

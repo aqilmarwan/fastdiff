@@ -280,3 +280,69 @@ def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promot
     if promote:
         _promote(engine)
     return verdict.summary()
+
+
+@app.function(image=gate_image, gpu="L40S", volumes={"/engines": engines}, timeout=1800)
+def measure_previews(engine: str = "int8-base", runs: int = 6) -> dict:
+    """What live previews cost (docs/frontend-rebuild-prompt.md, decision 22).
+
+    Renders the same prompts through the serving code with previews off and on,
+    warm, and reports the median denoise time of each; the budget is a few
+    percent. Returns one prompt's preview frames too, to judge how they look.
+    """
+    import statistics
+
+    sys.path.insert(0, "/root/inference")
+    from pipelines import Serving, TensorRTBackend
+    from schemas import GenerationParams, Variant
+
+    sys.path.insert(0, "/root/pipelines")
+    import adherence
+
+    backend = TensorRTBackend(Path("/engines"), max_resident=1)
+    variant = Variant.model_construct(id=engine, label=engine)
+    prompts = adherence.EVAL_PROMPTS[:runs]
+
+    def run(prompt: str, preview: bool, sink=None):
+        params = GenerationParams(prompt=prompt, variant_id=engine, steps=30, guidance=6.5, seed=20261016, preview=preview)
+        return backend.generate(variant, Serving(engine=engine), params, sink or (lambda _event: None))
+
+    run(prompts[0], False)  # warm: engines resident, previewer loaded below
+    run(prompts[0], True)
+    off = [run(prompt, False).denoise_ms for prompt in prompts]
+    on = [run(prompt, True).denoise_ms for prompt in prompts]
+    frames: list = []
+    final = run(prompts[1], True, lambda event: event.get("type") == "preview" and frames.append(event))
+    median_off, median_on = statistics.median(off), statistics.median(on)
+    report = {
+        "engine": engine,
+        "denoiseMsOff": median_off,
+        "denoiseMsOn": median_on,
+        "overheadPercent": round(100 * (median_on - median_off) / median_off, 2),
+        "previews": [{"step": f["step"], "bytes": len(f["image"]) * 3 // 4} for f in frames],
+        "frames": [f["image"] for f in frames] + [final.image_url],
+    }
+    print({k: v for k, v in report.items() if k != "frames"}, flush=True)
+    return report
+
+
+@app.local_entrypoint()
+def previews_report(engine: str = "int8-base", out: str = "previews-out") -> None:
+    """Run measure_previews and write a contact sheet of the preview frames."""
+    import base64
+    import io
+    import json
+    import pathlib
+
+    from PIL import Image
+
+    report = measure_previews.remote(engine=engine)
+    target = pathlib.Path(out)
+    target.mkdir(parents=True, exist_ok=True)
+    images = [Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB").resize((256, 256)) for url in report.pop("frames")]
+    sheet = Image.new("RGB", (256 * len(images), 256))
+    for index, image in enumerate(images):
+        sheet.paste(image, (256 * index, 0))
+    sheet.save(target / f"{engine}-previews.png")
+    (target / f"{engine}-previews.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))

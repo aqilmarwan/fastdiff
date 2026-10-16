@@ -336,10 +336,21 @@ class TensorRTBackend(_ResidentBundles):
             tokenizers=load_tokenizers(bundle_dir),
         )
 
+    #: Internal hook, `on_step(i, latents, noise, sigma)`: called after the guided
+    #: noise prediction of every step, before the scheduler update. Media
+    #: production sets it to capture every real step of a generation
+    #: (docs/frontend-rebuild-prompt.md, 18.4). An attribute rather than an
+    #: argument, so `generate` keeps the Backend protocol's exact signature; it
+    #: is not reachable over HTTP.
+    on_step: Optional[Callable] = None
+
     def generate(self, variant: Variant, serving: Serving, params: GenerationParams, emit: Emit) -> GenOutput:
         import torch
 
+        from previews import previewer, wants_preview
         from trt_runtime import EulerScheduler
+
+        preview = previewer() if params.preview else None
 
         cold_before = not self.is_resident(variant.id)
         emit({
@@ -386,6 +397,13 @@ class TensorRTBackend(_ResidentBundles):
             })["noise_pred"]
             noise_uncond, noise_cond = noise.chunk(2)
             noise = noise_uncond + params.guidance * (noise_cond - noise_uncond)
+            if self.on_step is not None:
+                self.on_step(i, latents, noise, sched.sigmas[i])
+            if preview is not None and wants_preview(i + 1, params.steps):
+                # What the engine predicts the finished image is, right now.
+                predicted = latents - sched.sigmas[i] * noise
+                emit({"type": "preview", "step": i + 1, "totalSteps": params.steps,
+                      "image": preview.data_url(predicted)})
             latents = sched.step(noise, i, latents)
             emit({"type": "progress", "step": i + 1, "totalSteps": params.steps})
         cuda_sync()

@@ -28,9 +28,10 @@ vi.mock("next/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("next/server")>();
   return {
     ...actual,
-    after: (task: () => unknown) => {
+    // Like the real after(): a callback, or a promise that is already running.
+    after: (task: Promise<unknown> | (() => unknown)) => {
       // Started synchronously, as before; only now remembered.
-      const running = Promise.resolve(task());
+      const running = Promise.resolve(typeof task === "function" ? task() : task);
       background.add(running);
       void running.finally(() => background.delete(running));
       return running;

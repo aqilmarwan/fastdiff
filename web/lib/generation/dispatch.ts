@@ -5,43 +5,74 @@
  * door it came through: queued, running, then succeeded with its image or
  * failed and refunded (markFailed refunds; see lib/repo/generations.ts).
  *
- * Runs in `after()`: the caller already has its 202. If this function is killed
- * mid-flight, the reconcile cron fails and refunds whatever it left in flight.
+ * Kept alive with `after()`: the caller already has its 202 (or its stream). If
+ * this function is killed mid-flight, the reconcile cron fails and refunds
+ * whatever it left in flight.
  */
 
 import { after } from "next/server";
 
-import { runGeneration } from "@/lib/api/inference";
+import { runGeneration, type GenerationEvent } from "@/lib/api/inference";
 import type { Logger } from "@/lib/api/logger";
 import type { Generation } from "@/lib/db/schema";
 import { markFailed, markRunning, markSucceeded } from "@/lib/repo/generations";
 
-export function dispatch(jobs: Generation[], log: Logger): void {
-  after(async () => {
+/** What a caller watching a batch hears: each job's live events, then that it settled. */
+export type DispatchEvent = { id: string } & (GenerationEvent | { type: "settled"; ok: boolean });
+
+/**
+ * Run the jobs now and keep the function alive until they finish, even if the
+ * client that is watching goes away: the image was paid for, so it is made.
+ *
+ * `watch` hears each job's events as they happen -- passing it asks the
+ * backend for live previews -- and a `settled` event when the job has been
+ * recorded as succeeded or failed (and refunded). Without `watch`, the jobs
+ * start once the response is on its way and callers poll, as the public API's
+ * clients do.
+ */
+export function dispatch(
+  jobs: Generation[],
+  log: Logger,
+  watch?: (event: DispatchEvent) => void | Promise<void>,
+): Promise<void> {
+  const run = async () => {
     // Concurrently: the backend serializes on its GPU anyway, and queueing
     // there keeps a batch moving without this function waiting job by job.
     await Promise.all(
       jobs.map(async (job) => {
         try {
           await markRunning(job.id);
-          const result = await runGeneration({
-            prompt: job.prompt,
-            negativePrompt: job.negativePrompt,
-            variantId: job.variantId,
-            steps: job.steps,
-            guidance: job.guidance,
-            seed: job.seed,
-            width: job.width,
-            height: job.height,
-          });
+          const result = await runGeneration(
+            {
+              prompt: job.prompt,
+              negativePrompt: job.negativePrompt,
+              variantId: job.variantId,
+              steps: job.steps,
+              guidance: job.guidance,
+              seed: job.seed,
+              width: job.width,
+              height: job.height,
+            },
+            watch ? (event) => void watch({ ...event, id: job.id }) : undefined,
+          );
           await markSucceeded(job.id, result);
           log.info("generation succeeded", { generationId: job.id });
+          await watch?.({ id: job.id, type: "settled", ok: true });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           await markFailed(job.id, message);
           log.error("generation failed", { generationId: job.id, error: message });
+          await watch?.({ id: job.id, type: "settled", ok: false });
         }
       }),
     );
-  });
+  };
+
+  if (!watch) {
+    after(run);
+    return Promise.resolve();
+  }
+  const running = run();
+  after(running);
+  return running;
 }
