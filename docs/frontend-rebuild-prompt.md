@@ -893,6 +893,7 @@ All of these run in `serverless/modal_media.py` (M2), using the **serving engine
 - SDXL tiled img2img at 2x: 1024px tiles with 128px overlap, denoise strength 0.25 to 0.35 (tune in M1 for detail without hallucination), Max mode weights, and the same prompt as the source.
 - Its own price and receipt line.
 - Used for stage shots (21:9 to 3072x1280) and the top wide feed shots. Never upscale text-bearing FLUX shots, which drift letters; show them at native resolution.
+- **Measured in M1 (2026-10-16): the tiled img2img alone does not pass.** On the INT8 engine, a 1024px source upscaled to 2048 comes out softer than plain Lanczos at every strength from 0.1 to 0.35, and from 0.3 up it paints a second, ghost lighthouse into a tile. The VAE round trip is not the cause (37 to 40 dB, identical by eye); the denoise pass is. At low noise, SDXL smooths a 2x-zoomed tile toward a clean surface instead of adding detail, and at higher noise it redraws the tile. The proposed fix, for the founder at gate 1 (docs/media/gate-1.md): a learned 2x super-resolution stage first (Real-ESRGAN x2plus, BSD-3-Clause, served as a TensorRT engine), with the SDXL tile pass kept only if a sharpness and adherence gate shows it adds detail. Upscale is not sold, and no shot is upscaled, until that gate passes.
 
 ### 18.5 The shot list (proposed; approve in M2)
 
