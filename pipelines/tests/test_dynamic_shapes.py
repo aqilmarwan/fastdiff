@@ -20,7 +20,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_engines import SDXL_SIZES, _export_unet, _sdxl_profiles  # noqa: E402
+from build_engines import SDXL_SIZES, _sdxl_profiles  # noqa: E402
 from test_quant_logic import tiny_sdxl_unet  # noqa: E402
 
 

@@ -37,5 +37,10 @@ jobs:
         env:
           STUDIO_DEMO: "true"
           STUDIO_CORS_ORIGINS: "http://localhost:3000,http://localhost:3100"
-          STUDIO_MAX_STEPS: "100"
-          STUDIO_MAX_DIM: "1024"
+          # No STUDIO_MAX_STEPS / STUDIO_MAX_DIM here on purpose. They were pinned
+          # to the defaults of the time, and when MAX_DIM's default moved to 1536
+          # the pin stayed at 1024 -- so CI refused a 1536-wide request that
+          # production accepts, and the exact-size wide-render test failed on CI
+          # alone. Every test needing a particular limit monkeypatches it (see
+          # test_api.py), so the guard-rails stay covered and CI runs the limits
+          # production runs.

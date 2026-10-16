@@ -392,7 +392,6 @@ def measure_upscale(image_png: bytes, prompt: str, engine: str = "int8-base",
 @app.local_entrypoint()
 def upscale_report(image: str, prompt: str, out: str = "upscale-out", engine: str = "int8-base") -> None:
     """Run measure_upscale on a local PNG; write each result and a crop sheet."""
-    import io
     import json
     import pathlib
 
