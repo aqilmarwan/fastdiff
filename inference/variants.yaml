@@ -34,9 +34,9 @@ variants:
       precision: fp16
     registry:
       sizeGB: 13.0
-      vramGB: 18.4
-      stepsPerSec: 7.8
-      quality: 98
+      vramGB: 12.4
+      stepsPerSec: 12.3
+      quality: 100
       defaultSteps: 30
 
   - id: int8-base
@@ -50,9 +50,9 @@ variants:
       precision: int8
     registry:
       sizeGB: 7.1
-      vramGB: 11.2
-      stepsPerSec: 12.6
-      quality: 95
+      vramGB: 10.6
+      stepsPerSec: 16.5
+      quality: 99
       defaultSteps: 30
 
   - id: fp8-base
