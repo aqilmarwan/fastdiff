@@ -239,6 +239,9 @@ class _Bundle:
     #: (width, height) pairs the engines were built to serve. Bundles built
     #: before wide profiles say nothing, and serve 1024x1024 only.
     sizes: tuple = ((1024, 1024),)
+    #: The VAE encoder, for Upscale's img2img (inference/upscale.py). Absent from
+    #: bundles built before it, which then cannot upscale.
+    vae_encoder: object = None
 
 
 class _ResidentBundles:
@@ -341,6 +344,7 @@ class TensorRTBackend(_ResidentBundles):
             vae=engines["vae_decoder"],
             tokenizers=load_tokenizers(bundle_dir),
             sizes=tuple(tuple(size) for size in meta.get("sizes", [[1024, 1024]])),
+            vae_encoder=TRTEngine(bundle_dir / "vae_encoder.plan") if (bundle_dir / "vae_encoder.plan").is_file() else None,
         )
 
     #: Internal hook, `on_step(i, latents, noise, sigma)`: called after the guided

@@ -47,28 +47,38 @@ log = logging.getLogger("studio.build_engines")
 _B, _SEQ, _LAT, _H, _W = 2, 77, 128, 1024, 1024
 
 # Every (width, height) the SDXL engines serve: square and the three cinematic
-# shapes (docs/frontend-rebuild-prompt.md, decision 21). One dynamic profile
-# covers them all, optimised for 1024x1024, so a bundle serves every aspect
-# without swapping engines -- and a cold load -- between requests.
+# shapes (docs/frontend-rebuild-prompt.md, decision 21).
+#
+# One engine, one optimization profile per shape, each static in height and
+# width. A single dynamic profile covering them all built fine and rendered
+# every shape correctly, but cost the square shape 4.4% (2617 vs 2507 ms of
+# denoise, 2026-10-16): the builder picks one set of kernels for the whole
+# range. Per-shape profiles give each shape the kernels a static build would,
+# and the serving runtime routes each call to the profile that fits
+# (inference/trt_runtime.py). Square comes first: profile 0 is the default.
 SDXL_SIZES = ((1024, 1024), (1344, 768), (768, 1344), (1536, 640))
 
 
 def _sdxl_profiles() -> dict:
-    """TensorRT (min, opt, max) shapes for the UNet and VAE decoder across SDXL_SIZES."""
-    heights = [h // 8 for _, h in SDXL_SIZES]
-    widths = [w // 8 for w, _ in SDXL_SIZES]
-    lo, hi = (min(heights), min(widths)), (max(heights), max(widths))
-    return {
-        "unet": {
-            "sample": ((1, 4, *lo), (_B, 4, _LAT, _LAT), (_B, 4, *hi)),
+    """Per component, one TensorRT (min, opt, max) table per size in SDXL_SIZES."""
+    def unet(h: int, w: int) -> dict:
+        return {
+            "sample": ((1, 4, h, w), (_B, 4, h, w), (_B, 4, h, w)),
             "timestep": ((1,), (_B,), (_B,)),
             "encoder_hidden_states": ((1, _SEQ, 2048), (_B, _SEQ, 2048), (_B, _SEQ, 2048)),
             "text_embeds": ((1, 1280), (_B, 1280), (_B, 1280)),
             "time_ids": ((1, 6), (_B, 6), (_B, 6)),
-        },
-        "vae_decoder": {
-            "latent": ((1, 4, *lo), (1, 4, _LAT, _LAT), (1, 4, *hi)),
-        },
+        }
+
+    def vae(h: int, w: int) -> dict:
+        return {"latent": ((1, 4, h, w),) * 3}
+
+    latents = [(height // 8, width // 8) for width, height in SDXL_SIZES]
+    return {
+        "unet": [unet(h, w) for h, w in latents],
+        "vae_decoder": [vae(h, w) for h, w in latents],
+        # Upscale tiles are always 1024x1024 (inference/upscale.py).
+        "vae_encoder": [{"image": ((1, 3, _H, _W),) * 3}],
     }
 
 
@@ -374,6 +384,7 @@ def build_bundle(spec: EngineSpec, base_model: str, out_root: Path, lora_dir: Pa
     components["text_encoder_2"] = (
         _export_text_encoder(pipe.text_encoder_2, onnx_dir, "text_encoder_2", pooled=True), "fp16")
     components["vae_decoder"] = (_export_vae_decoder(pipe.vae, onnx_dir), "fp16")
+    components["vae_encoder"] = (_export_vae_encoder(pipe.vae, onnx_dir), "fp16")
     pipe.text_encoder.to("cpu")
     pipe.text_encoder_2.to("cpu")
     pipe.vae.to("cpu")
@@ -519,6 +530,35 @@ def _export_vae_decoder(vae, onnx_dir: Path) -> Path:
         _Wrap(vae), (latent,), str(path),
         input_names=["latent"], output_names=["images"],
         dynamic_axes={"latent": {0: "B", 2: "h", 3: "w"}, "images": {0: "B", 2: "H", 3: "W"}},
+        opset_version=18,
+    )
+    return path
+
+
+def _export_vae_encoder(vae, onnx_dir: Path) -> Path:
+    """The VAE's encoder, for Upscale's img2img tiles (inference/upscale.py).
+
+    Image in [-1, 1] at 1024x1024 -- tiles are always that size -- to the mean of
+    the latent distribution, unscaled; serving multiplies by the VAE scale, as it
+    divides by it before decoding.
+    """
+    import torch
+
+    path = onnx_dir / "vae_encoder.onnx"
+    vae = vae.eval()
+    image = torch.randn(1, 3, _H, _W, dtype=torch.float16, device=vae.device)
+
+    class _Wrap(torch.nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, image):
+            return self.m.encode(image).latent_dist.mean
+
+    torch.onnx.export(
+        _Wrap(vae), (image,), str(path),
+        input_names=["image"], output_names=["latent"],
         opset_version=18,
     )
     return path
@@ -699,8 +739,9 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str, *,
     print(f"[build-trt] built {plan_path.name} ({serialized.nbytes / 1e6:.0f} MB, {precision})", flush=True)
 
 
-def _add_explicit_profile(builder, network, cfg, profiles: dict) -> None:
-    """Set each input's (min, opt, max) shape from an explicit table.
+def _add_explicit_profile(builder, network, cfg, profiles) -> None:
+    """Set each input's (min, opt, max) shape from an explicit table -- or from a
+    list of tables, one optimization profile each (SDXL's per-shape profiles).
 
     The SDXL default below assumes every dynamic dim means CFG batch. FLUX breaks
     that on both counts: batch is pinned at 1 (it is guidance-distilled, so there is
@@ -708,17 +749,18 @@ def _add_explicit_profile(builder, network, cfg, profiles: dict) -> None:
     with resolution. Silently clamping that to 2 would build an engine that accepts a
     two-token image.
     """
-    profile = builder.create_optimization_profile()
-    for i in range(network.num_inputs):
-        inp = network.get_input(i)
-        if inp.name not in profiles:
-            raise KeyError(
-                f"no shape profile for engine input {inp.name!r}; "
-                f"have {sorted(profiles)}"
-            )
-        lo, opt, hi = profiles[inp.name]
-        profile.set_shape(inp.name, lo, opt, hi)
-    cfg.add_optimization_profile(profile)
+    for table in (profiles if isinstance(profiles, list) else [profiles]):
+        profile = builder.create_optimization_profile()
+        for i in range(network.num_inputs):
+            inp = network.get_input(i)
+            if inp.name not in table:
+                raise KeyError(
+                    f"no shape profile for engine input {inp.name!r}; "
+                    f"have {sorted(table)}"
+                )
+            lo, opt, hi = table[inp.name]
+            profile.set_shape(inp.name, lo, opt, hi)
+        cfg.add_optimization_profile(profile)
 
 
 def _add_dynamic_profile(builder, network, cfg, trt) -> None:

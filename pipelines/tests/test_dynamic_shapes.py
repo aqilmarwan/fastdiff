@@ -3,8 +3,7 @@
 (docs/frontend-rebuild-prompt.md, decision 21), before a GPU build spends an
 hour finding out otherwise:
 
-  1. the TensorRT profile's (min, opt, max) covers every size in SDXL_SIZES,
-     with 1024x1024 as the optimum;
+  1. there is one static TensorRT profile per size in SDXL_SIZES, square first;
   2. the UNet exports to ONNX with dynamic height and width and runs at a
      square and a wide latent, matching PyTorch -- on a tiny SDXL-shaped UNet
      whose module structure is the real one's.
@@ -25,17 +24,17 @@ from build_engines import SDXL_SIZES, _export_unet, _sdxl_profiles  # noqa: E402
 from test_quant_logic import tiny_sdxl_unet  # noqa: E402
 
 
-def test_profile_covers_every_served_size():
+def test_one_static_profile_per_served_size_square_first():
     profiles = _sdxl_profiles()
-    lo, opt, hi = profiles["unet"]["sample"]
-    assert opt[2:] == (128, 128), "optimised for 1024x1024"
-    for width, height in SDXL_SIZES:
-        h, w = height // 8, width // 8
-        assert lo[2] <= h <= hi[2] and lo[3] <= w <= hi[3], (width, height)
-    vae_lo, _, vae_hi = profiles["vae_decoder"]["latent"]
-    assert vae_lo[2:] == lo[2:] and vae_hi[2:] == hi[2:]
-    # CFG runs uncond and cond together: the UNet's optimum and maximum batch is 2.
-    assert opt[0] == hi[0] == 2
+    assert len(profiles["unet"]) == len(profiles["vae_decoder"]) == len(SDXL_SIZES)
+    for (width, height), unet, vae in zip(SDXL_SIZES, profiles["unet"], profiles["vae_decoder"]):
+        lo, opt, hi = unet["sample"]
+        # Static in height and width: the kernels a static build would pick.
+        assert lo[2:] == opt[2:] == hi[2:] == (height // 8, width // 8)
+        # CFG runs uncond and cond together: optimum and maximum batch 2.
+        assert opt[0] == hi[0] == 2 and lo[0] == 1
+        assert vae["latent"][0][2:] == (height // 8, width // 8)
+    assert SDXL_SIZES[0] == (1024, 1024), "profile 0 is the default, and square is the common case"
 
 
 # diffusers asserts on channel counts while tracing; harmless constants for this export.

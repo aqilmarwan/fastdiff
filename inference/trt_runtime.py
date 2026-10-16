@@ -58,11 +58,53 @@ class TRTEngine:
         self.engine = runtime.deserialize_cuda_engine(plan_path.read_bytes())
         if self.engine is None:
             raise RuntimeError(f"failed to deserialize TRT engine: {plan_path}")
-        self.context = self.engine.create_execution_context()
         self._trt = trt
-
         self.inputs = [n for n in self._tensor_names() if self._is_input(n)]
         self.outputs = [n for n in self._tensor_names() if not self._is_input(n)]
+
+        # One execution context per optimization profile. SDXL engines carry one
+        # static profile per served shape (pipelines/build_engines.py,
+        # SDXL_SIZES); a context is bound to one profile, so each gets its own,
+        # and they share one scratch buffer -- generations run one at a time
+        # (the service's lock), so they never use it at once.
+        profiles = self.engine.num_optimization_profiles
+        if profiles == 1:
+            self.contexts = [self.engine.create_execution_context()]
+        else:
+            import torch
+
+            strategy = trt.ExecutionContextAllocationStrategy.USER_MANAGED
+            self._scratch = torch.empty(self.engine.device_memory_size_v2, dtype=torch.uint8, device="cuda")
+            stream = torch.cuda.current_stream().cuda_stream
+            self.contexts = []
+            for index in range(profiles):
+                context = self.engine.create_execution_context(strategy)
+                context.set_optimization_profile_async(index, stream)
+                context.set_device_memory(self._scratch.data_ptr(), self._scratch.numel())
+                self.contexts.append(context)
+            torch.cuda.current_stream().synchronize()
+        self.context = self.contexts[0]
+        self._profile_for: dict = {}
+
+    def _context_for(self, shapes: "dict[str, tuple]"):
+        """The context whose profile admits every input shape (cached by shape)."""
+        if len(self.contexts) == 1:
+            return self.contexts[0]
+        key = tuple(sorted(shapes.items()))
+        if key not in self._profile_for:
+            for index, context in enumerate(self.contexts):
+                fits = True
+                for name, shape in shapes.items():
+                    lo, _, hi = self.engine.get_tensor_profile_shape(name, index)
+                    if len(lo) != len(shape) or any(not (a <= d <= b) for a, d, b in zip(lo, shape, hi)):
+                        fits = False
+                        break
+                if fits:
+                    self._profile_for[key] = context
+                    break
+            else:
+                raise ValueError(f"no optimization profile admits these shapes: {shapes}")
+        return self._profile_for[key]
 
     def _tensor_names(self):
         return [self.engine.get_tensor_name(i) for i in range(self.engine.num_io_tensors)]
@@ -81,6 +123,7 @@ class TRTEngine:
         # reads freed VRAM and the output is intermittently NaN (an occasional black
         # image). Holding the references pins the memory for the launch.
         pinned = []
+        context = self._context_for({name: tuple(feeds[name].shape) for name in self.inputs})
         for name in self.inputs:
             # Cast each input to the binding's expected dtype before binding (defensive:
             # a wrong-dtype tensor makes TRT reinterpret raw bytes -> garbage). Cheap
@@ -98,7 +141,7 @@ class TRTEngine:
             # of the wrong length is rejected here -- and an unchecked rejection
             # leaves the binding at its old shape, which the engine then reads past
             # into an illegal memory access with no clue which input was wrong.
-            if not self.context.set_input_shape(name, tuple(t.shape)):
+            if not context.set_input_shape(name, tuple(t.shape)):
                 want = tuple(self.engine.get_tensor_shape(name))
                 raise ValueError(
                     f"engine rejected shape {tuple(t.shape)} for input '{name}' "
@@ -106,17 +149,17 @@ class TRTEngine:
                     f"fixed shape per input; feeding another is a build/serving "
                     f"mismatch, not something TensorRT can adapt to."
                 )
-            self.context.set_tensor_address(name, t.data_ptr())
+            context.set_tensor_address(name, t.data_ptr())
 
         results: dict[str, torch.Tensor] = {}
         for name in self.outputs:
-            shape = tuple(self.context.get_tensor_shape(name))
+            shape = tuple(context.get_tensor_shape(name))
             dtype = _torch_dtype(self.engine.get_tensor_dtype(name), torch)
             out = torch.empty(shape, dtype=dtype, device="cuda")
             results[name] = out
-            self.context.set_tensor_address(name, out.data_ptr())
+            context.set_tensor_address(name, out.data_ptr())
 
-        if not self.context.execute_async_v3(stream):
+        if not context.execute_async_v3(stream):
             raise RuntimeError("TRT execute_async_v3 failed")
         torch.cuda.current_stream().synchronize()
         return results
