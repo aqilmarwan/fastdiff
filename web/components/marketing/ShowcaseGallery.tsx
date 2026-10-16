@@ -6,9 +6,9 @@ import { useState } from "react";
 
 import { FOCUS_RING, PriceTag } from "@/components/ui";
 import { microsToUsd, modeById } from "@/lib/pricing/config";
-import type { ShowcaseImage } from "@/lib/showcase/types";
+import { makeThisHref, posterUrl, type MediaItem } from "@/lib/media";
 
-type Category = { id: string; label: string; images: ShowcaseImage[] };
+type Category = { id: string; label: string; images: MediaItem[] };
 
 /**
  * Real outputs, by what people make with them, each with its price -- the
@@ -47,13 +47,13 @@ export function ShowcaseGallery({ categories }: { categories: Category[] }) {
         {current.images.map((image) => (
           <li key={image.id}>
             <Link
-              href={`/studio?${new URLSearchParams({ prompt: image.prompt })}`}
+              href={makeThisHref(image)}
               className={`group block ${FOCUS_RING}`}
-              aria-label={`Make this in the studio: ${image.prompt}`}
+              aria-label={`Make this in the studio: ${image.prompts[0]}`}
             >
               <div className="relative aspect-square overflow-hidden bg-panel">
                 <Image
-                  src={`/showcase/${image.id}-384.webp`}
+                  src={posterUrl(image, 384)}
                   alt=""
                   width={384}
                   height={384}
@@ -67,9 +67,9 @@ export function ShowcaseGallery({ categories }: { categories: Category[] }) {
                   Make this
                 </span>
               </div>
-              <p className="mt-2 line-clamp-2 text-sm text-muted group-hover:text-fg">{image.prompt}</p>
+              <p className="mt-2 line-clamp-2 text-sm text-muted group-hover:text-fg">{image.prompts[0]}</p>
               <p className="mt-0.5 text-xs text-faint">
-                {modeById(image.mode)?.label} · seed {image.seed}
+                {modeById(image.mode)?.label} · seed {image.seeds[0]}
               </p>
             </Link>
           </li>

@@ -1,0 +1,5682 @@
+[
+  {
+    "id": "hero-1",
+    "kind": "still",
+    "category": "hero",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      20261019
+    ],
+    "prompts": [
+      "a lighthouse at dusk, dramatic sky, long exposure, rocky coast"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.953,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/hero-1.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 32838
+      },
+      {
+        "path": "/showcase/hero-1-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 8922
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "hero-2",
+    "kind": "still",
+    "category": "hero",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      20261020
+    ],
+    "prompts": [
+      "a lighthouse at dusk, dramatic sky, long exposure, rocky coast"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.97,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/hero-2.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 37362
+      },
+      {
+        "path": "/showcase/hero-2-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 10122
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "hero-3",
+    "kind": "still",
+    "category": "hero",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      20261021
+    ],
+    "prompts": [
+      "a lighthouse at dusk, dramatic sky, long exposure, rocky coast"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.98,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/hero-3.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 44950
+      },
+      {
+        "path": "/showcase/hero-3-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 10786
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "hero-4",
+    "kind": "still",
+    "category": "hero",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      20261022
+    ],
+    "prompts": [
+      "a lighthouse at dusk, dramatic sky, long exposure, rocky coast"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 2.018,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/hero-4.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 50902
+      },
+      {
+        "path": "/showcase/hero-4-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 11566
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-001",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1957377604
+    ],
+    "prompts": [
+      "amber glass serum bottle with a dropper on wet black slate, water droplets, soft rim light, studio product photography, 85mm"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.967,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-001.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 43526
+      },
+      {
+        "path": "/showcase/product-001-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 16228
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-002",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1986843642
+    ],
+    "prompts": [
+      "white minimalist sneaker floating above a pastel pink background, hard shadow below, crisp studio lighting, commercial product shot"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.939,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-002.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 23336
+      },
+      {
+        "path": "/showcase/product-002-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 7282
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-003",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      594527088
+    ],
+    "prompts": [
+      "matte black over-ear headphones on a concrete plinth, single warm spotlight, dark moody studio, product photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.942,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-003.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 19268
+      },
+      {
+        "path": "/showcase/product-003-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 5726
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-004",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      79807181
+    ],
+    "prompts": [
+      "kraft paper coffee bag with roasted beans spilling onto a walnut table, morning window light, lifestyle product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-004.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 39936
+      },
+      {
+        "path": "/showcase/product-004-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 13542
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-005",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1942418011
+    ],
+    "prompts": [
+      "stainless steel dive watch on volcanic rock with sea spray, golden hour, macro product photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.547,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-005.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 76420
+      },
+      {
+        "path": "/showcase/product-005-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 24632
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-006",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1939476449
+    ],
+    "prompts": [
+      "glass perfume bottle on a mirror surface surrounded by white peonies, soft diffused light, luxury advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.555,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-006.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 33704
+      },
+      {
+        "path": "/showcase/product-006-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 12520
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-007",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      647167863
+    ],
+    "prompts": [
+      "stack of buttermilk pancakes with blueberries and maple syrup pour, overhead, bright natural light, food packshot"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.936,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-007.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 70628
+      },
+      {
+        "path": "/showcase/product-007-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 22930
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-008",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      225939176
+    ],
+    "prompts": [
+      "mid-century lounge chair in a sunlit living room, terracotta wall, long shadows, furniture catalogue photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.94,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-008.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 59888
+      },
+      {
+        "path": "/showcase/product-008-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 16186
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-009",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      54209138
+    ],
+    "prompts": [
+      "hand-thrown ceramic mugs in sage green on linen, soft side light, shallow depth of field, artisan product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.322,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-009.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 31942
+      },
+      {
+        "path": "/showcase/product-009-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 9386
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-010",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      448214933
+    ],
+    "prompts": [
+      "wireless earbuds case open on a pale blue gradient background, floating earbuds, clean tech product render"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-010.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 20316
+      },
+      {
+        "path": "/showcase/product-010-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 6724
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-011",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1840252675
+    ],
+    "prompts": [
+      "soy candle in an amber jar lit on a wooden tray, dusk light, cozy hygge mood, product photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.32,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-011.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 27172
+      },
+      {
+        "path": "/showcase/product-011-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 9338
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-012",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      105787065
+    ],
+    "prompts": [
+      "gold hoop earrings on a beige silk fabric, macro, soft highlights, jewellery advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.547,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-012.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 55498
+      },
+      {
+        "path": "/showcase/product-012-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 13340
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-013",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      210293295
+    ],
+    "prompts": [
+      "tan leather tote bag on a marble bench outside a cafe, editorial street style product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.933,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-013.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 36660
+      },
+      {
+        "path": "/showcase/product-013-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 12736
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-015",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1792918300
+    ],
+    "prompts": [
+      "potted monstera plant in a white ceramic pot against a sage wall, soft daylight, home decor product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.323,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-015.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 25930
+      },
+      {
+        "path": "/showcase/product-015-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 8464
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-016",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      90794658
+    ],
+    "prompts": [
+      "skincare jars arranged on stone steps with dappled leaf shadows, natural minimal aesthetic, product photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.945,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-016.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 45462
+      },
+      {
+        "path": "/showcase/product-016-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 13790
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-017",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      228462136
+    ],
+    "prompts": [
+      "running shoe splashing through a puddle, frozen motion, dramatic backlight, sports advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.555,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-017.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 109998
+      },
+      {
+        "path": "/showcase/product-017-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 24650
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-018",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      342671271
+    ],
+    "prompts": [
+      "mechanical keyboard with pastel keycaps on a desk mat, top down, soft light, tech lifestyle product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.948,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-018.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 48772
+      },
+      {
+        "path": "/showcase/product-018-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 17598
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-019",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1667993393
+    ],
+    "prompts": [
+      "artisan chocolate bar broken into pieces with cocoa dust on dark slate, moody food product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.946,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-019.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 78858
+      },
+      {
+        "path": "/showcase/product-019-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18426
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-020",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      832201816
+    ],
+    "prompts": [
+      "vintage film camera on a weathered wooden table, warm afternoon light, nostalgic product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.327,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-020.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 42802
+      },
+      {
+        "path": "/showcase/product-020-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14486
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-021",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1184715970
+    ],
+    "prompts": [
+      "glass bottle of olive oil with a sprig of rosemary on a rustic table, Mediterranean light, food packshot"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.945,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-021.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 45430
+      },
+      {
+        "path": "/showcase/product-021-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14274
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-022",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1751019900
+    ],
+    "prompts": [
+      "red lipstick tube standing on a glossy red surface, high contrast, beauty advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.546,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-022.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 13804
+      },
+      {
+        "path": "/showcase/product-022-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 5008
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-023",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      828219886
+    ],
+    "prompts": [
+      "smart speaker on a bookshelf in a cozy living room, warm evening light, lifestyle tech photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.324,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-023.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 29652
+      },
+      {
+        "path": "/showcase/product-023-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 8904
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-024",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      922198095
+    ],
+    "prompts": [
+      "bamboo toothbrushes in a ceramic cup on a white bathroom shelf, clean morning light, eco product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.32,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-024.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 24848
+      },
+      {
+        "path": "/showcase/product-024-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 8546
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-026",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1640246627
+    ],
+    "prompts": [
+      "sunglasses reflecting a desert road on a hot sand surface, high noon, fashion accessory advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-026.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 82584
+      },
+      {
+        "path": "/showcase/product-026-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18130
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-027",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      952720885
+    ],
+    "prompts": [
+      "loose leaf tea tin open with dried tea leaves, steam from a cup behind, calm morning light, product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.33,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-027.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 69726
+      },
+      {
+        "path": "/showcase/product-027-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 23566
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-028",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1061284966
+    ],
+    "prompts": [
+      "electric bicycle leaning on a pastel city wall, morning light, urban mobility advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.946,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-028.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 45586
+      },
+      {
+        "path": "/showcase/product-028-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 13424
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-029",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1212603636
+    ],
+    "prompts": [
+      "stack of hardcover books with a pair of reading glasses, warm library light, lifestyle product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.34,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-029.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 29874
+      },
+      {
+        "path": "/showcase/product-029-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 9550
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-031",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1602643329
+    ],
+    "prompts": [
+      "handmade soap bars with lavender sprigs on a white towel, soft natural light, spa product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.326,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-031.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 42272
+      },
+      {
+        "path": "/showcase/product-031-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14200
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-032",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1331273787
+    ],
+    "prompts": [
+      "polaroid-style instant camera in mint green on a picnic blanket, summer afternoon, lifestyle product photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.949,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-032.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 55528
+      },
+      {
+        "path": "/showcase/product-032-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18974
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-033",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      978481325
+    ],
+    "prompts": [
+      "frosted glass tumbler of iced matcha latte with layered colours, cafe counter, bright food photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.95,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-033.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 39990
+      },
+      {
+        "path": "/showcase/product-033-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 12062
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-034",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      804032784
+    ],
+    "prompts": [
+      "ergonomic office chair in a bright minimalist home office, plants, morning light, furniture advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.331,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-034.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 54552
+      },
+      {
+        "path": "/showcase/product-034-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 16936
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-035",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1491837338
+    ],
+    "prompts": [
+      "pair of hiking boots on a mossy rock by a mountain stream, overcast light, outdoor gear advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.955,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-035.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 82546
+      },
+      {
+        "path": "/showcase/product-035-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 24860
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-036",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1252875300
+    ],
+    "prompts": [
+      "fictional woman in her thirties applying moisturiser in a sunlit bathroom, natural skin, beauty advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.561,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-036.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 25348
+      },
+      {
+        "path": "/showcase/product-036-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 9416
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-037",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1068510390
+    ],
+    "prompts": [
+      "fictional young man laughing while drinking coffee at a cafe window, candid lifestyle advertising photo, 50mm"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.949,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-037.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 38444
+      },
+      {
+        "path": "/showcase/product-037-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14422
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-038",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      643489061
+    ],
+    "prompts": [
+      "fictional couple unboxing a parcel on a living room floor, warm light, candid e-commerce lifestyle photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.949,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-038.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 48436
+      },
+      {
+        "path": "/showcase/product-038-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 16502
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-039",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1365110195
+    ],
+    "prompts": [
+      "fictional runner tying her shoelaces at sunrise on a city bridge, athletic wear advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.948,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-039.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 65594
+      },
+      {
+        "path": "/showcase/product-039-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 19290
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-040",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1740686290
+    ],
+    "prompts": [
+      "fictional chef plating a dish in a restaurant kitchen, steam and warm light, food advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.569,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-040.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 49572
+      },
+      {
+        "path": "/showcase/product-040-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18210
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-041",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      281539400
+    ],
+    "prompts": [
+      "fictional older man reading a newspaper in a leather armchair, cozy study, lifestyle catalogue photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.328,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-041.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 58296
+      },
+      {
+        "path": "/showcase/product-041-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 17752
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-043",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      274623084
+    ],
+    "prompts": [
+      "fictional barista pouring latte art, close up of hands, cafe bokeh, lifestyle advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-043.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 32794
+      },
+      {
+        "path": "/showcase/product-043-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 11896
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-044",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1621952457
+    ],
+    "prompts": [
+      "fictional friends sharing pizza on a rooftop at golden hour, candid lifestyle advertising photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.946,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-044.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 58502
+      },
+      {
+        "path": "/showcase/product-044-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18424
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-045",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      397031263
+    ],
+    "prompts": [
+      "fictional woman carrying shopping bags on a colourful street, fashion e-commerce lifestyle photo"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.328,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-045.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 62378
+      },
+      {
+        "path": "/showcase/product-045-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 22976
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-046",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      393073381
+    ],
+    "prompts": [
+      "flat lay of a summer travel kit, passport, sunglasses, sunscreen, straw hat, on a turquoise background"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.947,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-046.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 99924
+      },
+      {
+        "path": "/showcase/product-046-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 26140
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-047",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      188296819
+    ],
+    "prompts": [
+      "flat lay of a minimalist desk, laptop, notebook, coffee, succulent, on a warm beige background"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.327,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-047.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 45536
+      },
+      {
+        "path": "/showcase/product-047-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14800
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-048",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1763396580
+    ],
+    "prompts": [
+      "flat lay of breakfast ingredients for a recipe card, eggs, flour, berries, on white marble, food styling"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.323,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-048.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 83068
+      },
+      {
+        "path": "/showcase/product-048-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 24794
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "product-049",
+    "kind": "still",
+    "category": "product",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      505183094
+    ],
+    "prompts": [
+      "cosmetic products on floating pastel podiums, geometric shapes, soft gradient background, 3d style product ad"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.94,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/product-049.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 19524
+      },
+      {
+        "path": "/showcase/product-049-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 6628
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-001",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1957707328
+    ],
+    "prompts": [
+      "a lighthouse at dusk, dramatic sky, long exposure, rocky coast"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-001.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 41506
+      },
+      {
+        "path": "/showcase/photoreal-001-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 10822
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-002",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1988352902
+    ],
+    "prompts": [
+      "misty pine forest at sunrise with light rays through the trees, landscape photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.945,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-002.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 85778
+      },
+      {
+        "path": "/showcase/photoreal-002-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 20584
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-003",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      596167444
+    ],
+    "prompts": [
+      "alpine lake reflecting snowy peaks at blue hour, mirror calm water, landscape photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.546,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-003.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 77062
+      },
+      {
+        "path": "/showcase/photoreal-003-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 19740
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-004",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      81447601
+    ],
+    "prompts": [
+      "sand dunes under a starry night sky with the milky way, astrophotography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.947,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-004.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 67756
+      },
+      {
+        "path": "/showcase/photoreal-004-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 13766
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-005",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1943927335
+    ],
+    "prompts": [
+      "rolling green hills with a winding road at golden hour, aerial view, landscape photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.318,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-005.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 75196
+      },
+      {
+        "path": "/showcase/photoreal-005-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 20030
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-006",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1939806109
+    ],
+    "prompts": [
+      "icelandic black sand beach with sea stacks, moody overcast light, long exposure"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.938,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-006.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 76384
+      },
+      {
+        "path": "/showcase/photoreal-006-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14132
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-007",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      647890699
+    ],
+    "prompts": [
+      "lavender fields in provence at sunset, rows leading to a stone farmhouse, landscape photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.318,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-007.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 94214
+      },
+      {
+        "path": "/showcase/photoreal-007-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 20960
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-008",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      225216156
+    ],
+    "prompts": [
+      "autumn maple trees around a japanese temple, red leaves falling, soft light"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.937,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-008.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 139098
+      },
+      {
+        "path": "/showcase/photoreal-008-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 34920
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-009",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      53879310
+    ],
+    "prompts": [
+      "tropical turquoise lagoon from above, coral reef patterns, aerial photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.318,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-009.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 122540
+      },
+      {
+        "path": "/showcase/photoreal-009-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 29168
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-010",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      447496169
+    ],
+    "prompts": [
+      "thunderstorm over a wheat field with lightning, dramatic clouds, landscape photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.517,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-010.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 56890
+      },
+      {
+        "path": "/showcase/photoreal-010-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14284
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-011",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1839927167
+    ],
+    "prompts": [
+      "brutalist concrete library at dawn, fog, wide angle, architecture photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.925,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-011.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 28074
+      },
+      {
+        "path": "/showcase/photoreal-011-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 6924
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-012",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      104281797
+    ],
+    "prompts": [
+      "spiral staircase seen from below, white and gold, symmetrical architecture photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.94,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-012.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 89266
+      },
+      {
+        "path": "/showcase/photoreal-012-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 26976
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-013",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      208656979
+    ],
+    "prompts": [
+      "glass skyscrapers reflecting sunset clouds, looking up, architectural photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.325,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-013.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 81372
+      },
+      {
+        "path": "/showcase/photoreal-013-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 23828
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-014",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      499252210
+    ],
+    "prompts": [
+      "cozy scandinavian living room with fireplace, snow outside the window, interior design photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.943,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-014.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 67514
+      },
+      {
+        "path": "/showcase/photoreal-014-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18320
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-015",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1791413096
+    ],
+    "prompts": [
+      "minimalist japanese tea room with tatami and sliding paper doors, soft light, interior photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-015.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 43810
+      },
+      {
+        "path": "/showcase/photoreal-015-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 13090
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-016",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      90469086
+    ],
+    "prompts": [
+      "sunlit greenhouse full of tropical plants, humid haze, interior photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.313,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-016.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 104634
+      },
+      {
+        "path": "/showcase/photoreal-016-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 30252
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-017",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      227743308
+    ],
+    "prompts": [
+      "modern kitchen with marble island and pendant lights, bright morning, interior design photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.313,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-017.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 55560
+      },
+      {
+        "path": "/showcase/photoreal-017-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 16998
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-018",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      343390171
+    ],
+    "prompts": [
+      "old european street after rain at night, cobblestones reflecting warm lamps, street photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.933,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-018.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 105790
+      },
+      {
+        "path": "/showcase/photoreal-018-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 26932
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-019",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1668319053
+    ],
+    "prompts": [
+      "rain-slicked night market, neon reflections, 35mm, bokeh, street photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.935,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-019.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 90358
+      },
+      {
+        "path": "/showcase/photoreal-019-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 26262
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-020",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      830565420
+    ],
+    "prompts": [
+      "tokyo crosswalk at night from above, crowds and light trails, long exposure"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.519,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-020.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 123912
+      },
+      {
+        "path": "/showcase/photoreal-020-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 39740
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-021",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1183210686
+    ],
+    "prompts": [
+      "vintage tram climbing a steep street in lisbon, golden hour, travel photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.306,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-021.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 122554
+      },
+      {
+        "path": "/showcase/photoreal-021-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 31728
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-022",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1750694152
+    ],
+    "prompts": [
+      "floating market boats piled with fruit, early morning, travel photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.92,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-022.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 73886
+      },
+      {
+        "path": "/showcase/photoreal-022-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 22442
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-023",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      827500946
+    ],
+    "prompts": [
+      "snow leopard in falling snow, telephoto, shallow depth of field, wildlife photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.924,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-023.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 71626
+      },
+      {
+        "path": "/showcase/photoreal-023-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 22356
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-024",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      921479219
+    ],
+    "prompts": [
+      "red fox curled up asleep in a snowy forest, soft light, wildlife photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.928,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-024.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 54570
+      },
+      {
+        "path": "/showcase/photoreal-024-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 16442
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-025",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1105959077
+    ],
+    "prompts": [
+      "hummingbird hovering at a red flower, frozen wings, macro wildlife photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.519,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-025.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 33896
+      },
+      {
+        "path": "/showcase/photoreal-025-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 10178
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-026",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1638741279
+    ],
+    "prompts": [
+      "golden retriever puppy running through autumn leaves, joyful, pet photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.924,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-026.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 54714
+      },
+      {
+        "path": "/showcase/photoreal-026-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 20588
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-027",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      951084425
+    ],
+    "prompts": [
+      "ginger cat asleep in a sunbeam on a windowsill, cozy pet photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.311,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-027.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 36280
+      },
+      {
+        "path": "/showcase/photoreal-027-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 11116
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-028",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1062921242
+    ],
+    "prompts": [
+      "humpback whale breaching at sunset, ocean spray, wildlife photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.531,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-028.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 67456
+      },
+      {
+        "path": "/showcase/photoreal-028-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 15272
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-029",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1214108816
+    ],
+    "prompts": [
+      "herd of elephants walking across a dusty savanna at sunset, wildlife photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.924,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-029.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 35756
+      },
+      {
+        "path": "/showcase/photoreal-029-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 11464
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-030",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      681205099
+    ],
+    "prompts": [
+      "dew drops on a spider web at sunrise, macro photography, soft bokeh"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.928,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-030.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 93508
+      },
+      {
+        "path": "/showcase/photoreal-030-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 30272
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-031",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1604152829
+    ],
+    "prompts": [
+      "macro photograph of a honeybee on a lavender flower, crisp detail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.319,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-031.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 29436
+      },
+      {
+        "path": "/showcase/photoreal-031-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 10248
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-032",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1331603527
+    ],
+    "prompts": [
+      "silicon wafer under a microscope, iridescent diffraction colours, macro photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.935,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-032.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 79408
+      },
+      {
+        "path": "/showcase/photoreal-032-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 27360
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-033",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      979204305
+    ],
+    "prompts": [
+      "still life with citrus and cut glass, studio lighting, film grain"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.937,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-033.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 71520
+      },
+      {
+        "path": "/showcase/photoreal-033-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 21390
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-034",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      804755828
+    ],
+    "prompts": [
+      "steaming bowl of ramen with soft egg and scallions, dark wood table, food photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.938,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-034.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 57434
+      },
+      {
+        "path": "/showcase/photoreal-034-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18150
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-035",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1492167142
+    ],
+    "prompts": [
+      "rustic sourdough loaf on a floured board, scoring detail, warm bakery light, food photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.322,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-035.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 81658
+      },
+      {
+        "path": "/showcase/photoreal-035-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 22536
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-036",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1254384736
+    ],
+    "prompts": [
+      "colourful sushi platter on black slate, overhead, food photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.942,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-036.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 115202
+      },
+      {
+        "path": "/showcase/photoreal-036-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 32720
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-037",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1070150858
+    ],
+    "prompts": [
+      "summer berry tart with powdered sugar, soft window light, food photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.325,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-037.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 146388
+      },
+      {
+        "path": "/showcase/photoreal-037-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 33560
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-038",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      641848665
+    ],
+    "prompts": [
+      "tacos al pastor on a street food stall, smoke and warm light, food photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.945,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-038.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 66654
+      },
+      {
+        "path": "/showcase/photoreal-038-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 19866
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-039",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1363600847
+    ],
+    "prompts": [
+      "portrait of a fictional elderly fisherman with weathered skin, overcast light, 85mm, documentary portrait"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.551,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-039.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 42478
+      },
+      {
+        "path": "/showcase/photoreal-039-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 12422
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-040",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1742457774
+    ],
+    "prompts": [
+      "portrait of a fictional young woman with freckles in golden hour light, shallow depth of field, 85mm"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.95,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-040.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 36896
+      },
+      {
+        "path": "/showcase/photoreal-040-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 11976
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-041",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      282917692
+    ],
+    "prompts": [
+      "portrait of a fictional man with a beard in a knitted sweater, moody window light, editorial portrait"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.947,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-041.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 62916
+      },
+      {
+        "path": "/showcase/photoreal-041-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 19060
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-042",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      312481410
+    ],
+    "prompts": [
+      "fictional dancer mid-leap in an empty studio, motion and light, editorial photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.541,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-042.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 20758
+      },
+      {
+        "path": "/showcase/photoreal-042-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 7350
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-043",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      275214872
+    ],
+    "prompts": [
+      "fictional climber on a sheer rock face above the clouds, adventure photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.926,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-043.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 42420
+      },
+      {
+        "path": "/showcase/photoreal-043-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 11230
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-044",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1622544309
+    ],
+    "prompts": [
+      "fictional surfer riding a turquoise wave, spray in the sunlight, action sports photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.94,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-044.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 68502
+      },
+      {
+        "path": "/showcase/photoreal-044-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 13532
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-045",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      397492003
+    ],
+    "prompts": [
+      "hot air balloons over a canyon at sunrise, travel photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.322,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-045.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 55820
+      },
+      {
+        "path": "/showcase/photoreal-045-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14000
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-046",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      394451609
+    ],
+    "prompts": [
+      "cabin in a snowy forest with warm glowing windows at night, cozy winter photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.941,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-046.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 96476
+      },
+      {
+        "path": "/showcase/photoreal-046-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 24854
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-047",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      190068239
+    ],
+    "prompts": [
+      "vintage car parked by a pastel motel at sunset, retro americana photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.322,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-047.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 63460
+      },
+      {
+        "path": "/showcase/photoreal-047-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18464
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-048",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1761624992
+    ],
+    "prompts": [
+      "waterfall in a lush rainforest with mist, long exposure, nature photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.941,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-048.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 99184
+      },
+      {
+        "path": "/showcase/photoreal-048-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 22742
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-049",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "max",
+    "variantId": "fp16-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      503804682
+    ],
+    "prompts": [
+      "northern lights over a frozen lake with a lone cabin, night photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1900,
+    "gpuSeconds": 2.544,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-049.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 26714
+      },
+      {
+        "path": "/showcase/photoreal-049-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 8152
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "photoreal-050",
+    "kind": "still",
+    "category": "photoreal",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      126576365
+    ],
+    "prompts": [
+      "cherry blossoms framing a quiet canal, soft pink light, spring photography"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.322,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/photoreal-050.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 94526
+      },
+      {
+        "path": "/showcase/photoreal-050-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 22056
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-001",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1520784640
+    ],
+    "prompts": [
+      "fictional young creator with a shocked expression looking at the camera, bright yellow background, empty space on the right, youtube thumbnail style, bold lighting"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.94,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-001.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 45172
+      },
+      {
+        "path": "/showcase/social-001-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 15508
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-002",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1282830662
+    ],
+    "prompts": [
+      "fictional woman laughing with hands on her face, vivid teal background, empty space on the left, social media thumbnail, high energy"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.939,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-002.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 48980
+      },
+      {
+        "path": "/showcase/social-002-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 15760
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-003",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1031119316
+    ],
+    "prompts": [
+      "fictional man pointing to the side with an excited face, saturated orange background, empty space for a title, youtube thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.943,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-003.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 70224
+      },
+      {
+        "path": "/showcase/social-003-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 22532
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-004",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      718250097
+    ],
+    "prompts": [
+      "fictional gamer with headphones reacting in disbelief, neon purple and blue lighting, gaming thumbnail, empty space top right"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.945,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-004.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 48548
+      },
+      {
+        "path": "/showcase/social-004-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 17366
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-006",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1301032285
+    ],
+    "prompts": [
+      "fictional fitness coach flexing confidently, dramatic gym lighting, fitness channel thumbnail, empty space right"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.325,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-006.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 31852
+      },
+      {
+        "path": "/showcase/social-006-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 11774
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-007",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1016159691
+    ],
+    "prompts": [
+      "fictional traveller with arms wide on a cliff edge above a turquoise sea, travel vlog thumbnail, empty sky for a title"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.943,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-007.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 69084
+      },
+      {
+        "path": "/showcase/social-007-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 16632
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-008",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      595192924
+    ],
+    "prompts": [
+      "fictional student surrounded by floating books with a determined face, study channel thumbnail, pastel background"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.327,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-008.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 52886
+      },
+      {
+        "path": "/showcase/social-008-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 20982
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-009",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1417600206
+    ],
+    "prompts": [
+      "fictional woman holding up a skincare product with a surprised smile, pink background, beauty channel thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-009.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 24550
+      },
+      {
+        "path": "/showcase/social-009-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 7756
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-010",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      884561193
+    ],
+    "prompts": [
+      "fictional man looking worried at a laptop, cool blue background, tech channel thumbnail, empty space left"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.328,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-010.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 52880
+      },
+      {
+        "path": "/showcase/social-010-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 16368
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-011",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1136551359
+    ],
+    "prompts": [
+      "clean desk setup with a glowing monitor, plants and warm lamp, tech desk thumbnail, empty space on the screen"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.949,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-011.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 58488
+      },
+      {
+        "path": "/showcase/social-011-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18598
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-012",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1669439493
+    ],
+    "prompts": [
+      "dramatic close up of a smartphone on a dark background with neon rim light, tech review thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.952,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-012.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 30408
+      },
+      {
+        "path": "/showcase/social-012-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 10118
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-013",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      913993875
+    ],
+    "prompts": [
+      "pile of gold coins and a rising green arrow, dark background, personal finance thumbnail, cinematic light"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.33,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-013.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 79530
+      },
+      {
+        "path": "/showcase/social-013-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 24590
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-014",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      869568818
+    ],
+    "prompts": [
+      "glowing mechanical keyboard in a dark room with rgb light, gaming setup thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.949,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-014.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 55950
+      },
+      {
+        "path": "/showcase/social-014-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 20180
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-015",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1154720168
+    ],
+    "prompts": [
+      "plate of colourful pasta with steam, overhead, bright background, cooking channel thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.951,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-015.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 99846
+      },
+      {
+        "path": "/showcase/social-015-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 34336
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-016",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1722113054
+    ],
+    "prompts": [
+      "person silhouette at the summit of a mountain at sunrise, motivational post background, empty sky"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.949,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-016.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 22508
+      },
+      {
+        "path": "/showcase/social-016-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 7102
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-017",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      866659468
+    ],
+    "prompts": [
+      "aesthetic coffee and open notebook on a cream background, minimal instagram post, empty space for a quote"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.326,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-017.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 17012
+      },
+      {
+        "path": "/showcase/social-017-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 5598
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-019",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1298525581
+    ],
+    "prompts": [
+      "bold abstract fluid shapes in electric blue and orange, background for a social announcement"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.947,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-019.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 67476
+      },
+      {
+        "path": "/showcase/social-019-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 23330
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-020",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      529794796
+    ],
+    "prompts": [
+      "confetti and streamers falling on a vivid magenta background, celebration post background"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.326,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-020.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 35262
+      },
+      {
+        "path": "/showcase/social-020-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 13576
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-021",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1754478206
+    ],
+    "prompts": [
+      "cozy reading nook with rain on the window, lo-fi aesthetic, background for a playlist cover"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.947,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-021.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 49258
+      },
+      {
+        "path": "/showcase/social-021-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 16974
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-022",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      53428168
+    ],
+    "prompts": [
+      "retro synthwave sunset over a grid road, neon pink and purple, background for a music post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.945,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-022.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 59502
+      },
+      {
+        "path": "/showcase/social-022-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 20648
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-023",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      258458450
+    ],
+    "prompts": [
+      "cute cartoon style fictional cat wearing sunglasses on a beach, playful social media post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.946,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-023.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 51708
+      },
+      {
+        "path": "/showcase/social-023-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 19914
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-024",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      419021555
+    ],
+    "prompts": [
+      "tiny house in a terrarium with miniature trees, whimsical social media post, macro"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.946,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-024.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 53562
+      },
+      {
+        "path": "/showcase/social-024-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 17768
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-025",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1878979173
+    ],
+    "prompts": [
+      "split scene of a messy room and a clean organised room, before and after, home organisation thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.948,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-025.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 87438
+      },
+      {
+        "path": "/showcase/social-025-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 27006
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-026",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      143424479
+    ],
+    "prompts": [
+      "fictional dog wearing a tiny chef hat in a kitchen, funny pet social media post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.953,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-026.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 37144
+      },
+      {
+        "path": "/showcase/social-026-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14268
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-027",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      180027209
+    ],
+    "prompts": [
+      "floating island with a waterfall in a pastel sky, dreamy fantasy social post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.951,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-027.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 41472
+      },
+      {
+        "path": "/showcase/social-027-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 12682
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-028",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      290426586
+    ],
+    "prompts": [
+      "overhead shot of a smoothie bowl with fruit patterns, bright background, healthy food post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.333,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-028.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 82694
+      },
+      {
+        "path": "/showcase/social-028-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 24776
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-029",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1716043344
+    ],
+    "prompts": [
+      "fictional woman doing yoga on a beach at sunrise, wellness post, calm and airy"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.329,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-029.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 29808
+      },
+      {
+        "path": "/showcase/social-029-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 9326
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-030",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      110049195
+    ],
+    "prompts": [
+      "fictional skateboarder mid-trick in an urban skatepark, action shot, sports social post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.954,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-030.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 44304
+      },
+      {
+        "path": "/showcase/social-030-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 15416
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-031",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1904740157
+    ],
+    "prompts": [
+      "vintage microphone with stage lights behind, podcast cover background, empty space for a title"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.958,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-031.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 36434
+      },
+      {
+        "path": "/showcase/social-031-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 12372
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-032",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1900790407
+    ],
+    "prompts": [
+      "dramatic storm clouds parting with a sunbeam, epic background for a motivational reel cover"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.335,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-032.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 30746
+      },
+      {
+        "path": "/showcase/social-032-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 6784
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-033",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      676385297
+    ],
+    "prompts": [
+      "neon sign glowing on a brick wall at night, empty frame, background for a title card"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.955,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-033.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 33806
+      },
+      {
+        "path": "/showcase/social-033-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 11180
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-034",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      31650740
+    ],
+    "prompts": [
+      "fictional content creator filming herself with a ring light in a cozy room, behind the scenes post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.953,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-034.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 43938
+      },
+      {
+        "path": "/showcase/social-034-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 14180
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-035",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1994769190
+    ],
+    "prompts": [
+      "stack of colourful macarons on a pastel pink background, bakery social media post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.331,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-035.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 35800
+      },
+      {
+        "path": "/showcase/social-035-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 10840
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-036",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      25258656
+    ],
+    "prompts": [
+      "fictional man surprised by a giant pile of packages, bright background, unboxing video thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.954,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-036.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 32864
+      },
+      {
+        "path": "/showcase/social-036-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 11826
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-037",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      565579274
+    ],
+    "prompts": [
+      "cinematic road through autumn trees from a car window, road trip vlog thumbnail, empty sky"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-037.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 85426
+      },
+      {
+        "path": "/showcase/social-037-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 18954
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-038",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      139771801
+    ],
+    "prompts": [
+      "cozy autumn flat lay with pumpkin latte, scarf and leaves, seasonal instagram post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.328,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-038.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 85472
+      },
+      {
+        "path": "/showcase/social-038-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 28432
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-039",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      136182543
+    ],
+    "prompts": [
+      "glowing jellyfish in deep blue water, mesmerising background for a reel cover"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.947,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-039.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 87400
+      },
+      {
+        "path": "/showcase/social-039-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 26224
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-040",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1238278510
+    ],
+    "prompts": [
+      "tiny astronaut figure standing on a giant donut planet, playful surreal social post"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.945,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-040.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 39018
+      },
+      {
+        "path": "/showcase/social-040-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 10842
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-041",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1053397500
+    ],
+    "prompts": [
+      "fictional grandmother proudly holding a homemade pie, warm kitchen, heartwarming family channel thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.326,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-041.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 41962
+      },
+      {
+        "path": "/showcase/social-041-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 15156
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-042",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      814427202
+    ],
+    "prompts": [
+      "fictional kid scientist with goggles and a fizzing experiment, bright background, education channel thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.958,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-042.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 67194
+      },
+      {
+        "path": "/showcase/social-042-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 21264
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-043",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "draft",
+    "variantId": "int8-base",
+    "steps": 20,
+    "guidance": 6.5,
+    "seeds": [
+      1502764248
+    ],
+    "prompts": [
+      "fictional woman holding a plant with a huge smile in a bright apartment, plant care channel thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 900,
+    "gpuSeconds": 1.323,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-043.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 60796
+      },
+      {
+        "path": "/showcase/social-043-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 21022
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-044",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1319331189
+    ],
+    "prompts": [
+      "fictional man with a magnifying glass looking at a map, mystery channel thumbnail, dramatic lighting"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-044.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 100114
+      },
+      {
+        "path": "/showcase/social-044-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 26888
+      }
+    ],
+    "createdAt": "2026-10-14"
+  },
+  {
+    "id": "social-045",
+    "kind": "still",
+    "category": "social",
+    "aspect": "1:1",
+    "width": 1024,
+    "height": 1024,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      967071203
+    ],
+    "prompts": [
+      "bright modern living room makeover reveal, wide angle, home decor channel thumbnail"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "priceMicros": 1400,
+    "gpuSeconds": 1.944,
+    "post": [],
+    "posters": [
+      {
+        "path": "/showcase/social-045.webp",
+        "format": "webp",
+        "width": 768,
+        "height": 768,
+        "bytes": 89030
+      },
+      {
+        "path": "/showcase/social-045-384.webp",
+        "format": "webp",
+        "width": 384,
+        "height": 384,
+        "bytes": 25978
+      }
+    ],
+    "createdAt": "2026-10-14"
+  }
+]

@@ -13,29 +13,29 @@
  * time the GPU reported, which is what the site's receipts show.
  *
  * Outputs WebP at 768px and a 384px thumbnail into public/showcase/, and
- * lib/showcase/manifest.json for the pages to read. Resumable: an id already
+ * lib/media/manifest.json for the pages to read. Resumable: an id already
  * in the manifest with its files on disk is skipped.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import sharp from "sharp";
 
 import { runGeneration } from "../../lib/api/inference";
 import { modeById, type ModeId } from "../../lib/pricing/config";
-import type { ShowcaseImage } from "../../lib/showcase/types";
+import type { MediaItem } from "../../lib/media/types";
 
 type Spec = { id: string; category?: string; prompt: string; mode: ModeId; seed: number; n?: number };
 type Prompts = { negativePrompt: string; hero: Spec; items: Spec[] };
 
 const ROOT = process.env.SHOWCASE_OUT ?? join(import.meta.dirname, "..", "..");
 const OUT_DIR = join(ROOT, "public", "showcase");
-const MANIFEST = join(ROOT, "lib", "showcase", "manifest.json");
+const MANIFEST = join(ROOT, "lib", "media", "manifest.json");
 const GUIDANCE = 6.5;
 
 const prompts = JSON.parse(readFileSync(join(import.meta.dirname, "prompts.json"), "utf8")) as Prompts;
-const manifest: ShowcaseImage[] = existsSync(MANIFEST) ? JSON.parse(readFileSync(MANIFEST, "utf8")) : [];
+const manifest: MediaItem[] = existsSync(MANIFEST) ? JSON.parse(readFileSync(MANIFEST, "utf8")) : [];
 const done = new Set(manifest.map((image) => image.id));
 
 /** The hero is one batch of four: seeds follow the studio's batch rule (seed, seed+1, ...). */
@@ -50,7 +50,7 @@ const jobs: (Spec & { category: string })[] = [
 ].slice(0, process.env.DRY_RUN ? 3 : undefined);
 
 mkdirSync(OUT_DIR, { recursive: true });
-mkdirSync(join(ROOT, "lib", "showcase"), { recursive: true });
+mkdirSync(join(ROOT, "lib", "media"), { recursive: true });
 let spentMicros = 0;
 
 for (const job of jobs) {
@@ -75,20 +75,35 @@ for (const job of jobs) {
   await sharp(png).resize(768).webp({ quality: 84 }).toFile(files[0]);
   await sharp(png).resize(384).webp({ quality: 80 }).toFile(files[1]);
 
-  const entry: ShowcaseImage = {
+  const poster = (file: string, width: number) => ({
+    path: `/showcase/${file.split("/").pop()}`,
+    format: "webp" as const,
+    width,
+    height: width,
+    bytes: statSync(file).size,
+  });
+  const entry: MediaItem = {
     id: job.id,
+    kind: "still",
     category: job.category,
-    prompt: job.prompt,
-    negativePrompt: prompts.negativePrompt,
+    aspect: "1:1",
+    width: 1024,
+    height: 1024,
+    model: "sdxl",
     mode: mode.id,
     variantId: mode.variantId,
     steps: mode.steps,
     guidance: GUIDANCE,
-    seed: job.seed,
+    seeds: [job.seed],
+    prompts: [job.prompt],
+    negativePrompt: prompts.negativePrompt,
     priceMicros: mode.priceMicros,
     // Warm time: a cold start's one-off engine load is not what making this
     // image costs, and the first image of a run would otherwise wear it.
-    seconds: Math.round(result.metrics.latencyMs.total - (result.metrics.cold ? result.metrics.latencyMs.coldLoad : 0)) / 1000,
+    gpuSeconds: Math.round(result.metrics.latencyMs.total - (result.metrics.cold ? result.metrics.latencyMs.coldLoad : 0)) / 1000,
+    post: [],
+    posters: [poster(files[0], 768), poster(files[1], 384)],
+    createdAt: new Date().toISOString().slice(0, 10),
   };
   const at = manifest.findIndex((image) => image.id === job.id);
   if (at >= 0) manifest[at] = entry;
@@ -97,7 +112,7 @@ for (const job of jobs) {
   writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2) + "\n");
 
   spentMicros += mode.priceMicros;
-  console.log(`${job.id}  ${mode.label}  ${entry.seconds}s on the GPU  ${((Date.now() - started) / 1000).toFixed(1)}s wall`);
+  console.log(`${job.id}  ${mode.label}  ${entry.gpuSeconds}s on the GPU  ${((Date.now() - started) / 1000).toFixed(1)}s wall`);
 }
 
 console.log(`\n${manifest.length} images in the manifest; this run made ${jobs.length} worth $${(spentMicros / 1e6).toFixed(4)} at list price.`);
