@@ -32,6 +32,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
+from typing import Optional
 
 from metrics import cuda_sync, peak_vram_gb, reset_peak_vram
 from pipelines import (
@@ -108,6 +109,12 @@ class FluxTensorRTBackend(_ResidentBundles):
         "max_sequence_length": 256,     # schnell; dev uses 512
         "scheduler_params": {"shift": 1.0, "use_dynamic_shifting": False},
     }
+
+    #: Internal override for media production (serverless/modal_media.py): the
+    #: initial noise, `[1, 16, H/8, W/8]` before packing, so a seed loop can travel
+    #: between two seeds' noises. An attribute rather than an argument, so
+    #: `generate` keeps the Backend protocol's signature; never set over HTTP.
+    initial_latents: Optional[object] = None
 
     def _cfg(self, bundle: _FluxBundle, key: str):
         return bundle.meta.get(key, self.DEFAULTS[key])
@@ -250,6 +257,8 @@ class FluxTensorRTBackend(_ResidentBundles):
         w = params.width // downsample
         latents = torch.randn((1, channels, h, w), generator=gen, device="cuda",
                               dtype=torch.bfloat16)
+        if self.initial_latents is not None:
+            latents = self.initial_latents.to("cuda", torch.bfloat16)
         packed = pack_latents(latents)
         seq_len = packed.shape[1]
 

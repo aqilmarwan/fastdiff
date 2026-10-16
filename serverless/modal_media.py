@@ -10,8 +10,9 @@ posters and the manifest happen there (web/scripts/media/).
   modal run serverless/modal_media.py::resolve --id hero-1 --prompt "..." --seed 20261019 \\
       --out web/.media-work
 
-  # A seed loop (18.4.2) or a concept morph (18.4.3) for a shot in shots.json
-  modal run serverless/modal_media.py::loop --shot F1 --out web/.media-work
+  # Seed loops (18.4.2) and concept morphs (18.4.3) for shots in shots.json, every
+  # candidate in its own container, all at once
+  modal run serverless/modal_media.py::loop --shots F1,F5,F9 --candidates 2 --out web/.media-work
 
 Stop the app when a batch is done; it bills while warm.
 """
@@ -25,9 +26,15 @@ import modal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # import sibling modal_app
 from modal_app import engines, serve_image  # noqa: E402 - needs the sys.path insert above
+from modal_flux_app import serve_image as flux_serve_image  # noqa: E402
 
 app = modal.App("centshot-media")
-media_image = serve_image.add_local_python_source("modal_app")
+media_image = serve_image.add_local_python_source("modal_app", "modal_flux_app")
+# FLUX runs on its own image (TRT 10.7 and torch for T5), as it does in serving.
+flux_media_image = flux_serve_image.add_local_python_source("modal_app", "modal_flux_app")
+
+#: FLUX.1-schnell, as Sharp runs it: its serving engine, four steps, no guidance.
+FLUX_VARIANT, FLUX_ENGINE = "bf16-schnell", "bf16-schnell-1024"
 
 NEGATIVE = "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated"
 
@@ -130,25 +137,56 @@ def resolve(id: str, prompt: str, seed: int, variant: str = "int8-base", mode: s
     print(f"{id}: {steps} steps + final, denoise {result['denoiseMs']} ms, vae {result['vaeMs']} ms -> {target}")
 
 
-def _noise(seed: int, width: int, height: int):
+def _noise(seed: int, width: int, height: int, channels: int = 4, dtype=None):
     """The initial latent noise a generation at this seed and size starts from,
-    exactly as the serving loop draws it."""
+    exactly as the serving loop draws it (SDXL: 4 channels in fp16; FLUX: 16 in
+    bf16)."""
     import torch
 
     gen = torch.Generator(device="cuda").manual_seed(int(seed))
-    return torch.randn((1, 4, height // 8, width // 8), generator=gen, device="cuda", dtype=torch.float16)
+    return torch.randn((1, channels, height // 8, width // 8), generator=gen, device="cuda",
+                       dtype=dtype or torch.float16)
+
+
+def _orbit(za, zb, zc, frames: int, radius: float):
+    """Initial noises for a seed loop: a small circle around seed a's noise,
+    z = sqrt(1 - r^2) z_a + r (cos t z_b + sin t z_c), over a full turn.
+
+    Seamless by construction, and every frame's noise stays unit variance (the
+    three are independent). The radius is how far the loop wanders: at 1 it is
+    the great circle through b and c, which visits unrelated images -- the
+    composition itself changes (round 1, 2026-10-17); even 0.35 reshapes an SDXL
+    scene. At 0.12 the scene holds and breathes, which is what a seed loop is
+    for (18.4.2), with the largest frame-to-frame jump about half of 0.35's.
+    """
+    import math
+
+    centre = math.sqrt(1 - radius ** 2) * za
+    for k in range(frames):
+        theta = 2 * math.pi * k / frames
+        yield centre + radius * (math.cos(theta) * zb + math.sin(theta) * zc)
+
+
+def _jpeg(image_url: str) -> bytes:
+    import base64
+    import io
+
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(base64.b64decode(image_url.split(",", 1)[1]))).convert("RGB")
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=94)
+    return buffer.getvalue()
 
 
 @app.function(image=media_image, gpu="L40S", volumes={"/engines": engines}, timeout=3600)
 def loop_frames(kind: str, prompts: list, seeds: list, variant: str = "int8-base", steps: int = 30,
                 guidance: float = 6.5, width: int = 1024, height: int = 1024, frames: int = 96,
-                per_transition: int = 24, negative_prompt: str = NEGATIVE) -> dict:
-    """Frames for a motion loop, each one a real generation on the serving engines.
+                per_transition: int = 24, negative_prompt: str = NEGATIVE, radius: float = 0.12) -> dict:
+    """Frames for an SDXL motion loop, each one a real generation on the serving engines.
 
-    - seed-loop (18.4.2): one prompt; the initial noise travels a great circle
-      between two seeds' noises, z = cos(t) z_a + sin(t) z_b over a full turn, so
-      the loop is seamless by construction and every frame's noise stays unit
-      variance.
+    - seed-loop (18.4.2): one prompt; the initial noise orbits seed 0's noise,
+      through seeds 1 and 2 (`_orbit`).
     - concept-morph (18.4.3): fixed noise; the prompt conditioning moves linearly
       from each keyframe prompt to the next and back to the first. Keys are
       rendered once; the encoder holds them.
@@ -156,13 +194,10 @@ def loop_frames(kind: str, prompts: list, seeds: list, variant: str = "int8-base
     Returns JPEG frames, the index of each key frame (morphs), and the summed
     warm GPU time: what the loop cost to make.
     """
-    import io
-    import math
-
     import torch
 
     sys.path.insert(0, "/root/inference")
-    from pipelines import Serving, TensorRTBackend, _tensor_to_image  # noqa: F401
+    from pipelines import Serving, TensorRTBackend
     from schemas import GenerationParams, Variant
 
     backend = TensorRTBackend(Path("/engines"), max_resident=1)
@@ -174,26 +209,19 @@ def loop_frames(kind: str, prompts: list, seeds: list, variant: str = "int8-base
     backend.generate(record, serving, params, quiet)  # warm: engines resident
     bundle = backend._cache[variant]
 
-    def render() -> tuple[bytes, float]:
-        out = backend.generate(record, serving, params, quiet)
-        import base64
-
-        from PIL import Image
-
-        image = Image.open(io.BytesIO(base64.b64decode(out.image_url.split(",", 1)[1]))).convert("RGB")
-        buffer = io.BytesIO()
-        image.save(buffer, format="JPEG", quality=94)
-        return buffer.getvalue(), (out.denoise_ms + out.vae_ms) / 1000.0
-
     images, keys, gpu = [], [], 0.0
+
+    def render() -> None:
+        nonlocal gpu
+        out = backend.generate(record, serving, params, quiet)
+        images.append(_jpeg(out.image_url))
+        gpu += (out.denoise_ms + out.vae_ms) / 1000.0
+
     if kind == "seed-loop":
-        za, zb = _noise(int(seeds[0]), width, height).float(), _noise(int(seeds[1]), width, height).float()
-        for k in range(frames):
-            theta = 2 * math.pi * k / frames
-            backend.initial_latents = math.cos(theta) * za + math.sin(theta) * zb
-            frame, seconds = render()
-            images.append(frame)
-            gpu += seconds
+        za, zb, zc = (_noise(int(seed), width, height).float() for seed in seeds[:3])
+        for z in _orbit(za, zb, zc, frames, radius):
+            backend.initial_latents = z
+            render()
     elif kind == "concept-morph":
         backend.initial_latents = _noise(int(seeds[0]), width, height)
         embeds = [backend._encode(bundle, prompt, negative_prompt) for prompt in prompts]
@@ -210,9 +238,7 @@ def loop_frames(kind: str, prompts: list, seeds: list, variant: str = "int8-base
                 backend.conditioning = (seq, pool)
                 if j == 0:
                     keys.append(len(images))
-                frame, seconds = render()
-                images.append(frame)
-                gpu += seconds
+                render()
     else:
         raise ValueError(f"unknown loop kind {kind!r}")
     backend.initial_latents = None
@@ -220,28 +246,89 @@ def loop_frames(kind: str, prompts: list, seeds: list, variant: str = "int8-base
     return {"frames": images, "keys": keys, "gpuSeconds": round(gpu, 3)}
 
 
-@app.local_entrypoint()
-def loop(shot: str, out: str = "web/.media-work", variant: str = "int8-base", steps: int = 30,
-         frames: int = 96) -> None:
-    """Render a loop shot from web/scripts/media/shots.json into <out>/<shot>/ for
-    web/scripts/media/loop.mts to encode."""
-    import json
+@app.function(image=flux_media_image, gpu="L40S", volumes={"/engines": engines}, timeout=3600)
+def flux_loop_frames(prompt: str, seeds: list, width: int = 1024, height: int = 1024, frames: int = 96,
+                     steps: int = 4, radius: float = 0.12) -> dict:
+    """A FLUX.1-schnell seed loop (Sharp), the same orbit as SDXL's on FLUX's
+    16-channel noise. FLUX has no negative prompt and no guidance, so
+    there is no concept-morph path here: no shot asks for one."""
+    import torch
+
+    sys.path.insert(0, "/root/inference")
+    from flux_pipelines import FluxTensorRTBackend
+    from pipelines import Serving
+    from schemas import GenerationParams, Variant
+
+    backend = FluxTensorRTBackend(Path("/engines"), max_resident=1)
+    record = Variant.model_construct(id=FLUX_VARIANT, label=FLUX_VARIANT)
+    serving = Serving(engine=FLUX_ENGINE)
+    params = GenerationParams(prompt=prompt, negative_prompt="", variant_id=FLUX_VARIANT, steps=steps,
+                              guidance=0, seed=int(seeds[0]), width=width, height=height)
+    quiet = lambda _event: None  # noqa: E731
+    backend.generate(record, serving, params, quiet)  # warm: engines resident
+
+    images, gpu = [], 0.0
+    za, zb, zc = (_noise(int(seed), width, height, 16, torch.bfloat16).float() for seed in seeds[:3])
+    for z in _orbit(za, zb, zc, frames, radius):
+        backend.initial_latents = z
+        out = backend.generate(record, serving, params, quiet)
+        images.append(_jpeg(out.image_url))
+        gpu += (out.text_encode_ms + out.denoise_ms + out.vae_ms) / 1000.0
+    backend.initial_latents = None
+    return {"frames": images, "keys": [], "gpuSeconds": round(gpu, 3)}
+
+
+def _seed(shot: str, n: int) -> int:
+    """web/scripts/media/stills.mts seedFor: crc32 of "<shot>:<n>", never 0."""
     import zlib
 
-    spec = next(s for s in json.loads(Path("web/scripts/media/shots.json").read_text())["shots"] if s["id"] == shot)
-    kind = "concept-morph" if spec.get("keys") else "seed-loop"
-    prompts = spec.get("keys") or [spec["prompt"]]
-    seeds = [zlib.crc32(f"{shot}:{n}".encode()) % 2_147_483_646 + 1 for n in range(2)]
-    result = loop_frames.remote(kind=kind, prompts=prompts, seeds=seeds, variant=variant, steps=steps,
-                                width=spec["width"], height=spec["height"], frames=frames)
-    target = Path(out) / shot / "frames"
-    target.mkdir(parents=True, exist_ok=True)
-    for index, frame in enumerate(result["frames"]):
-        (target / f"f_{index:04d}.jpg").write_bytes(frame)
-    (Path(out) / shot / "meta.json").write_text(json.dumps({
-        "id": shot, "kind": kind, "prompts": prompts, "seeds": seeds if kind == "seed-loop" else seeds[:1],
-        "negativePrompt": NEGATIVE, "variantId": variant, "mode": "fast", "steps": steps, "guidance": 6.5,
-        "width": spec["width"], "height": spec["height"], "frames": len(result["frames"]), "keys": result["keys"],
-        "gpuSeconds": result["gpuSeconds"],
-    }, indent=2))
-    print(f"{shot}: {kind}, {len(result['frames'])} frames, {result['gpuSeconds']}s of GPU -> {target}")
+    return zlib.crc32(f"{shot}:{n}".encode()) % 2_147_483_646 + 1
+
+
+@app.local_entrypoint()
+def loop(shots: str, candidates: int = 2, out: str = "web/.media-work", steps: int = 30, frames: int = 96,
+         radius: float = 0.12) -> None:
+    """Render loop shots from web/scripts/media/shots.json into
+    <out>/<shot>/c<n>/ for web/scripts/media/loop.mts to encode: every candidate
+    of every shot in its own container, all at once.
+
+    Candidate n of a seed loop orbits seed 3n through seeds 3n+1 and 3n+2;
+    candidate n of a concept morph holds seed n.
+    """
+    import json
+
+    specs = {s["id"]: s for s in json.loads(Path("web/scripts/media/shots.json").read_text())["shots"]}
+    negative = json.loads(Path("web/scripts/media/shots.json").read_text())["negativePrompt"]
+    jobs = []
+    for shot in shots.split(","):
+        spec = specs[shot]
+        sharp = spec["mode"] == "sharp"
+        kind = "concept-morph" if spec.get("keys") else "seed-loop"
+        prompts = spec.get("keys") or [spec["prompt"]]
+        for n in range(candidates):
+            seeds = [_seed(shot, 3 * n + i) for i in range(3)] if kind == "seed-loop" else [_seed(shot, n)]
+            if sharp:
+                call = flux_loop_frames.spawn(prompt=prompts[0], seeds=seeds, width=spec["width"],
+                                              height=spec["height"], frames=frames, radius=radius)
+            else:
+                call = loop_frames.spawn(kind=kind, prompts=prompts, seeds=seeds, steps=steps, width=spec["width"],
+                                         height=spec["height"], frames=frames, negative_prompt=negative,
+                                         radius=radius)
+            jobs.append((shot, n, spec, kind, prompts, seeds, sharp, call))
+
+    for shot, n, spec, kind, prompts, seeds, sharp, call in jobs:
+        result = call.get()
+        target = Path(out) / shot / f"c{n}"
+        (target / "frames").mkdir(parents=True, exist_ok=True)
+        for index, frame in enumerate(result["frames"]):
+            (target / "frames" / f"f_{index:04d}.jpg").write_bytes(frame)
+        (target / "meta.json").write_text(json.dumps({
+            "id": shot, "candidate": n, "kind": kind, "prompts": prompts, "seeds": seeds,
+            "negativePrompt": "" if sharp else negative,
+            "variantId": FLUX_VARIANT if sharp else "int8-base", "mode": spec["mode"],
+            "steps": 4 if sharp else steps, "guidance": 0 if sharp else 6.5,
+            "width": spec["width"], "height": spec["height"], "frames": len(result["frames"]), "keys": result["keys"],
+            **({"radius": radius} if kind == "seed-loop" else {}),
+            "gpuSeconds": result["gpuSeconds"],
+        }, indent=2))
+        print(f"{shot} c{n}: {kind}, {len(result['frames'])} frames, {result['gpuSeconds']}s of GPU -> {target}")

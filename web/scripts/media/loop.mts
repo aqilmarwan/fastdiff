@@ -2,8 +2,8 @@
  * Encode a seed loop or concept morph from its rendered frames
  * (docs/frontend-rebuild-prompt.md, 18.4.2, 18.4.3 and 18.12), and record it.
  *
- *   modal run serverless/modal_media.py::loop --shot F1 --out web/.media-work
- *   pnpm media:loop F1 [--category motion] [--manifest lib/media/manifest.json]
+ *   modal run serverless/modal_media.py::loop --shots F1 --candidates 2 --out web/.media-work
+ *   pnpm media:loop F1 --candidate 1 [--category motion] [--manifest lib/media/manifest.json]
  *
  * Every frame is its own generation, so the clip plays as a frame sequence at
  * 24 fps -- morph keyframes held for half a second -- and its receipt charges
@@ -34,10 +34,12 @@ const { positionals, values } = parseArgs({
     manifest: { type: "string", default: "public/m/_lab/manifest.json" },
     work: { type: "string", default: ".media-work" },
     widths: { type: "string", default: "720" },
+    /** The selected candidate: frames live in <work>/<shot>/c<n>/ (serverless/modal_media.py::loop). */
+    candidate: { type: "string", default: "0" },
   },
 });
 const id = positionals[0];
-if (!id) throw new Error("usage: loop.mts <shot> [--category motion] [--manifest ...]");
+if (!id) throw new Error("usage: loop.mts <shot> [--candidate n] [--category motion] [--manifest ...]");
 
 type Meta = {
   kind: "seed-loop" | "concept-morph";
@@ -54,7 +56,7 @@ type Meta = {
   keys: number[];
   gpuSeconds: number;
 };
-const work = join(WEB, values.work!, id);
+const work = join(WEB, values.work!, id, `c${values.candidate}`);
 const meta = JSON.parse(readFileSync(join(work, "meta.json"), "utf8")) as Meta;
 const mode = modeById(meta.mode);
 if (!mode) throw new Error(`unknown mode ${meta.mode}`);
