@@ -152,7 +152,9 @@ def smoke_quant(base_model: str = "stabilityai/stable-diffusion-xl-base-1.0") ->
     image=build_image,
     gpu="L40S",
     volumes={"/engines": engines, "/cache/hf": hf_cache},
-    timeout=10800,  # 3 h: SDXL download + capture + calibrated quantize + slow TRT build
+    # 6 h: SDXL download + capture + calibrated quantize + the TRT build, which searches
+    # kernels once per optimization profile -- four for SDXL's four shapes.
+    timeout=21600,
 )
 def build_variant(
     engine: str = "int8-base",
@@ -353,3 +355,61 @@ def previews_report(engine: str = "int8-base", out: str = "previews-out") -> Non
     sheet.save(target / f"{engine}-previews.png")
     (target / f"{engine}-previews.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
+
+
+@app.function(image=gate_image, gpu="L40S", volumes={"/engines": engines}, timeout=1800)
+def measure_upscale(image_png: bytes, prompt: str, engine: str = "int8-base",
+                    strengths: str = "0.25,0.3,0.35", seed: int = 7) -> dict:
+    """What Upscale 2x costs and looks like at a few strengths (decision 23).
+
+    Runs the serving code's upscale on one real image, warm, and returns each
+    result as PNG with its timing and UNet calls -- the numbers its price comes
+    from, and the pictures its strength is chosen by.
+    """
+    import base64
+
+    sys.path.insert(0, "/root/inference")
+    from pipelines import Serving, TensorRTBackend
+    from schemas import UpscaleParams, Variant
+
+    backend = TensorRTBackend(Path("/engines"), max_resident=1)
+    variant = Variant.model_construct(id=engine, label=engine)
+    data_url = "data:image/png;base64," + base64.b64encode(image_png).decode()
+    results = {}
+    for index, strength in enumerate(float(s) for s in strengths.split(",")):
+        params = UpscaleParams(image=data_url, prompt=prompt, variant_id=engine, seed=seed, strength=strength)
+        if index == 0:
+            backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)  # warm
+        out = backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)
+        results[str(strength)] = {
+            "png": base64.b64decode(out["image_url"].split(",", 1)[1]),
+            **{k: v for k, v in out.items() if k != "image_url"},
+        }
+        print(strength, {k: v for k, v in out.items() if k != "image_url"}, flush=True)
+    return results
+
+
+@app.local_entrypoint()
+def upscale_report(image: str, prompt: str, out: str = "upscale-out", engine: str = "int8-base") -> None:
+    """Run measure_upscale on a local PNG; write each result and a crop sheet."""
+    import io
+    import json
+    import pathlib
+
+    from PIL import Image
+
+    results = measure_upscale.remote(image_png=pathlib.Path(image).read_bytes(), prompt=prompt, engine=engine)
+    target = pathlib.Path(out)
+    target.mkdir(parents=True, exist_ok=True)
+    source = Image.open(image).convert("RGB")
+    crops = [source.resize((source.width * 2, source.height * 2), Image.LANCZOS)]
+    for strength, result in results.items():
+        (target / f"upscale-{strength}.png").write_bytes(result.pop("png"))
+        crops.append(Image.open(target / f"upscale-{strength}.png").convert("RGB"))
+    box = (crops[0].width // 2 - 256, crops[0].height // 3 - 256, crops[0].width // 2 + 256, crops[0].height // 3 + 256)
+    sheet = Image.new("RGB", (512 * len(crops), 512))
+    for index, image_ in enumerate(crops):
+        sheet.paste(image_.crop(box), (512 * index, 0))
+    sheet.save(target / "crops.png")
+    (target / "report.json").write_text(json.dumps(results, indent=2))
+    print(json.dumps(results, indent=2))
