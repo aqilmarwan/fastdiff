@@ -3,6 +3,7 @@
 import { Check } from "lucide-react";
 import { useState } from "react";
 
+import { Counter } from "@/components/media";
 import { FOCUS_RING, LinkButton, Price } from "@/components/ui";
 import {
   ANNUAL_DISCOUNT,
@@ -31,7 +32,33 @@ const QUEUE: Record<QueuePriority, string> = {
  * Until payments are switched on (lib/billing/stripe.ts), the buy buttons say so
  * and point at the free studio instead of a checkout that does not exist.
  */
-export function PlanCards({ paymentsEnabled }: { paymentsEnabled: boolean }) {
+/** How many images one square of a plan's wall stands for. */
+const PER_SQUARE = 250;
+
+/**
+ * What a plan buys, as a quantity you can see (docs/frontend-rebuild-prompt.md,
+ * 8.6): one square per 250 images, each coloured by a real output's swatch
+ * (MediaItem.swatch) -- the outputs' colours without loading the outputs.
+ */
+function PlanWall({ images, swatches }: { images: number; swatches: string[] }) {
+  if (swatches.length === 0) return null;
+  const squares = Math.ceil(images / PER_SQUARE);
+  return (
+    <figure className="mt-6">
+      {/* One height for every plan, filled from the bottom, so the lists below
+          line up across the cards; it fits the largest plan's wall even at the
+          narrowest card. */}
+      <div aria-hidden className="flex h-16 flex-wrap content-end gap-0.5 overflow-hidden">
+        {Array.from({ length: squares }, (_, i) => (
+          <span key={i} className="size-1.5" style={{ backgroundColor: swatches[(i * 7) % swatches.length] }} />
+        ))}
+      </div>
+      <figcaption className="mt-2 text-xs text-faint">Each square is {PER_SQUARE} images.</figcaption>
+    </figure>
+  );
+}
+
+export function PlanCards({ paymentsEnabled, swatches = [] }: { paymentsEnabled: boolean; swatches?: string[] }) {
   const [annual, setAnnual] = useState(true);
   const fast = modeById(DEFAULT_MODE)!;
 
@@ -87,10 +114,12 @@ export function PlanCards({ paymentsEnabled }: { paymentsEnabled: boolean }) {
                 {annual ? `$${yearly} billed yearly, instead of $${plan.monthlyUsd * 12}` : "Billed monthly, cancel anytime"}
               </p>
 
+              <PlanWall images={images} swatches={swatches} />
+
               <ul className="mt-6 space-y-2.5 text-sm">
                 {[
                   <>
-                    <span className="tabular-nums">{images.toLocaleString("en-US")}</span> {fast.label} images every month
+                    <Counter value={images} format="integer" /> {fast.label} images every month
                   </>,
                   <>
                     <Price usd={microsToUsd(effectivePriceMicros(plan, fast))} /> an image, against{" "}

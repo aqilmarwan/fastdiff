@@ -71,6 +71,8 @@ export type MediaItem = {
   /** Clips only, AV1 renditions before H.264. */
   videos?: Rendition[];
   depthMap?: Rendition;
+  /** The image's most vivid colour (#rrggbb), for places that show many outputs small (pricing). */
+  swatch?: string;
   /**
    * Resolve clips only: stills of the generation at evenly spaced real steps,
    * first (pure noise) to last (the image), for the scroll story's filmstrip.
