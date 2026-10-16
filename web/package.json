@@ -28,6 +28,7 @@
     "@vercel/analytics": "^2.0.1",
     "drizzle-orm": "0.45.2",
     "lucide-react": "^1.22.0",
+    "motion": "14.3.0",
     "next": "16.2.9",
     "next-auth": "5.0.0-beta.32",
     "pg": "8.16.3",

@@ -248,3 +248,37 @@ describe("colour utilities name a real token", () => {
     expect([...new Set(unknown)], `${file} names colours the theme does not declare`).toEqual([]);
   });
 });
+
+describe("motion has one scale", () => {
+  // Spec: docs/frontend-rebuild-prompt.md, 17.2. The CSS tokens and lib/motion.ts
+  // are two spellings of one scale; a value changed in one and not the other is
+  // a transition that no longer matches its neighbours.
+  const css = read("app/globals.css");
+  const token = (name: string) => css.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim();
+
+  it("lib/motion.ts mirrors every duration, ease and stagger token", async () => {
+    const motion = await import("@/lib/motion");
+    for (const [name, seconds] of Object.entries(motion.duration)) {
+      expect(token(`duration-${name}`), `--duration-${name}`).toBe(`${Math.round(seconds * 1000)}ms`);
+    }
+    for (const [name, points] of Object.entries(motion.ease)) {
+      expect(token(`ease-${name}`), `--ease-${name}`).toBe(`cubic-bezier(${points.join(", ")})`);
+    }
+    expect(token("stagger-grid")).toBe(`${Math.round(motion.stagger.grid * 1000)}ms`);
+    expect(token("stagger-list")).toBe(`${Math.round(motion.stagger.list * 1000)}ms`);
+  });
+
+  // A component names the kind of moment (duration-(--duration-fast)), never a
+  // number. Tailwind's numeric durations, arbitrary values, and numbers handed
+  // to Motion all bypass the scale.
+  const timed = SOURCES.filter((file) => file !== "lib/motion.ts" && !file.includes("%5Fbrand") && !file.startsWith("lib/brand-lab"));
+  it.each(timed)("%s takes its timing from the scale", (file) => {
+    const code = stripComments(read(file));
+    const literals = [
+      ...code.matchAll(/(?<![\w-])(?:[a-z0-9-]+:)*(?:duration|delay)-(?:\d+|\[[^\]]+\])/g),
+      ...code.matchAll(/(?<![\w-])(?:[a-z0-9-]+:)*ease-\[[^\]]+\]/g),
+      ...code.matchAll(/\b(?:duration|stiffness|damping):\s*\d/g),
+    ].map((m) => m[0]);
+    expect(literals, `${file} uses literal timing`).toEqual([]);
+  });
+});

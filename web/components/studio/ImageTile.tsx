@@ -52,7 +52,7 @@ export function ImageTile({
           src={job.imageUrl}
           alt=""
           // Mounts once, when the job succeeds: the image resolves out of the render.
-          className="size-full animate-resolve object-cover transition duration-300 group-hover:scale-[1.02]"
+          className="size-full animate-resolve object-cover transition duration-(--duration-slow) ease-editorial group-hover:scale-[1.02]"
         />
         <span className="absolute bottom-2 left-2 animate-pop [animation-delay:450ms]">
           {job.priceMicros > 0 ? (

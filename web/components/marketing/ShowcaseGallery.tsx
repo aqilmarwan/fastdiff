@@ -58,7 +58,7 @@ export function ShowcaseGallery({ categories }: { categories: Category[] }) {
                   width={384}
                   height={384}
                   sizes="(min-width: 1024px) 18rem, (min-width: 768px) 30vw, 45vw"
-                  className="size-full object-cover transition duration-500 group-hover:scale-[1.04]"
+                  className="size-full object-cover transition duration-(--duration-slow) ease-editorial group-hover:scale-[1.04]"
                 />
                 <span className="absolute bottom-2 left-2">
                   <PriceTag usd={microsToUsd(image.priceMicros)} />

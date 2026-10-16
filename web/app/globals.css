@@ -91,9 +91,25 @@
   --radius-3xl: 0px;
   --radius-4xl: 0px;
 
-  /* Motion. One curve with confidence: fast out of the gate, settling gently.
-     Durations stay Tailwind's scale. */
+  /* Motion. One curve with confidence (editorial: fast out of the gate,
+     settling gently), one for things on the stage (cinema: in and out), one
+     for leaving. Durations are a named scale, not Tailwind's numbers, so a
+     component says what kind of moment it is: duration-(--duration-fast).
+     lib/motion.ts mirrors every value for the Motion library, and a test
+     keeps the two in step. Spec: docs/frontend-rebuild-prompt.md, 17.2. */
   --ease-editorial: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-cinema: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  --duration-instant: 90ms; /* press feedback, toggles */
+  --duration-fast: 160ms; /* hover, chips, tooltips */
+  --duration-base: 240ms; /* UI entrances, panels */
+  --duration-slow: 420ms; /* section entrances, receipt print */
+  --duration-cinematic: 900ms; /* media reveals, stage changes */
+  --duration-epic: 1600ms; /* crossfades between hero shots */
+
+  --stagger-grid: 45ms;
+  --stagger-list: 80ms;
 
   /* The signature moments, one each, used wherever they happen: a receipt
      printing, an image resolving out of the render, a price tag landing.

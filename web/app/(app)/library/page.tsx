@@ -73,7 +73,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
                       decoding="async"
                       width={384}
                       height={384}
-                      className="size-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                      className="size-full object-cover transition duration-(--duration-slow) ease-editorial group-hover:scale-[1.03]"
                     />
                   ) : (
                     <span className="grid size-full place-items-center p-3 text-center text-xs text-muted">
