@@ -19,7 +19,8 @@
     "showcase:render": "tsx scripts/showcase/render.mts",
     "showcase:candidates": "tsx scripts/showcase/candidates.mts",
     "media:resolve": "tsx scripts/media/resolve.mts",
-    "media:shot-list": "tsx scripts/media/shot-list.mts"
+    "media:shot-list": "tsx scripts/media/shot-list.mts",
+    "media:stills": "tsx scripts/media/stills.mts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "1.11.3",
