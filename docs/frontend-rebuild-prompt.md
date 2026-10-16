@@ -102,7 +102,7 @@ These were decided with the founder. Do not re-litigate them. Build on them.
 | 18 | **Motion media comes from our own image models** (2026-10-16) | No video model in this pass. Motion is made from SDXL and FLUX.1-schnell outputs: real denoise-step captures ("Resolve" clips), latent morph loops and depth-parallax camera moves (section 18.4). A sellable video model stays P3+. |
 | 19 | **Signature moment: noise to image, receipt prints** | A full-bleed wide shot resolves from pure noise through the engine's real denoise steps at real speed. A timer and price accrue as it forms, and the receipt prints when it lands. The studio repeats it live (decision 22). Spec in section 17.4. |
 | 20 | **FLUX.1-schnell goes on sale** as a fourth mode | Working name "Sharp" **[ASK: name and price, section 16]**. The showcase uses it for what SDXL can't do: legible short text, hands, skin. |
-| 21 | **Wide and vertical engine profiles** | Build 21:9 (1536x640), 16:9 (1344x768) and 9:16 (768x1344) for SDXL INT8, SDXL fp16 and FLUX bf16. They are real product aspect ratios, gated like any engine, so wide showcase stills stay reproducible through `/v1`. |
+| 21 | **Wide and vertical engine profiles** | Build 21:9 (1536x640), 16:9 (1344x768) and 9:16 (768x1344) for SDXL INT8 and SDXL fp16. They are real product aspect ratios, gated like any engine, so wide showcase stills stay reproducible through `/v1`. One dynamic SDXL engine serves every shape. **FLUX stays square** (decided 2026-10-16): its engines are pinned to one resolution each (24 GB per shape), so serving more shapes means a cold load whenever Sharp changes shape. |
 | 22 | **Live denoise previews in the studio** | The backend streams small real previews (TAESD) during generation. Never a fake progress animation. |
 | 23 | **Upscale is our own product feature** | SDXL tiled img2img at 2x, low denoise strength, priced and receipted. Hero media uses it, and its receipt shows both steps' costs. Pulls the planned P3 upscale forward. |
 | 24 | **Art direction: range, unified by grade** | Wide subject range under one house light-and-colour language, "the Centshot grade" (section 18.2) |
@@ -534,7 +534,7 @@ List these in a `docs/brand/backend-dependencies.md` tracker and coordinate rath
 | Dependency | Needed for | Phase |
 |---|---|---|
 | Object storage plus CDN: **Cloudflare R2 at media.centshot.ai** (decided 2026-10-16) | Media pass first, then user images, explore, sharing | M0 |
-| Wide and vertical engine profiles (SDXL INT8 and fp16, FLUX bf16), each through the adherence gate | Aspect ratios, cinematic media | M1 |
+| Wide and vertical engine profiles (SDXL INT8 and fp16), each through the adherence gate. FLUX stays 1024x1024 (decision 21). | Aspect ratios, cinematic media | M1 |
 | FLUX.1-schnell on sale (mode, pricing, dispatch to the FLUX app) | Sharp mode, typography media | M1 |
 | Step previews (TAESD for SDXL, TAEF1 for FLUX) streamed as events | Live studio, live home generation | M1 |
 | VAE encoder engine plus tiled img2img (Upscale 2x) | Upscale feature, hero media | M1 |
@@ -581,7 +581,7 @@ Sections 17 and 18 are the spec. Work through M0 to M5 in order. Infrastructure 
   - The media components (`MotionMedia`, `Resolve`, `NoiseReveal`, `Parallax`, `CompareSlider`, `Feed`, `ScrollStory`), with a showcase route that renders every component in every state, including reduced motion, Save-Data and poster-only.
   - Move the existing showcase out of git into R2.
 - **M1, backend:**
-  - Wide and vertical profiles for SDXL INT8, SDXL fp16 and FLUX bf16, gated.
+  - Wide and vertical profiles for SDXL INT8 and SDXL fp16, gated (FLUX stays square, decision 21).
   - FLUX.1-schnell on sale.
   - Step previews streaming.
   - VAE encoder and Upscale 2x.
@@ -928,11 +928,11 @@ Pick the seed from 4 Fast candidates, then render that seed in Draft and Max. Sh
 - **C1 Matcha**: "a glass of iced matcha latte on a pale stone counter, soft morning light, condensation on the glass, one mint green straw, minimal food photography, deep black shadows"
 - **C2 Chef**: "a fictional chef plating a dessert in a dark restaurant kitchen, warm rim light, a cobalt enamel plate, tweezers placing a mint leaf, shallow depth of field, cinematic food photography"
 
-#### D. Typography (FLUX Sharp only; 1:1, and 9:16 where noted; 3 candidates; letter-perfect or rejected)
+#### D. Typography (FLUX Sharp only; 1:1, since FLUX serves square only; 3 candidates; letter-perfect or rejected)
 
-- **D1 Poster** (1:1 and 9:16): "A minimalist concert poster on a matte black background. Large bold condensed sans-serif capitals in the upper third read "LATE SHOW" in electric cobalt blue. Below, a single glowing mint green neon ring floats over a dark stage with faint haze. Small white capitals at the bottom read "FRIDAY 11PM". Clean grid layout, generous margins, high contrast, subtle print texture, professional graphic design."
+- **D1 Poster** (1:1): "A minimalist concert poster on a matte black background. Large bold condensed sans-serif capitals in the upper third read "LATE SHOW" in electric cobalt blue. Below, a single glowing mint green neon ring floats over a dark stage with faint haze. Small white capitals at the bottom read "FRIDAY 11PM". Clean grid layout, generous margins, high contrast, subtle print texture, professional graphic design."
 - **D2 Storefront** (1:1): "A narrow coffee shop storefront at night in the rain, photographed straight on with a 35mm lens. A hand-painted sign above the door reads "SMALL BATCH" in cream serif letters. Warm light spills from the window onto wet cobblestones, and a single cobalt blue bicycle leans against the brick wall. Cinematic grade with deep, true blacks; fine 35mm film grain."
-- **D3 Can** (1:1 and 9:16): "Studio product photograph of a matte black aluminium can standing on wet black stone. The label reads "STILL WILD" in clean white sans-serif capitals above a thin mint green stripe. Cold droplets bead on the metal and a sharp cobalt rim light outlines the can against a pure black background. Advertising photography, crisp, high detail, shallow depth of field."
+- **D3 Can** (1:1): "Studio product photograph of a matte black aluminium can standing on wet black stone. The label reads "STILL WILD" in clean white sans-serif capitals above a thin mint green stripe. Cold droplets bead on the metal and a sharp cobalt rim light outlines the can against a pure black background. Advertising photography, crisp, high detail, shallow depth of field."
 - **D4 Thumbnail** (1:1): "A video thumbnail composition. On the right, a fictional young creator with an astonished expression holds up a small glowing cobalt cube in one hand. On the left, huge bold white sans-serif capitals read "IT WORKED". Dark charcoal background with a soft cobalt glow, strong rim light on the person, high contrast, crisp, colours limited to blue, white and black."
 
 #### E. Living feed additions (mixed aspect, 4 candidates; SDXL Fast unless marked)
@@ -942,13 +942,13 @@ Twelve new stills break the square grid. The 142 existing squares remain the bul
 - **E1** (9:16) "a fictional skateboarder mid ollie against a cobalt blue painted wall, harsh noon sun, long hard shadow, low angle, motion frozen, streetwear lookbook photography, minimal, deep shadows"
 - **E2** (9:16) "a tall glass of sparkling yuzu soda on a black bar top, rising bubbles, a single mint green garnish, backlit, dark moody drink photography, deep black shadows"
 - **E3** (9:16) "a fictional ballet dancer in a white leotard leaping across an empty concrete studio, a single shaft of cool blue light, dust in the air, motion, editorial photography, deep black shadows, 35mm film grain"
-- **E4** (9:16, **FLUX Sharp**, 3 candidates) "Vertical street photograph of a fictional woman in a long cream coat standing perfectly still in the middle of a crowded Shibuya crosswalk at dusk, while the crowd blurs around her in motion. Neon signs glow cobalt and white above the street. Shot on 35mm with a slow shutter, shallow depth of field, natural skin texture. Cinematic grade with deep, true blacks; fine 35mm film grain."
+- **E4** (1:1, **FLUX Sharp**, 3 candidates; square since FLUX serves square only) "Square street photograph of a fictional woman in a long cream coat standing perfectly still in the middle of a crowded Shibuya crosswalk at dusk, while the crowd blurs around her in motion. Neon signs glow cobalt and white above the street. Shot on 35mm with a slow shutter, shallow depth of field, natural skin texture. Cinematic grade with deep, true blacks; fine 35mm film grain."
 - **E5** (9:16) "a single cobalt blue ceramic vase with dried pampas grass on a black plinth, hard side light, a long shadow across a textured plaster wall, minimal interior product photography"
 - **E6** (9:16) "a red fox sitting in fresh snow at night under a single streetlamp, falling snowflakes caught in cool blue light, telephoto, wildlife photography, deep black shadows"
 - **E7** (16:9) "aerial view of a lone road winding through black volcanic hills in Iceland, a single mint green camper van on the road, low cloud, moody drone photography, deep black shadows"
 - **E8** (16:9) "a minimalist home office at night, a large monitor glowing with soft cobalt light, rain on the window, plants, a warm desk lamp, cinematic interior photography, deep shadows, 35mm film grain"
 - **E9** (16:9) "a fictional barista pouring latte art in a dark cafe, close on the hands and the cup, warm tungsten light, a cobalt enamel milk jug, shallow depth of field, cinematic photography"
-- **E10** (16:9, **FLUX Sharp**, 3 candidates) "Cinematic wide shot of a vintage roadside diner at night on an empty desert highway. Its neon sign spells "OPEN" in mint green, and a single cobalt blue pickup truck is parked outside. A starry sky above, a long-exposure light trail along the road. Cinematic grade with deep, true blacks; fine 35mm film grain."
+- **E10** (1:1, **FLUX Sharp**, 3 candidates; square since FLUX serves square only) "Cinematic square shot of a vintage roadside diner at night on an empty desert highway. Its neon sign spells "OPEN" in mint green, and a single cobalt blue pickup truck is parked outside. A starry sky above, a long-exposure light trail along the road. Cinematic grade with deep, true blacks; fine 35mm film grain."
 - **E11** (16:9) "a humpback whale breaching at blue hour, spray frozen in the air, dark ocean, a single distant boat, telephoto wildlife photography, deep black shadows"
 - **E12** (16:9) "overhead shot of a sushi platter on a black slate board, a cobalt ceramic soy dish, chopsticks, minimal composition, high contrast food photography, deep black shadows"
 
@@ -977,7 +977,7 @@ C1's select, plus `product-001` and `photoreal-024` from the existing showcase, 
 
 #### K. Social and OG
 
-- **Social:** 9:16 at 1080x1920 and 1:1 at 1080x1080, H.264, 6 to 8 seconds: three Resolve cuts (A selects), two morph loops (F5, F6) and one typography reveal (D1).
+- **Social:** 9:16 at 1080x1920 and 1:1 at 1080x1080, H.264, 6 to 8 seconds: three Resolve cuts (A selects, 9:16), two morph loops (F5, F6) and one typography reveal (D1, square, letterboxed for 9:16).
   - Each has the receipt and the Centshot wordmark burned in as an end card, with platform UI safe areas respected (top 12%, bottom 20%).
   - Overlays are SVG rendered with sharp; no stock fonts beyond the brand fonts.
 - **OG:** one `next/og` card per page (home, pricing, models, each model page) built from stills, with the receipt chip.
