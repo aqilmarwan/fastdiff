@@ -12,7 +12,9 @@ import { savingForImage } from "@/lib/pricing/compare";
 import type { ModeCard } from "@/lib/studio/modes";
 
 import { CopyAsCode } from "./CopyAsCode";
+import { Resolve } from "@/components/media";
 import { ASPECTS, type AspectId } from "@/lib/aspects";
+import type { MediaItem } from "@/lib/media";
 
 import { ImageTile } from "./ImageTile";
 import { useStudio, isSettled, type Batch, type Job } from "./useStudio";
@@ -40,11 +42,15 @@ export function Studio({
   modes,
   initialPrompt = "",
   autoGenerate = false,
+  showcase = [],
 }: {
   modes: ModeCard[];
   initialPrompt?: string;
   autoGenerate?: boolean;
+  /** Resolve clips for the empty state (section 18.5 H); none until rendered. */
+  showcase?: MediaItem[];
 }) {
+  const [reel, setReel] = useState(0);
   const { wallet } = useWallet();
   const { batches, generate, submitting, blocker, dismissBlocker } = useStudio();
 
@@ -273,6 +279,19 @@ export function Studio({
 
           {batches.length === 0 && !outOfFree ? (
             <div className="mx-auto max-w-2xl py-16 text-center">
+              {showcase.length > 0 ? (
+                // Section 8.2: a real generation resolving at real speed, its
+                // receipt printing -- what pressing Generate does, before you do.
+                <div className="mx-auto mb-10 max-w-sm">
+                  <Resolve
+                    key={showcase[reel % showcase.length].id}
+                    item={showcase[reel % showcase.length]}
+                    sizes="24rem"
+                    modeLabel={modeById(showcase[reel % showcase.length].mode)?.label ?? ""}
+                    onCycleEnd={showcase.length > 1 ? () => setReel((n) => n + 1) : undefined}
+                  />
+                </div>
+              ) : null}
               <h1 className="display text-5xl sm:text-6xl">What will you make?</h1>
               <p className="mt-4 text-muted">
                 Describe it below. Every image shows what it cost{visitor ? ", and your first batch is free" : ""}.

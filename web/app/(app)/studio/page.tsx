@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { Studio } from "@/components/studio/Studio";
 import { fetchVariants } from "@/lib/api/inference";
 import { BRAND } from "@/lib/brand";
+import { allMedia } from "@/lib/media";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -26,5 +27,13 @@ export default async function StudioPage({
   const sizes = new Map(
     (await fetchVariants().catch(() => [])).map((variant) => [variant.id, variant.sizes ?? [[1024, 1024]]]),
   );
-  return <Studio modes={modeCards(sizes)} initialPrompt={prompt?.slice(0, 2000) ?? ""} autoGenerate={go === "1"} />;
+  const showcase = allMedia().filter((item) => item.category === "studio" && item.kind === "resolve");
+  return (
+    <Studio
+      modes={modeCards(sizes)}
+      initialPrompt={prompt?.slice(0, 2000) ?? ""}
+      autoGenerate={go === "1"}
+      showcase={showcase}
+    />
+  );
 }
