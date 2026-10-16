@@ -66,6 +66,11 @@ build_image = (
     .add_local_python_source("modal_app")
 )
 
+# Upscale's super-resolution engine is exported from the vendored network in
+# inference/esrgan.py, with the build image's onnx and TensorRT (10.3, as serving).
+sr_build_image = build_image.add_local_dir("inference", "/root/inference",
+                                           ignore=["engines", "loras", "**/__pycache__"])
+
 # The adherence gate runs in the SERVING image, not the build image: it judges a
 # bundle by what customers would get, so it must load it with serving's TensorRT,
 # torch and transformers. (Run in the build image's pinned transformers 4.44, it
@@ -357,61 +362,178 @@ def previews_report(engine: str = "int8-base", out: str = "previews-out") -> Non
     print(json.dumps(report, indent=2))
 
 
-@app.function(image=gate_image, gpu="L40S", volumes={"/engines": engines}, timeout=1800)
-def measure_upscale(image_png: bytes, prompt: str, engine: str = "int8-base",
-                    strengths: str = "0.25,0.3,0.35", seed: int = 7, guidance: float = 6.5) -> dict:
-    """What Upscale 2x costs and looks like at a few strengths (decision 23).
+@app.function(image=sr_build_image, gpu="L40S", volumes={"/engines": engines}, timeout=3600)
+def build_upscaler(promote: bool = False) -> None:
+    """Upscale's super-resolution engine: Real-ESRGAN x2plus (inference/esrgan.py)
+    as an fp16 TensorRT engine, staged in /engines/.realesrgan-x2.incoming.
 
-    Runs the serving code's upscale on one real image, warm, and returns each
-    result as PNG with its timing and UNet calls -- the numbers its price comes
-    from, and the pictures its strength is chosen by.
+    One dynamic profile, 64 to 1536 px a side, so any image Upscale accepts runs
+    through it; opt is the 1024 square. Staged, not promoted: upscale_report
+    judges it first, and promote_bundle swaps it in.
+        modal run serverless/modal_build.py::build_upscaler
+    """
+    import json
+    import shutil
+    import urllib.request
+
+    import torch
+
+    sys.path.insert(0, "/root/inference")
+    sys.path.insert(0, "/root/pipelines")
+    import esrgan
+    from build_engines import _build_engine
+
+    weights = Path("/tmp/RealESRGAN_x2plus.pth")
+    urllib.request.urlretrieve(esrgan.WEIGHTS_URL, weights)
+    model = esrgan.build_model().eval().cuda()
+    esrgan.load_weights(model, weights)  # refuses anything but the pinned file
+
+    onnx_dir = Path("/tmp/onnx-sr")
+    onnx_dir.mkdir(parents=True, exist_ok=True)
+    onnx_path = onnx_dir / "sr.onnx"
+    with torch.inference_mode():
+        torch.onnx.export(
+            model, (torch.rand(1, 3, 1024, 1024, device="cuda"),), str(onnx_path),
+            input_names=["image"], output_names=["upscaled"],
+            dynamic_axes={"image": {2: "height", 3: "width"}, "upscaled": {2: "height2", 3: "width2"}},
+            opset_version=17,
+            dynamo=False,  # the TorchScript exporter, as every other export here; dynamo needs onnxscript
+        )
+
+    staging = Path("/engines") / staged_name(esrgan.BUNDLE)
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    _build_engine(onnx_path, staging / "sr.plan", "fp16",
+                  profiles={"image": ((1, 3, 64, 64), (1, 3, 1024, 1024), (1, 3, 1536, 1536))})
+    (staging / "metadata.json").write_text(json.dumps({
+        "engine": esrgan.BUNDLE, "model": "RealESRGAN_x2plus", "scale": esrgan.SCALE, "precision": "fp16",
+        "weights": esrgan.WEIGHTS_URL, "sha256": esrgan.WEIGHTS_SHA256, "licence": "BSD-3-Clause",
+    }, indent=2))
+    engines.commit()
+    print(f"[build] staged {esrgan.BUNDLE} at {staging}", flush=True)
+    if promote:
+        _promote(esrgan.BUNDLE)
+
+
+@app.function(image=gate_image, volumes={"/engines": engines}, timeout=600)
+def promote_bundle(engine: str) -> None:
+    """Swap a staged bundle in once it has been judged:
+        modal run serverless/modal_build.py::promote_bundle --engine realesrgan-x2
+    """
+    engines.reload()
+    _promote(engine)
+
+
+@app.function(image=gate_image, gpu="L40S", volumes={"/engines": engines}, timeout=3600)
+def measure_upscale(images: list, engine: str = "int8-base", strengths: str = "0,0.15,0.25", seed: int = 7,
+                    guidance: float = 6.5, staged: bool = True) -> list:
+    """What Upscale 2x costs and looks like (decision 23), on real images.
+
+    `images` is a list of {"id", "png", "prompt"}. Each runs through the serving
+    code's upscale, warm, at every strength (0 is super-resolution alone), and
+    comes back as PNG with its timing and UNet calls: the numbers the price comes
+    from, and the pictures the strength is chosen by. `staged` judges the staged
+    super-resolution engine rather than the live one.
     """
     import base64
 
     sys.path.insert(0, "/root/inference")
+    import esrgan
     from pipelines import Serving, TensorRTBackend
     from schemas import UpscaleParams, Variant
+    from trt_runtime import TRTEngine
 
+    engines.reload()
     backend = TensorRTBackend(Path("/engines"), max_resident=1)
+    if staged:
+        backend._sr = TRTEngine(Path("/engines") / staged_name(esrgan.BUNDLE) / "sr.plan")
     variant = Variant.model_construct(id=engine, label=engine)
-    data_url = "data:image/png;base64," + base64.b64encode(image_png).decode()
-    results = {}
-    for index, strength in enumerate(float(s) for s in strengths.split(",")):
-        params = UpscaleParams(image=data_url, prompt=prompt, variant_id=engine, seed=seed, strength=strength,
-                               guidance=guidance)
-        if index == 0:
-            backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)  # warm
-        out = backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)
-        results[str(strength)] = {
-            "png": base64.b64decode(out["image_url"].split(",", 1)[1]),
-            **{k: v for k, v in out.items() if k != "image_url"},
-        }
-        print(strength, {k: v for k, v in out.items() if k != "image_url"}, flush=True)
+    results, warmed = [], False
+    for item in images:
+        data_url = "data:image/png;base64," + base64.b64encode(item["png"]).decode()
+        for strength in (float(s) for s in strengths.split(",")):
+            params = UpscaleParams(image=data_url, prompt=item["prompt"], variant_id=engine, seed=seed,
+                                   strength=strength, guidance=guidance)
+            if not warmed:
+                backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)
+                warmed = True
+            out = backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)
+            stats = {k: v for k, v in out.items() if k != "image_url"}
+            results.append({"id": item["id"], "strength": strength, **stats,
+                            "png": base64.b64decode(out["image_url"].split(",", 1)[1])})
+            print(item["id"], strength, stats, flush=True)
     return results
 
 
+def _sharpness(image) -> float:
+    """Mean absolute Laplacian of the luminance: fine detail, the thing an upscale adds."""
+    import numpy
+    from PIL import ImageFilter
+
+    edges = image.convert("L").filter(ImageFilter.Kernel((3, 3), (0, 1, 0, 1, -4, 1, 0, 1, 0), 1, 128))
+    return float(numpy.abs(numpy.asarray(edges, dtype=numpy.float64) - 128).mean())
+
+
+def _fidelity(source, upscaled) -> float:
+    """PSNR between the source and the upscale taken back down to the source's
+    size. An upscale may add detail; it may not move, add or recolour anything
+    the source shows, and that shows here as a low number."""
+    import numpy
+    from PIL import Image
+
+    down = upscaled.resize(source.size, Image.BOX)
+    a = numpy.asarray(source, dtype=numpy.float64)
+    b = numpy.asarray(down, dtype=numpy.float64)
+    return float(10 * numpy.log10(255 ** 2 / max(((a - b) ** 2).mean(), 1e-9)))
+
+
 @app.local_entrypoint()
-def upscale_report(image: str, prompt: str, out: str = "upscale-out", engine: str = "int8-base",
-                   strengths: str = "0.25,0.3,0.35", guidance: float = 6.5) -> None:
-    """Run measure_upscale on a local PNG; write each result and a crop sheet."""
+def upscale_report(images: str, out: str = "upscale-out", engine: str = "int8-base",
+                   strengths: str = "0,0.15,0.25", guidance: float = 6.5, staged: bool = True) -> None:
+    """Judge Upscale on real renders: comma-separated PNGs, each with the .json
+    web/scripts/media/stills.mts writes beside it (for its prompt).
+
+    Writes every result, report.json (timing, UNet calls, sharpness and fidelity
+    per image and strength, against Lanczos) and one crop sheet per image:
+    Lanczos, then each strength, at the same 512 px crop of the 2x image.
+        modal run serverless/modal_build.py::upscale_report --images a.png,b.png --out upscale-gate
+    """
     import json
     import pathlib
 
     from PIL import Image
 
-    results = measure_upscale.remote(image_png=pathlib.Path(image).read_bytes(), prompt=prompt, engine=engine,
-                                     strengths=strengths, guidance=guidance)
+    items = []
+    for path in images.split(","):
+        png = pathlib.Path(path)
+        meta = json.loads(png.with_suffix(".json").read_text())
+        items.append({"id": f"{meta['shot']}-{meta['seed']}", "png": png.read_bytes(), "prompt": meta["prompt"],
+                      "path": str(png)})
+    results = measure_upscale.remote(images=[{k: v for k, v in item.items() if k != "path"} for item in items],
+                                     engine=engine, strengths=strengths, guidance=guidance, staged=staged)
     target = pathlib.Path(out)
     target.mkdir(parents=True, exist_ok=True)
-    source = Image.open(image).convert("RGB")
-    crops = [source.resize((source.width * 2, source.height * 2), Image.LANCZOS)]
-    for strength, result in results.items():
-        (target / f"upscale-{strength}.png").write_bytes(result.pop("png"))
-        crops.append(Image.open(target / f"upscale-{strength}.png").convert("RGB"))
-    box = (crops[0].width // 2 - 256, crops[0].height // 3 - 256, crops[0].width // 2 + 256, crops[0].height // 3 + 256)
-    sheet = Image.new("RGB", (512 * len(crops), 512))
-    for index, image_ in enumerate(crops):
-        sheet.paste(image_.crop(box), (512 * index, 0))
-    sheet.save(target / "crops.png")
-    (target / "report.json").write_text(json.dumps(results, indent=2))
-    print(json.dumps(results, indent=2))
+    report = []
+    for item in items:
+        source = Image.open(item["path"]).convert("RGB")
+        lanczos = source.resize((source.width * 2, source.height * 2), Image.LANCZOS)
+        row = [("lanczos", lanczos)]
+        report.append({"id": item["id"], "strength": "lanczos", "sharpness": round(_sharpness(lanczos), 3),
+                       "fidelity": round(_fidelity(source, lanczos), 2)})
+        for result in (r for r in results if r["id"] == item["id"]):
+            path = target / f"{item['id']}-s{result['strength']}.png"
+            path.write_bytes(result.pop("png"))
+            image = Image.open(path).convert("RGB")
+            row.append((f"s{result['strength']}", image))
+            report.append({**result, "sharpness": round(_sharpness(image), 3),
+                           "fidelity": round(_fidelity(source, image), 2)})
+        # The crop: the centre 512 px square of the 2x image, the same for every column.
+        box = (lanczos.width // 2 - 256, lanczos.height // 2 - 256, lanczos.width // 2 + 256, lanczos.height // 2 + 256)
+        sheet = Image.new("RGB", (512 * len(row), 512))
+        for index, (_label, image) in enumerate(row):
+            sheet.paste(image.crop(box), (512 * index, 0))
+        sheet.save(target / f"{item['id']}-crops.jpg", quality=92)
+    (target / "report.json").write_text(json.dumps(report, indent=2))
+    for line in report:
+        print(line)

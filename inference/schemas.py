@@ -121,9 +121,12 @@ class UpscaleParams(_Camel):
     negative_prompt: str = ""
     variant_id: str
     seed: int = Field(default=1, ge=1)
-    #: How far each tile goes back into the noise: enough to draw real detail at
-    #: the new size, not enough to change what is there.
-    strength: float = Field(default=0.3, ge=0.1, le=0.6)
+    #: How far each tile of the super-resolved image goes back into the noise to
+    #: refine it; 0, the default, is the super-resolution stage alone. The gate
+    #: (2026-10-17, docs/media/review/round-1/README.md) found every refine
+    #: strength softer and less faithful than super-resolution alone, so the
+    #: refine is not what Upscale sells (inference/upscale.py).
+    strength: float = Field(default=0, ge=0, le=0.6)
     steps: int = Field(default=30, ge=10, le=60)
     guidance: float = Field(default=6.5, ge=0, le=20)
 
@@ -133,9 +136,11 @@ class UpscaleResult(_Camel):
     variant_id: str
     width: int
     height: int
-    #: What it ran: tiles, and UNet calls across them (the cost of the upscale).
+    #: What it ran: the super-resolution pass, then tiles and the UNet calls
+    #: across them (the cost of the upscale).
     tiles: int
     unet_calls: int
+    super_resolution_ms: int = 0
     denoise_ms: int
     total_ms: int
 
