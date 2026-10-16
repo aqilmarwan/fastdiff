@@ -53,7 +53,12 @@ export type MediaItem = {
   /** Clips only: how many generations made it, and how it plays. */
   frames?: number;
   fps?: number;
-  timing?: "real-speed" | `retimed:${number}`;
+  /**
+   * How it plays. "real-speed": a recording of one generation at the speed it
+   * ran (Resolve). "frame-sequence": every frame its own generation, played at
+   * `fps` (loops and morphs). "retimed:<factor>": a recording sped up or slowed.
+   */
+  timing?: "real-speed" | "frame-sequence" | `retimed:${number}`;
   /**
    * Resolve clips only: the clip's timeline in seconds -- a hold on pure noise
    * (`leadIn`), the generation itself at real speed (`run`, the measured GPU

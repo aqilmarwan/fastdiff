@@ -354,6 +354,12 @@ class TensorRTBackend(_ResidentBundles):
     #: argument, so `generate` keeps the Backend protocol's exact signature; it
     #: is not reachable over HTTP.
     on_step: Optional[Callable] = None
+    #: Internal overrides for media production (serverless/modal_media.py): the
+    #: initial noise (a seed loop travels between two seeds' noises) and the
+    #: text conditioning (a concept morph interpolates between prompts). Like
+    #: `on_step`, attributes rather than arguments, and never set over HTTP.
+    initial_latents: Optional[object] = None
+    conditioning: Optional[tuple] = None
 
     def generate(self, variant: Variant, serving: Serving, params: GenerationParams, emit: Emit) -> GenOutput:
         import torch
@@ -382,7 +388,7 @@ class TensorRTBackend(_ResidentBundles):
         emit({"type": "status", "stage": "denoise", "message": "Running denoising loop...", "cold": cold})
 
         # --- text conditioning (uncond + cond, batched for guidance) --------
-        prompt_embeds, pooled = self._encode(bundle, params.prompt, params.negative_prompt)
+        prompt_embeds, pooled = self.conditioning or self._encode(bundle, params.prompt, params.negative_prompt)
         add_time_ids = torch.tensor(
             [[params.height, params.width, 0, 0, params.height, params.width]] * 2,
             device="cuda", dtype=torch.float16,
@@ -392,6 +398,8 @@ class TensorRTBackend(_ResidentBundles):
         h = params.height // VAE_DOWNSAMPLE
         w = params.width // VAE_DOWNSAMPLE
         latents = torch.randn((1, LATENT_CHANNELS, h, w), generator=gen, device="cuda", dtype=torch.float16)
+        if self.initial_latents is not None:
+            latents = self.initial_latents.to("cuda", torch.float16)
         sched = EulerScheduler()
         timesteps = sched.set_timesteps(params.steps)
         latents = latents * sched.init_noise_sigma
