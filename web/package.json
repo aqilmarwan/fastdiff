@@ -18,7 +18,8 @@
     "db:studio": "drizzle-kit studio",
     "showcase:render": "tsx scripts/showcase/render.mts",
     "showcase:candidates": "tsx scripts/showcase/candidates.mts",
-    "media:resolve": "tsx scripts/media/resolve.mts"
+    "media:resolve": "tsx scripts/media/resolve.mts",
+    "media:shot-list": "tsx scripts/media/shot-list.mts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "1.11.3",
