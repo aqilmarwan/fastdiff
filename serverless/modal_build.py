@@ -359,7 +359,7 @@ def previews_report(engine: str = "int8-base", out: str = "previews-out") -> Non
 
 @app.function(image=gate_image, gpu="L40S", volumes={"/engines": engines}, timeout=1800)
 def measure_upscale(image_png: bytes, prompt: str, engine: str = "int8-base",
-                    strengths: str = "0.25,0.3,0.35", seed: int = 7) -> dict:
+                    strengths: str = "0.25,0.3,0.35", seed: int = 7, guidance: float = 6.5) -> dict:
     """What Upscale 2x costs and looks like at a few strengths (decision 23).
 
     Runs the serving code's upscale on one real image, warm, and returns each
@@ -377,7 +377,8 @@ def measure_upscale(image_png: bytes, prompt: str, engine: str = "int8-base",
     data_url = "data:image/png;base64," + base64.b64encode(image_png).decode()
     results = {}
     for index, strength in enumerate(float(s) for s in strengths.split(",")):
-        params = UpscaleParams(image=data_url, prompt=prompt, variant_id=engine, seed=seed, strength=strength)
+        params = UpscaleParams(image=data_url, prompt=prompt, variant_id=engine, seed=seed, strength=strength,
+                               guidance=guidance)
         if index == 0:
             backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)  # warm
         out = backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)
@@ -390,14 +391,16 @@ def measure_upscale(image_png: bytes, prompt: str, engine: str = "int8-base",
 
 
 @app.local_entrypoint()
-def upscale_report(image: str, prompt: str, out: str = "upscale-out", engine: str = "int8-base") -> None:
+def upscale_report(image: str, prompt: str, out: str = "upscale-out", engine: str = "int8-base",
+                   strengths: str = "0.25,0.3,0.35", guidance: float = 6.5) -> None:
     """Run measure_upscale on a local PNG; write each result and a crop sheet."""
     import json
     import pathlib
 
     from PIL import Image
 
-    results = measure_upscale.remote(image_png=pathlib.Path(image).read_bytes(), prompt=prompt, engine=engine)
+    results = measure_upscale.remote(image_png=pathlib.Path(image).read_bytes(), prompt=prompt, engine=engine,
+                                     strengths=strengths, guidance=guidance)
     target = pathlib.Path(out)
     target.mkdir(parents=True, exist_ok=True)
     source = Image.open(image).convert("RGB")
