@@ -74,7 +74,8 @@ export function Feed({ tabs, label = "What people make" }: { tabs: FeedTab[]; la
 /** "$0.0014" for a still, "96 frames · $0.134" for a clip: the receipt counts every frame (18.8). */
 export function receiptLabel(item: MediaItem): { usd: number; note: string | null } {
   const usd = microsToUsd(item.priceMicros);
-  if (item.kind === "still") return { usd, note: null };
+  // A Resolve is one image shown step by step: its receipt is one image.
+  if (item.kind === "still" || item.kind === "resolve") return { usd, note: null };
   return { usd, note: `${item.frames} frames` };
 }
 

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { notFound } from "next/navigation";
 
@@ -29,9 +29,15 @@ function withLabDepth(item: MediaItem | undefined): MediaItem | null {
   return { ...item, depthMap: { path, format: "png", width: 384, height: 384, bytes: 0 } };
 }
 
+/** Clips encoded for the lab (web/scripts/media, --manifest public/m/_lab/manifest.json), if any. */
+function labClips(): MediaItem[] {
+  const path = join(process.cwd(), "public", "m", "_lab", "manifest.json");
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as MediaItem[]) : [];
+}
+
 export default function MediaLabPage() {
   if (!brandLabEnabled()) notFound();
-  const media = allMedia();
+  const media = [...allMedia(), ...labClips()];
   return (
     <MediaLab
       stills={byCategory("photoreal", 8)}
