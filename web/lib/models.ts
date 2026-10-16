@@ -32,25 +32,6 @@ export function servable(variant: { id: string; available?: boolean }): boolean 
   return SYNCED_ENGINES.has(variant.id);
 }
 
-/**
- * Engines that have a sample render committed under `web/public/models/`.
- *
- * Listed explicitly rather than probed with `fs.existsSync`. On Vercel the
- * `public/` tree is served by the CDN and is not reliably on the serverless
- * function's filesystem, so an existence check would quietly answer "no
- * preview" in production while working perfectly in dev -- the worst kind of
- * difference. `scripts/previews.py` prints exactly what to add here.
- *
- * Every preview is the same prompt at the same seed, which is the point: the
- * engines differ only in the precision their weights are quantised to, so
- * rendering them side by side shows what that costs.
- */
-const WITH_PREVIEW = new Set<string>([]);
-
-export function previewFor(id: string): string | null {
-  return WITH_PREVIEW.has(id) ? `/models/${id}.jpg` : null;
-}
-
 /** Rough time for one generation at the engine's own default step count. */
 export function typicalSeconds(variant: { defaultSteps: number; stepsPerSec: number }): number {
   return variant.defaultSteps / variant.stepsPerSec;
@@ -87,6 +68,8 @@ export type GalleryModel = {
   /** What the card shows, e.g. "flux2-dev". See galleryModels(). */
   displayId: string;
   label: string;
+  /** The model family it belongs to, as the catalog names it ("SDXL 1.0", "FLUX.1 [schnell]"). */
+  family: string;
   precision: string;
   blurb: string;
   licence: string;
@@ -103,6 +86,7 @@ export type GalleryModel = {
 export function toGallery(variant: {
   id: string;
   label: string;
+  base?: string;
   precision: string;
   blurb: string;
   licence: string;
@@ -115,6 +99,7 @@ export function toGallery(variant: {
     id: variant.id,
     displayId: variant.id,
     label: variant.label,
+    family: variant.base ?? "",
     precision: variant.precision,
     blurb: variant.blurb,
     licence: variant.licence,
@@ -143,15 +128,13 @@ export function toGallery(variant: {
  */
 export const ANNOUNCED: GalleryModel[] = [
   {
-    // No precision prefix: the id decides the plate's ink in scripts/dither.py
-    // (`INK.get(id.split("-")[0])`), and an unbuilt model should not claim a
-    // precision colour. It falls through to the neutral ink, which is what the
-    // card does with its chip and rule too.
+    // No precision prefix: an unbuilt model has no engine, so it claims no precision.
     id: "qwen-image",
     displayId: "qwen-image",
     label: "Qwen-Image",
-    // Inert for announced cards -- ModelCard reads precisionOf(id), not this --
-    // but FP8 is the build docs/qwen-image-architecture.md commits to testing.
+    family: "Qwen-Image 1.0",
+    // Not shown for announced models; FP8 is the build
+    // docs/qwen-image-architecture.md commits to testing.
     precision: "FP8",
     blurb:
       "20.4B rectified-flow transformer with true classifier-free guidance and text legible enough to read back. The first model here whose quality metric can actually fail.",

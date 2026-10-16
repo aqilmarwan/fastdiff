@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 
 import { PauseMotion } from "@/components/media/PauseMotion";
 import { Container } from "@/components/site/Container";
-import { FOCUS_RING, LinkButton } from "@/components/ui";
+import { LinkButton } from "@/components/ui";
 import { FREE } from "@/lib/pricing/config";
 import { BRAND } from "@/lib/brand";
 
@@ -69,8 +69,7 @@ export function Footer() {
             ))}
           </nav>
 
-          {/* The two pieces of fine print, on one line: whose site this is, and
-              whose photograph the hero is built from. */}
+          {/* The fine print: whose site this is, and the pause for every loop on it. */}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-faint">
             <p className="flex items-center gap-6">
               <span>&copy; {COPYRIGHT_YEAR} {BRAND.name}</span>
@@ -78,24 +77,6 @@ export function Footer() {
               <PauseMotion />
             </p>
 
-            {/* Not decoration. The hero band and every model plate derive from
-                Wikimedia Commons photographs, and the CC BY ones carry
-                AttributionRequired -- so this is a licence condition, not a
-                courtesy. Sources are named in scripts/wafer.py and
-                scripts/dither.py. None of them are share-alike, deliberately:
-                that would have propagated to this project. */}
-            <p className="max-w-md leading-relaxed">
-              Imagery by .RGB., ZeptoBars and Lenore Edman{" "}
-              <a
-                href="https://creativecommons.org/licenses/by/2.0"
-                rel="license noopener noreferrer"
-                target="_blank"
-                className={`rounded-sm underline underline-offset-4 hover:text-muted ${FOCUS_RING}`}
-              >
-                CC BY
-              </a>
-              , and the U.S. Department of Energy and Gary Todd (public domain).
-            </p>
           </div>
         </div>
       </Container>

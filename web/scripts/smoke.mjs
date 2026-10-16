@@ -65,7 +65,7 @@ await section("public pages", async () => {
   for (const [path, needle] of [
     ["/", "The cheapest image you'll make today."],
     ["/pricing", "Fractions of a cent. Every image."],
-    ["/models", "The engines."],
+    ["/models", "The models."],
     ["/studio", "What will you make?"],
     ["/docs/getting-started", "Getting started"],
     ["/signin", `Sign in to ${BRAND_NAME}`],
@@ -96,9 +96,10 @@ await section("every page has an exit", async () => {
     const body = text((await get(path)).body);
     check(`${path} closes with the CTA`, body.includes("Your first batch is free."));
     check(`${path} links the reference`, body.includes("API reference"));
-    // CC BY 2.0 with AttributionRequired set: the credit is a licence condition,
-    // so losing it silently is a licensing problem, not a cosmetic one.
-    check(`${path} credits the imagery`, /CC BY/.test(body) && body.includes("ZeptoBars"));
+    // Every image on the site is our own output now. The Wikimedia-derived
+    // plates and wafer (CC BY, whose credit was a licence condition) are retired,
+    // so the credit went with them -- checked below by their being gone.
+    check(`${path} credits no retired imagery`, !body.includes("ZeptoBars"));
     check(`${path} carries the copyright`,
           new RegExp(`©\\s*\\d{4}\\s*${escapeRe(BRAND_NAME)}`).test(body));
   }
@@ -119,40 +120,24 @@ await section("the front door makes an image", async () => {
 await section("models are public, and lead to the studio", async () => {
   const home = await get("/models");
   const body = text(home.body);
-  check("models page lists engines", body.includes("The engines."));
-  // Assert the tile's own parts: the dithered plate, the identifier and the
-  // throughput tag. The old check looked for "Peak VRAM"/"Quality" labels,
-  // which the gallery layout replaced with tags.
-  check("landing shows a model tile", /\/models\/[a-z0-9-]+\.png/.test(home.body));
-  check("tile carries the identifier", body.includes(`${BRAND_NAME}/`));
-  check("tile carries throughput", /[0-9.]+ steps\/s/.test(body));
-  // The whole flow in one assertion: the card must point at sign-in carrying the
-  // playground and the chosen variant, or "see model -> auth -> playground" is
-  // just three pages that do not know about each other.
-  // A model card leads straight to the studio, where it can be tried with no
-  // account -- not through a sign-in wall first.
-  check("model cards lead to the studio", /href="\/studio"/.test(home.body));
-  // The catalog must survive the GPU being asleep. This is the check that would
-  // have caught the live homepage rendering an empty space where the models go,
-  // because fetchVariants() throws whenever the inference service is down.
-  // An announced model must be visibly announced. If this ever passes while the
-  // tile shows fabricated tags, the card is lying about a benchmark nobody ran.
-  // FLUX is served now, from its own backend on its own TensorRT version.
-  // Asserting it here is what proves the two catalogs are actually merged.
+  check("models page lists the models", body.includes("The models."));
+  // Each family shows its engines with what was measured on them, and leads
+  // to the studio, where it can be tried with no account.
+  check("engines carry their identifier", body.includes(`${BRAND_NAME}/`));
+  check("engines carry throughput", /[0-9.]+ steps\/s/.test(body));
+  check("models lead to the studio", /href="\/studio"/.test(home.body));
+  // The catalog must survive the GPU being asleep: fetchVariants() throws
+  // whenever the inference service is down, and the snapshot fills the page.
   // FLUX is served from its own backend on its own TensorRT version, so seeing
   // it beside SDXL is what proves the catalogs are actually merged. Asserted on
   // the product name, because that is what a visitor reads.
   check("flux is listed alongside sdxl", body.includes("schnell"));
   // FLUX.2-dev is FLUX Non-Commercial: it may run, but it is never for sale.
   check("non-commercial flux2-dev is not on sale", !body.includes("flux2-dev"));
-  // Every tile must have artwork. A missing plate is a 404 inside an <img>,
-  // which renders as a broken icon and is otherwise completely silent.
-  const plates = [...home.body.matchAll(/\/models\/([a-z0-9-]+)\.png/g)].map((m) => m[1]);
-  const missing = [];
-  for (const id of [...new Set(plates)]) {
-    if ((await get(`/models/${id}.png`)).status !== 200) missing.push(id);
-  }
-  check("every tile has its plate", missing.length === 0, missing.join(", "));
+  // The old dithered plates are retired with the identity they belonged to.
+  check("no retired plate art", !/\/models\/[a-z0-9-]+\.png/.test(home.body));
+  // The CC BY imagery is not served at all, so dropping its credit is honest.
+  check("retired CC BY imagery is gone", (await get("/models/int8-base.png")).status === 404 && (await get("/wafer.png")).status === 404);
   // Only quantised engines are advertised; the FP16/BF16 references are
   // archived because they exist to be measured against, not to be sold.
   check("advertises the quantised engines",
