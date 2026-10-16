@@ -4,7 +4,7 @@ parts that, if wrong, show as seams or holes in a customer's image."""
 
 from __future__ import annotations
 
-import torch
+import pytest
 
 import upscale
 
@@ -24,6 +24,14 @@ def test_the_shapes_we_sell_tile_as_expected():
 
 
 def test_feathered_weights_blend_to_one_everywhere():
+    # The only test here that needs a tensor. inference/upscale.py imports torch
+    # lazily inside its functions so the demo plane stays torch-free, and
+    # ci-inference.yml installs that plane -- so importing torch at module scope
+    # failed collection for this whole file, taking the two pure layout tests
+    # above down with it. Skipping just this one keeps those two running where
+    # they can.
+    torch = pytest.importorskip("torch")
+
     for width, height in ((2048, 2048), (3072, 1280), (1536, 2688)):
         total = torch.zeros(height, width)
         for left, top in upscale.layout(width, height):
