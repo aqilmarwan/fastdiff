@@ -46,6 +46,31 @@ log = logging.getLogger("studio.build_engines")
 # Static input shapes for a 1024x1024 SDXL at CFG batch 2 (uncond+cond).
 _B, _SEQ, _LAT, _H, _W = 2, 77, 128, 1024, 1024
 
+# Every (width, height) the SDXL engines serve: square and the three cinematic
+# shapes (docs/frontend-rebuild-prompt.md, decision 21). One dynamic profile
+# covers them all, optimised for 1024x1024, so a bundle serves every aspect
+# without swapping engines -- and a cold load -- between requests.
+SDXL_SIZES = ((1024, 1024), (1344, 768), (768, 1344), (1536, 640))
+
+
+def _sdxl_profiles() -> dict:
+    """TensorRT (min, opt, max) shapes for the UNet and VAE decoder across SDXL_SIZES."""
+    heights = [h // 8 for _, h in SDXL_SIZES]
+    widths = [w // 8 for w, _ in SDXL_SIZES]
+    lo, hi = (min(heights), min(widths)), (max(heights), max(widths))
+    return {
+        "unet": {
+            "sample": ((1, 4, *lo), (_B, 4, _LAT, _LAT), (_B, 4, *hi)),
+            "timestep": ((1,), (_B,), (_B,)),
+            "encoder_hidden_states": ((1, _SEQ, 2048), (_B, _SEQ, 2048), (_B, _SEQ, 2048)),
+            "text_embeds": ((1, 1280), (_B, 1280), (_B, 1280)),
+            "time_ids": ((1, 6), (_B, 6), (_B, 6)),
+        },
+        "vae_decoder": {
+            "latent": ((1, 4, *lo), (1, 4, _LAT, _LAT), (1, 4, *hi)),
+        },
+    }
+
 
 @dataclass
 class EngineSpec:
@@ -370,8 +395,9 @@ def build_bundle(spec: EngineSpec, base_model: str, out_root: Path, lora_dir: Pa
     torch.cuda.empty_cache()
     print("[build] torch models -> CPU, GPU freed for TRT engine builds", flush=True)
 
+    profiles = _sdxl_profiles()
     for name, (onnx_path, precision) in components.items():
-        _build_engine(onnx_path, bundle / f"{name}.plan", precision)
+        _build_engine(onnx_path, bundle / f"{name}.plan", precision, profiles=profiles.get(name))
 
     # Tokenizers travel with the bundle so serving loads them offline.
     pipe.tokenizer.save_pretrained(str(bundle / "tokenizer"))
@@ -379,6 +405,8 @@ def build_bundle(spec: EngineSpec, base_model: str, out_root: Path, lora_dir: Pa
     (bundle / "metadata.json").write_text(json.dumps({
         "engine": spec.engine, "precision": spec.precision, "lora": spec.lora,
         "base_model": base_model, "resolution": _H,
+        # What the engines serve; inference/pipelines.py refuses anything else.
+        "sizes": [list(size) for size in SDXL_SIZES],
         **({"recipe": recipe} if spec.precision == "int8" else {}),
     }, indent=2))
 
@@ -459,8 +487,13 @@ def _export_unet(unet, onnx_dir: Path, opset: int = 18, dynamo=None) -> Path:
         output_names=["noise_pred"],
         # timestep must share the batch axis too, or the engine is inconsistent at
         # the profile's min-batch corner and build_serialized_network returns None.
-        dynamic_axes={k: {0: "B"} for k in
-                      ["sample", "timestep", "encoder_hidden_states", "text_embeds", "time_ids", "noise_pred"]},
+        # The latent's height and width are dynamic as well: one engine serves
+        # every shape in SDXL_SIZES.
+        dynamic_axes={
+            **{k: {0: "B"} for k in ["timestep", "encoder_hidden_states", "text_embeds", "time_ids"]},
+            "sample": {0: "B", 2: "H", 3: "W"},
+            "noise_pred": {0: "B", 2: "H", 3: "W"},
+        },
         opset_version=opset,
         **extra,
     )
@@ -485,7 +518,7 @@ def _export_vae_decoder(vae, onnx_dir: Path) -> Path:
     torch.onnx.export(
         _Wrap(vae), (latent,), str(path),
         input_names=["latent"], output_names=["images"],
-        dynamic_axes={"latent": {0: "B"}, "images": {0: "B"}},
+        dynamic_axes={"latent": {0: "B", 2: "h", 3: "w"}, "images": {0: "B", 2: "H", 3: "W"}},
         opset_version=18,
     )
     return path

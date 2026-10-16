@@ -165,6 +165,7 @@ def build_variant(
     capture_prompts: int = 0,   # 0 = all 30; small = fast diagnostic capture
     recipe: str = "",           # INT8 recipe (build_engines.INT8_RECIPES); "" = the default
     gate: bool = True,          # quantized bundles must keep fp16's prompt adherence to ship
+    promote: bool = True,       # False: leave the bundle staged (judge it later with gate_variant)
     publish: bool = False,
 ) -> None:
     import shutil
@@ -204,8 +205,8 @@ def build_variant(
     # 4. A quantized bundle reaches serving only if it still draws what it is asked
     #    for. Otherwise (fp16, or gate=False) it is promoted as built.
     if gate and precision in ("int8", "fp8"):
-        gate_variant.remote(engine=engine)
-    else:
+        gate_variant.remote(engine=engine, promote=promote)
+    elif promote:
         _promote(engine)
 
     # 5. Optionally publish to S3 (needs a write-capable secret attached).
@@ -240,7 +241,8 @@ def _promote(engine: str) -> None:
     volumes={"/engines": engines, "/cache/hf": hf_cache},
     timeout=1800,
 )
-def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promote: bool = True) -> str:
+def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promote: bool = True,
+                 rebuild: bool = False) -> str:
     """Judge a staged bundle against fp16 and promote it only if it passes.
 
     The first INT8 engine was fast, finite and wrong -- it dropped the subject of
@@ -252,6 +254,11 @@ def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promot
     build_variant calls this after staging; run it alone to re-judge a bundle that
     is already staged:
         modal run serverless/modal_build.py::gate_variant --engine int8-base
+
+    `--rebuild` judges a new build of the reference engine itself against the live
+    one -- fp16 gaining wide shapes -- square-only, and no slower rather than faster
+    (pipelines/adherence.gate).
+        modal run serverless/modal_build.py::gate_variant --engine fp16-base --reference fp16-base --rebuild
     """
     import json
     import time
@@ -262,7 +269,7 @@ def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promot
     engines.reload()  # see the bundle the build container just committed
     staged = staged_name(engine)
     metadata = json.loads((Path("/engines") / staged / "metadata.json").read_text())
-    verdict, sheet, scores = adherence.gate(Path("/engines"), staged, Path("/engines"), reference)
+    verdict, sheet, scores = adherence.gate(Path("/engines"), staged, Path("/engines"), reference, rebuild=rebuild)
 
     report_dir = Path("/engines/_reports") / f"{engine}-{time.strftime('%Y%m%d-%H%M%S')}"
     report_dir.mkdir(parents=True)

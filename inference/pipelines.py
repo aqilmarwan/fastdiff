@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import logging
 import time
 from collections import OrderedDict
@@ -235,6 +236,9 @@ class _Bundle:
     unet: object
     vae: object
     tokenizers: tuple
+    #: (width, height) pairs the engines were built to serve. Bundles built
+    #: before wide profiles say nothing, and serve 1024x1024 only.
+    sizes: tuple = ((1024, 1024),)
 
 
 class _ResidentBundles:
@@ -328,12 +332,15 @@ class TensorRTBackend(_ResidentBundles):
                 f"{config.ENGINE_S3_URI or '<ENGINE_S3_URI unset>'} by the init container."
             )
         engines = {name: TRTEngine(bundle_dir / f"{name}.plan") for name in ENGINE_FILES}
+        meta_path = bundle_dir / "metadata.json"
+        meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
         return _Bundle(
             te1=engines["text_encoder"],
             te2=engines["text_encoder_2"],
             unet=engines["unet"],
             vae=engines["vae_decoder"],
             tokenizers=load_tokenizers(bundle_dir),
+            sizes=tuple(tuple(size) for size in meta.get("sizes", [[1024, 1024]])),
         )
 
     #: Internal hook, `on_step(i, latents, noise, sigma)`: called after the guided
@@ -361,6 +368,9 @@ class TensorRTBackend(_ResidentBundles):
             "cold": cold_before,
         })
         bundle, cold, cold_ms = self._ensure_loaded(variant, serving)
+        if (params.width, params.height) not in bundle.sizes:
+            served = ", ".join(f"{w}x{h}" for w, h in bundle.sizes)
+            raise ValueError(f"{params.width}x{params.height} is not served by {variant.id}; served sizes: {served}")
 
         reset_peak_vram()
         gen = torch.Generator(device="cuda").manual_seed(int(params.seed))

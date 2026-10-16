@@ -57,8 +57,10 @@ class GenerationParams(_Camel):
     steps: int = Field(default=30, ge=1, le=60)
     guidance: float = Field(default=6.5, ge=0, le=20)
     seed: int = 0
-    width: int = Field(default=1024, ge=256, le=1024)
-    height: int = Field(default=1024, ge=256, le=1024)
+    # The widest shape any engine serves is 1536 (21:9). Which sizes a variant
+    # actually serves is the engine bundle's to say (metadata.json "sizes").
+    width: int = Field(default=1024, ge=256, le=1536)
+    height: int = Field(default=1024, ge=256, le=1536)
     #: Stream small previews of the image as it forms (``preview`` SSE events).
     #: Off by default, so clients that do not show them do not pay for them.
     preview: bool = False
