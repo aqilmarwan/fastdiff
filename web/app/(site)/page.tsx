@@ -4,14 +4,17 @@ import Link from "next/link";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { HeroDemo } from "@/components/marketing/HeroDemo";
-import { ShowcaseGallery } from "@/components/marketing/ShowcaseGallery";
+import { DollarRiver } from "@/components/marketing/DollarRiver";
+import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
+import { Stage } from "@/components/marketing/Stage";
+import { Feed } from "@/components/media";
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton, Price, PriceTag } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, byCategory, heroBatch } from "@/lib/showcase";
+import { CATEGORIES, allMedia, byCategory, heroBatch, mediaById, stageShots, type MediaItem } from "@/lib/media";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -48,90 +51,125 @@ export default function HomePage() {
   const cheapestPlan = PLANS[0];
   const hero = heroBatch();
   const heroSaving = hero ? savingForImage(hero[0].mode, hero[0].steps, hero[0].priceMicros) : null;
-  const gallery = CATEGORIES.map((category) => ({ ...category, images: byCategory(category.id, 12) })).filter(
-    (category) => category.images.length > 0,
+  // The living feed: every rendered item of each kind, motion first where there is any.
+  const motion = allMedia().filter((item) => item.kind === "seed-loop" || item.kind === "concept-morph");
+  const feed = [
+    ...CATEGORIES.map((category) => ({ id: category.id, label: category.label, items: byCategory(category.id, 24) })),
+    { id: "motion", label: "Motion", items: motion },
+  ].filter((tab) => tab.items.length > 0);
+  const river = [...byCategory("photoreal", 9), ...byCategory("product", 9)];
+  // The scroll story's evidence, as it is rendered (section 18.5 A and B); stills until then.
+  const stageResolve = allMedia().find((item) => item.kind === "resolve" && item.filmstrip?.length) ?? null;
+  const fastPair = allMedia().filter((item) => item.category === "compare");
+  const comparePair = fastPair.length >= 2 ? ([fastPair[0], fastPair[1]] as [MediaItem, MediaItem]) : null;
+  const storyStill = mediaById("photoreal-003") ?? byCategory("photoreal", 1)[0];
+
+  const stage = stageShots();
+  const stageSaving = stage.length
+    ? savingForImage(stage[0].wide.mode, stage[0].wide.steps, stage[0].wide.priceMicros)
+    : null;
+  const starters = (
+    <>
+      Or try{" "}
+      {STARTERS.map((starter, index) => (
+        <span key={starter.label}>
+          <Link href={studioLink(starter.prompt)} className={`text-fg underline underline-offset-4 hover:text-link ${FOCUS_RING}`}>
+            {starter.label}
+          </Link>
+          {index < STARTERS.length - 2 ? ", " : index === STARTERS.length - 2 ? " or " : "."}
+        </span>
+      ))}
+    </>
   );
 
   return (
     <>
+      {stage.length > 0 ? (
+        // The signature moment, full bleed (8.1, 17.4), once the stage is rendered.
+        <Stage
+          shots={stage}
+          modeLabel={modeById(stage[0].wide.mode)?.label ?? ""}
+          saving={
+            stageSaving
+              ? `${formatPercent(stageSaving.fraction)} under the cheapest price we found elsewhere (${stageSaving.reference.price.competitor}).`
+              : null
+          }
+          headline={<>The cheapest image you&apos;ll make today.</>}
+          lede={`Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first ${FREE.anonymousDailyImages} are free.`}
+          cta={`Generate ${FREE.anonymousDailyImages} free`}
+          starters={starters}
+        />
+      ) : null}
       {/* -------------------------------------------------------------- hero */}
-      <section className="border-b border-line">
-        <Container>
-          <div className="pt-16 pb-20 sm:pt-24">
-            {/* Headline, form and demo side by side, so all three are in the
-                first screen on a laptop; on phones they stack in that order.
-                Sized down on phones, where 8xl expanded type is wider than the
-                screen. */}
-            <div className="grid gap-12 lg:grid-cols-[1.15fr_1fr] lg:items-center">
-              <div>
-                <h1 className="display text-5xl sm:text-7xl">The cheapest image you&apos;ll make today.</h1>
-                <p className="mt-8 max-w-xl text-lg text-muted">
-                  Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first{" "}
-                  {FREE.anonymousDailyImages} are free. No account needed.
-                </p>
+      {stage.length === 0 ? (
+        <section className="border-b border-line">
+          <Container>
+            <div className="pt-16 pb-20 sm:pt-24">
+              {/* Headline, form and demo side by side, so all three are in the
+                  first screen on a laptop; on phones they stack in that order.
+                  Sized down on phones, where 8xl expanded type is wider than the
+                  screen. */}
+              <div className="grid gap-12 lg:grid-cols-[1.15fr_1fr] lg:items-center">
+                <div>
+                  <h1 className="display text-5xl sm:text-7xl">The cheapest image you&apos;ll make today.</h1>
+                  <p className="mt-8 max-w-xl text-lg text-muted">
+                    Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first{" "}
+                    {FREE.anonymousDailyImages} are free. No account needed.
+                  </p>
 
-                {/* A plain form: works before any JavaScript arrives, and lands in
-                    the studio already generating. */}
-                <form action="/studio" method="get" className="mt-10 flex max-w-2xl flex-col gap-3 sm:flex-row">
-                  <input type="hidden" name="go" value="1" />
-                  <label className="flex-1">
-                    <span className="sr-only">Describe an image</span>
-                    <input
-                      name="prompt"
-                      required
-                      maxLength={2000}
-                      placeholder="Describe an image…"
-                      className="h-14 w-full border border-control bg-ink-2 px-4 text-lg text-fg placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    className={`inline-flex h-14 items-center justify-center gap-2 bg-primary px-6 text-base font-semibold text-on-primary hover:brightness-110 ${FOCUS_RING}`}
-                  >
-                    Generate {FREE.anonymousDailyImages} free <ArrowRight size={18} aria-hidden />
-                  </button>
-                </form>
-                <p className="mt-4 text-sm text-muted">
-                  Or try{" "}
-                  {STARTERS.map((starter, index) => (
-                    <span key={starter.label}>
-                      <Link href={studioLink(starter.prompt)} className={`text-fg underline underline-offset-4 hover:text-link ${FOCUS_RING}`}>
-                        {starter.label}
-                      </Link>
-                      {index < STARTERS.length - 2 ? ", " : index === STARTERS.length - 2 ? " or " : "."}
-                    </span>
-                  ))}
-                </p>
-              </div>
-
-              {hero ? (
-                // The product in one loop, with real outputs and their receipt.
-                <HeroDemo
-                  images={hero}
-                  saving={
-                    heroSaving
-                      ? `${formatPercent(heroSaving.fraction)} under the cheapest price we found elsewhere (${heroSaving.reference.price.competitor}, ${formatUsd(heroSaving.reference.usd)} an image).`
-                      : null
-                  }
-                />
-              ) : (
-                // Until the showcase is rendered: the price, as big as the promise.
-                <div className="bg-price p-8 text-on-price">
-                  <p className="text-xs font-semibold uppercase tracking-[0.14em]">One {fast.label} image</p>
-                  <p className="display mt-3 text-6xl tabular-nums sm:text-8xl">{formatUsd(microsToUsd(fast.priceMicros))}</p>
-                  {fastComparison.saving ? (
-                    <p className="mt-5 text-sm leading-relaxed">
-                      {formatPercent(fastComparison.saving.fraction)} under the cheapest price we found elsewhere (
-                      {fastComparison.saving.reference.price.competitor},{" "}
-                      {formatUsd(fastComparison.saving.reference.usd)}).
-                    </p>
-                  ) : null}
+                  {/* A plain form: works before any JavaScript arrives, and lands in
+                      the studio already generating. */}
+                  <form action="/studio" method="get" className="mt-10 flex max-w-2xl flex-col gap-3 sm:flex-row">
+                    <input type="hidden" name="go" value="1" />
+                    <label className="flex-1">
+                      <span className="sr-only">Describe an image</span>
+                      <input
+                        name="prompt"
+                        required
+                        maxLength={2000}
+                        placeholder="Describe an image…"
+                        className="h-14 w-full border border-control bg-ink-2 px-4 text-lg text-fg placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      className={`inline-flex h-14 items-center justify-center gap-2 bg-primary px-6 text-base font-semibold text-on-primary hover:brightness-110 ${FOCUS_RING}`}
+                    >
+                      Generate {FREE.anonymousDailyImages} free <ArrowRight size={18} aria-hidden />
+                    </button>
+                  </form>
+                  <p className="mt-4 text-sm text-muted">{starters}</p>
                 </div>
-              )}
+
+                {hero ? (
+                  // The product in one loop, with real outputs and their receipt.
+                  <HeroDemo
+                    images={hero}
+                    saving={
+                      heroSaving
+                        ? `${formatPercent(heroSaving.fraction)} under the cheapest price we found elsewhere (${heroSaving.reference.price.competitor}, ${formatUsd(heroSaving.reference.usd)} an image).`
+                        : null
+                    }
+                  />
+                ) : (
+                  // Until the showcase is rendered: the price, as big as the promise.
+                  <div className="bg-price p-8 text-on-price">
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em]">One {fast.label} image</p>
+                    <p className="display mt-3 text-6xl tabular-nums sm:text-8xl">{formatUsd(microsToUsd(fast.priceMicros))}</p>
+                    {fastComparison.saving ? (
+                      <p className="mt-5 text-sm leading-relaxed">
+                        {formatPercent(fastComparison.saving.fraction)} under the cheapest price we found elsewhere (
+                        {fastComparison.saving.reference.price.competitor},{" "}
+                        {formatUsd(fastComparison.saving.reference.usd)}).
+                      </p>
+                    ) : null}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </Container>
-      </section>
+          </Container>
+        </section>
+      ) : null}
 
       <Container>
         {/* ------------------------------------------------------ the proof */}
@@ -179,13 +217,20 @@ export default function HomePage() {
           </section>
         ) : null}
 
-        {/* -------------------------------------------------------- gallery */}
-        {gallery.length > 0 ? (
+        {/* ----------------------------------------------------------- feed */}
+        {feed.length > 0 ? (
           <section className="pt-section">
             <SectionHead kicker="Made here" title="Every one of these has a receipt.">
               Real images from the models we sell, each with what it cost to make. Pick one to make your own.
             </SectionHead>
-            <ShowcaseGallery categories={gallery} />
+            <Feed tabs={feed} />
+          </section>
+        ) : null}
+
+        {/* ------------------------------------------------ what $1 makes */}
+        {river.length > 0 ? (
+          <section className="pt-section">
+            <DollarRiver items={river} perDollar={Math.floor(1_000_000 / fast.priceMicros)} modeLabel={fast.label} />
           </section>
         ) : null}
 
@@ -208,30 +253,24 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* ------------------------------------------------------------ why */}
+        {/* -------------------------------------------- how it's this cheap */}
         <section className="pt-section">
           <SectionHead kicker="How it is this cheap" title="No magic. Better engineering." />
-          <div className="grid gap-px bg-line md:grid-cols-3">
-            {[
-              {
-                title: "Same open models",
-                body: "SDXL 1.0, licensed for commercial use. What you make is yours to use.",
-              },
-              {
-                title: "Smarter engines",
-                body: "Compiled to TensorRT and quantised to INT8, so each image takes a fraction of the GPU time, with its quality measured against the full-precision original.",
-              },
-              {
-                title: "Cheaper GPUs, kept busy",
-                body: "Workhorse cards rather than flagship ones, and prices set from what an image actually costs us to make.",
-              },
-            ].map((item) => (
-              <div key={item.title} className="bg-ink p-6">
-                <h3 className="text-lg text-fg">{item.title}</h3>
-                <p className="mt-3 text-muted">{item.body}</p>
-              </div>
-            ))}
-          </div>
+          <HowItsCheaper
+            resolve={stageResolve}
+            pair={comparePair}
+            still={storyStill}
+            models={[{ name: "SDXL 1.0", licence: "CreativeML OpenRAIL++-M" }]}
+            costs={[
+              { label: `${BRAND.name} ${fast.label}`, usd: microsToUsd(fast.priceMicros) * 1000, ours: true },
+              ...fastComparison.market.map((row) => ({
+                label: row.price.competitor,
+                usd: row.usd * 1000,
+                ours: false,
+                source: row.price.source,
+              })),
+            ]}
+          />
         </section>
 
         {/* ---------------------------------------------------------- plans */}

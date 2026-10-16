@@ -42,3 +42,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .showcase-candidates/
+
+# Media lives on R2 (docs/frontend-rebuild-prompt.md 17.9); local renders and lab fixtures stay out of git.
+/public/m/
+/.media-work/

@@ -6,8 +6,9 @@
  * backend has no authentication of its own, so its URL must never reach the
  * browser. Public access is gated by this API's keys, not by the backend.
  *
- * We call the OpenAI-shaped `/v1/images/generations` rather than the SSE
- * `/generate`, because a job worker wants one response, not a stream.
+ * Generations use the streaming `/generate`: it reports progress and, when
+ * asked, live preview frames, which the studio relays to the browser as each
+ * image forms. A job worker that wants only the result simply reads to the end.
  */
 
 import { upstreamError } from "./errors";
@@ -83,6 +84,8 @@ export type InferenceVariant = {
    * list until it does.
    */
   available?: boolean;
+  /** The (width, height) pairs its engines serve. Older services do not send it: square only. */
+  sizes?: number[][];
 };
 
 async function catalogOf(url: string): Promise<InferenceVariant[]> {
@@ -161,24 +164,72 @@ export type GenerateRequest = {
 
 export type GenerateResult = { imageUrl: string; metrics: GenerationMetrics };
 
-export async function runGeneration(input: GenerateRequest): Promise<GenerateResult> {
+/**
+ * What the backend reports while a generation runs. `preview` frames are small
+ * real images of the generation as it forms -- the engine's prediction at that
+ * step (inference/previews.py) -- sent only when the caller listens for them.
+ */
+export type GenerationEvent =
+  | { type: "status"; stage: string; message: string; cold?: boolean }
+  | { type: "progress"; step: number; totalSteps: number }
+  | { type: "preview"; step: number; totalSteps: number; image: string };
+
+type StreamFrame =
+  | GenerationEvent
+  | { type: "done"; result: { imageUrl: string; metrics: GenerationMetrics } }
+  | { type: "error"; message: string };
+
+/** Split a Server-Sent Events body into its `data:` payloads, as they arrive. */
+async function* sseFrames(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamFrame> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary: number;
+    while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const data = frame
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (data) yield JSON.parse(data) as StreamFrame;
+    }
+  }
+}
+
+/**
+ * Run one generation on the backend's streaming endpoint (POST /generate).
+ *
+ * `onEvent` hears progress and, because passing it asks for them, live preview
+ * frames. Without it the backend computes no previews, so callers that do not
+ * show them -- the public API, the showcase renderer -- pay nothing for them.
+ */
+export async function runGeneration(
+  input: GenerateRequest,
+  onEvent?: (event: GenerationEvent) => void,
+): Promise<GenerateResult> {
   let response: Response;
   try {
-    response = await fetch(`${await backendFor(input.variantId)}/v1/images/generations`, {
+    response = await fetch(`${await backendFor(input.variantId)}/generate`, {
       method: "POST",
       headers: headers(),
       signal: AbortSignal.timeout(GENERATE_TIMEOUT_MS),
       cache: "no-store",
       body: JSON.stringify({
         prompt: input.prompt,
-        model: input.variantId,
-        negative_prompt: input.negativePrompt,
-        size: `${input.width}x${input.height}`,
+        negativePrompt: input.negativePrompt,
+        variantId: input.variantId,
         steps: input.steps,
         guidance: input.guidance,
         seed: input.seed,
-        n: 1,
-        response_format: "b64_json",
+        width: input.width,
+        height: input.height,
+        preview: Boolean(onEvent),
       }),
     });
   } catch (error) {
@@ -190,9 +241,8 @@ export async function runGeneration(input: GenerateRequest): Promise<GenerateRes
     );
   }
 
-  if (!response.ok) {
-    // Surface the backend's own message when it sent one; it is usually precise
-    // ("unknown model/variant 'x'; served variants: ...").
+  if (!response.ok || !response.body) {
+    // Surface the backend's own message when it sent one; it is usually precise.
     let detail = `status ${response.status}`;
     try {
       const body = (await response.json()) as { detail?: unknown };
@@ -203,16 +253,22 @@ export async function runGeneration(input: GenerateRequest): Promise<GenerateRes
     throw upstreamError(`Inference backend rejected the request: ${detail}`);
   }
 
-  const body = (await response.json()) as {
-    data?: { b64_json?: string | null; url?: string | null }[];
-    fastdiff?: { metrics?: GenerationMetrics };
-  };
-
-  const image = body.data?.[0];
-  const b64 = image?.b64_json;
-  const imageUrl = b64 ? `data:image/png;base64,${b64}` : image?.url;
-  if (!imageUrl) throw upstreamError("Inference backend returned no image.");
-  if (!body.fastdiff?.metrics) throw upstreamError("Inference backend returned no metrics.");
-
-  return { imageUrl, metrics: body.fastdiff.metrics };
+  try {
+    for await (const frame of sseFrames(response.body)) {
+      if (frame.type === "done") {
+        const { imageUrl, metrics } = frame.result;
+        if (!imageUrl) throw upstreamError("Inference backend returned no image.");
+        if (!metrics) throw upstreamError("Inference backend returned no metrics.");
+        return { imageUrl, metrics };
+      }
+      if (frame.type === "error") throw upstreamError(`Inference backend failed: ${frame.message}`);
+      onEvent?.(frame);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw upstreamError("Inference backend did not finish in time.");
+    }
+    throw error;
+  }
+  throw upstreamError("Inference backend closed the stream without a result.");
 }

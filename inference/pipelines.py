@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import logging
 import time
 from collections import OrderedDict
@@ -235,6 +236,12 @@ class _Bundle:
     unet: object
     vae: object
     tokenizers: tuple
+    #: (width, height) pairs the engines were built to serve. Bundles built
+    #: before wide profiles say nothing, and serve 1024x1024 only.
+    sizes: tuple = ((1024, 1024),)
+    #: The VAE encoder, for Upscale's img2img (inference/upscale.py). Absent from
+    #: bundles built before it, which then cannot upscale.
+    vae_encoder: object = None
 
 
 class _ResidentBundles:
@@ -328,18 +335,39 @@ class TensorRTBackend(_ResidentBundles):
                 f"{config.ENGINE_S3_URI or '<ENGINE_S3_URI unset>'} by the init container."
             )
         engines = {name: TRTEngine(bundle_dir / f"{name}.plan") for name in ENGINE_FILES}
+        meta_path = bundle_dir / "metadata.json"
+        meta = json.loads(meta_path.read_text()) if meta_path.is_file() else {}
         return _Bundle(
             te1=engines["text_encoder"],
             te2=engines["text_encoder_2"],
             unet=engines["unet"],
             vae=engines["vae_decoder"],
             tokenizers=load_tokenizers(bundle_dir),
+            sizes=tuple(tuple(size) for size in meta.get("sizes", [[1024, 1024]])),
+            vae_encoder=TRTEngine(bundle_dir / "vae_encoder.plan") if (bundle_dir / "vae_encoder.plan").is_file() else None,
         )
+
+    #: Internal hook, `on_step(i, latents, noise, sigma)`: called after the guided
+    #: noise prediction of every step, before the scheduler update. Media
+    #: production sets it to capture every real step of a generation
+    #: (docs/frontend-rebuild-prompt.md, 18.4). An attribute rather than an
+    #: argument, so `generate` keeps the Backend protocol's exact signature; it
+    #: is not reachable over HTTP.
+    on_step: Optional[Callable] = None
+    #: Internal overrides for media production (serverless/modal_media.py): the
+    #: initial noise (a seed loop travels between two seeds' noises) and the
+    #: text conditioning (a concept morph interpolates between prompts). Like
+    #: `on_step`, attributes rather than arguments, and never set over HTTP.
+    initial_latents: Optional[object] = None
+    conditioning: Optional[tuple] = None
 
     def generate(self, variant: Variant, serving: Serving, params: GenerationParams, emit: Emit) -> GenOutput:
         import torch
 
+        from previews import previewer, wants_preview
         from trt_runtime import EulerScheduler
+
+        preview = previewer() if params.preview else None
 
         cold_before = not self.is_resident(variant.id)
         emit({
@@ -350,6 +378,9 @@ class TensorRTBackend(_ResidentBundles):
             "cold": cold_before,
         })
         bundle, cold, cold_ms = self._ensure_loaded(variant, serving)
+        if (params.width, params.height) not in bundle.sizes:
+            served = ", ".join(f"{w}x{h}" for w, h in bundle.sizes)
+            raise ValueError(f"{params.width}x{params.height} is not served by {variant.id}; served sizes: {served}")
 
         reset_peak_vram()
         gen = torch.Generator(device="cuda").manual_seed(int(params.seed))
@@ -357,7 +388,7 @@ class TensorRTBackend(_ResidentBundles):
         emit({"type": "status", "stage": "denoise", "message": "Running denoising loop...", "cold": cold})
 
         # --- text conditioning (uncond + cond, batched for guidance) --------
-        prompt_embeds, pooled = self._encode(bundle, params.prompt, params.negative_prompt)
+        prompt_embeds, pooled = self.conditioning or self._encode(bundle, params.prompt, params.negative_prompt)
         add_time_ids = torch.tensor(
             [[params.height, params.width, 0, 0, params.height, params.width]] * 2,
             device="cuda", dtype=torch.float16,
@@ -367,6 +398,8 @@ class TensorRTBackend(_ResidentBundles):
         h = params.height // VAE_DOWNSAMPLE
         w = params.width // VAE_DOWNSAMPLE
         latents = torch.randn((1, LATENT_CHANNELS, h, w), generator=gen, device="cuda", dtype=torch.float16)
+        if self.initial_latents is not None:
+            latents = self.initial_latents.to("cuda", torch.float16)
         sched = EulerScheduler()
         timesteps = sched.set_timesteps(params.steps)
         latents = latents * sched.init_noise_sigma
@@ -386,6 +419,13 @@ class TensorRTBackend(_ResidentBundles):
             })["noise_pred"]
             noise_uncond, noise_cond = noise.chunk(2)
             noise = noise_uncond + params.guidance * (noise_cond - noise_uncond)
+            if self.on_step is not None:
+                self.on_step(i, latents, noise, sched.sigmas[i])
+            if preview is not None and wants_preview(i + 1, params.steps):
+                # What the engine predicts the finished image is, right now.
+                predicted = latents - sched.sigmas[i] * noise
+                emit({"type": "preview", "step": i + 1, "totalSteps": params.steps,
+                      "image": preview.data_url(predicted)})
             latents = sched.step(noise, i, latents)
             emit({"type": "progress", "step": i + 1, "totalSteps": params.steps})
         cuda_sync()
@@ -414,6 +454,34 @@ class TensorRTBackend(_ResidentBundles):
             vram_peak_gb=peak_vram_gb(),
             throughput=round(throughput, 2),
         )
+
+    def upscale(self, variant: Variant, serving: Serving, params, emit: Emit) -> dict:
+        """Enlarge an image 2x with this variant's engines (inference/upscale.py)."""
+        import upscale
+        from PIL import Image
+
+        bundle, cold, cold_ms = self._ensure_loaded(variant, serving)
+        if bundle.vae_encoder is None:
+            raise ValueError(f"{variant.id} cannot upscale: its bundle has no VAE encoder")
+        raw = base64.b64decode(params.image.split(",", 1)[1])
+        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        if max(image.size) > 1536 or image.width % 8 or image.height % 8:
+            raise ValueError(f"upscale takes images up to 1536 px whose sides are multiples of 8, not {image.size}")
+        started = time.perf_counter()
+        emit({"type": "status", "stage": "upscale", "message": "Upscaling 2x...", "cold": cold})
+        result, denoise_ms, tiles, calls = upscale.run(
+            bundle, self._encode, image, params.prompt, params.negative_prompt, params.seed,
+            params.steps, params.strength, params.guidance, emit,
+        )
+        return {
+            "image_url": _img_to_data_url(result),
+            "width": result.width,
+            "height": result.height,
+            "tiles": tiles,
+            "unet_calls": calls,
+            "denoise_ms": round(denoise_ms),
+            "total_ms": round((time.perf_counter() - started) * 1000.0),
+        }
 
     def _encode(self, bundle: _Bundle, prompt: str, negative: str):
         """SDXL dual-encoder conditioning. Returns (prompt_embeds[2,77,2048], pooled[2,1280])."""
@@ -629,6 +697,21 @@ class Registry:
         max_resident = config.MAX_RESIDENT or max_resident or 2
         self._by_id = {v.id: v for v in self._variants}
         self._build_backends(architectures, base_models, max_resident)
+        for variant in self._variants:
+            variant.sizes = self._served_sizes(variant.id)
+
+    def _served_sizes(self, variant_id: str) -> list[list[int]]:
+        """The shapes a variant can actually make: what its engine bundle says it was
+        built for, or 1024x1024 for a bundle that says nothing. Planes without
+        engines can draw anything, and offer what the engines will serve."""
+        serving = self._serving[variant_id]
+        if not isinstance(self.backend, TensorRTBackend):
+            return [list(size) for size in config.SDXL_SIZES] if serving.architecture == "sdxl" else [[1024, 1024]]
+        meta = config.ENGINE_DIR / serving.engine / "metadata.json"
+        try:
+            return [list(size) for size in json.loads(meta.read_text()).get("sizes", [[1024, 1024]])]
+        except (OSError, ValueError):
+            return [[1024, 1024]]
 
     def _load_catalog(self, doc: dict, base: str, arch: str) -> None:
         for raw in doc["variants"]:
@@ -725,6 +808,18 @@ class Registry:
 
     def get(self, variant_id: str) -> Variant:
         return self._by_id[variant_id]
+
+    def upscale(self, params, emit: Emit):
+        """POST /upscale: only SDXL engine bundles with a VAE encoder can."""
+        from schemas import UpscaleResult
+
+        variant = self._by_id[params.variant_id]
+        serving = self._serving[variant.id]
+        backend = self._backends.get(serving.architecture, self.backend)
+        if not hasattr(backend, "upscale"):
+            raise ValueError(f"{variant.id} cannot upscale")
+        out = backend.upscale(variant, serving, params, emit)
+        return UpscaleResult(variant_id=variant.id, **out)
 
     def run(self, params: GenerationParams, emit: Emit) -> GenerationResult:
         variant = self._by_id[params.variant_id]

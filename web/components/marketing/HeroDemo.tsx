@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { PriceTag } from "@/components/ui";
 import { microsToUsd } from "@/lib/pricing/config";
 import { formatSeconds, formatUsd } from "@/lib/pricing/format";
-import type { ShowcaseImage } from "@/lib/showcase/types";
+import { posterUrl, type MediaItem } from "@/lib/media";
 
 type Phase = "done" | "typing" | "rendering" | "resolving";
 
@@ -18,21 +18,21 @@ const HOLD_MS = 4200;
  * The product in one loop: a prompt types itself, four tiles render, four
  * real images resolve with their prices, and the receipt prints.
  *
- * The images and numbers are a real batch (lib/showcase/manifest.json): the
+ * The images and numbers are a real batch (lib/media/manifest.json): the
  * same prompt and seeds make them again through the API. The server renders
  * the finished frame, so the first paint -- and anyone without JavaScript, or
  * who prefers reduced motion -- sees the result, not an empty box; the loop
  * starts after a beat, and only while the demo is on screen.
  */
-export function HeroDemo({ images, saving }: { images: ShowcaseImage[]; saving: string | null }) {
+export function HeroDemo({ images, saving }: { images: MediaItem[]; saving: string | null }) {
   const [phase, setPhase] = useState<Phase>("done");
-  const [typed, setTyped] = useState(images[0].prompt.length);
+  const [typed, setTyped] = useState(images[0].prompts[0].length);
   const [elapsed, setElapsed] = useState(0);
   const root = useRef<HTMLDivElement>(null);
 
-  const prompt = images[0].prompt;
+  const prompt = images[0].prompts[0];
   const total = images.reduce((sum, image) => sum + image.priceMicros, 0);
-  const each = images.reduce((sum, image) => sum + image.seconds, 0) / images.length;
+  const each = images.reduce((sum, image) => sum + image.gpuSeconds, 0) / images.length;
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -90,8 +90,8 @@ export function HeroDemo({ images, saving }: { images: ShowcaseImage[]; saving: 
             {showImages ? (
               <>
                 <Image
-                  src={`/showcase/${image.id}.webp`}
-                  alt={index === 0 ? image.prompt : ""}
+                  src={posterUrl(image, 768)}
+                  alt={index === 0 ? image.prompts[0] : ""}
                   width={768}
                   height={768}
                   sizes="(min-width: 1024px) 15rem, 45vw"

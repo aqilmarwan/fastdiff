@@ -47,13 +47,25 @@ const MAX_SEED = 2_147_483_647;
 /**
  * The seed for job `batch.i` of a batch, as SQL.
  *
- * Seed 0 means "pick one", and the backend picks a fresh one per job, so a
- * batch of four comes back as four different images. A fixed seed would make
- * four identical ones, so job i gets seed + i instead, wrapped to stay a valid
- * positive int: a seed you can still reproduce one image of the batch from.
+ * Seed 0 means "pick one" (the public API's documented contract), and it is
+ * picked here, a fresh random seed per job, and recorded. The backend takes a
+ * seed literally -- it does not pick one for 0 -- so passing 0 through made
+ * every image of a default batch the same picture, and every unseeded API
+ * call the same image for the same prompt (found 2026-10-16). Picking it here
+ * also makes every image reproducible from the seed on its receipt.
+ *
+ * A fixed seed would make four identical images too, so job i gets seed + i,
+ * wrapped to stay a valid positive int.
  */
 export function batchSeed(seed: number) {
-  return sql`CASE WHEN ${seed} = 0 THEN 0 ELSE ((${seed} - 1 + batch.i) % ${MAX_SEED}) + 1 END`;
+  return sql`CASE WHEN ${seed} = 0 THEN (floor(random() * ${MAX_SEED}) + 1)::int
+                  ELSE ((${seed} - 1 + batch.i) % ${MAX_SEED}) + 1 END`;
+}
+
+/** A random seed in 1..MAX_SEED, for rows built in TypeScript (same rule as batchSeed). */
+function randomSeed(): number {
+  const [value] = crypto.getRandomValues(new Uint32Array(1));
+  return (value % MAX_SEED) + 1;
 }
 
 const FREE: Charge = { priceMicros: 0, mode: null };
@@ -87,7 +99,7 @@ export async function createGenerations(
         Array.from({ length: n }, (_, i) => ({
           ...input,
           // Same rule as batchSeed(), for the rows built here rather than in SQL.
-          seed: input.seed === 0 ? 0 : ((input.seed - 1 + i) % MAX_SEED) + 1,
+          seed: input.seed === 0 ? randomSeed() : ((input.seed - 1 + i) % MAX_SEED) + 1,
           ownerId: actor.userId,
           apiKeyId: actor.apiKeyId,
           status: "queued" as const,

@@ -190,9 +190,13 @@ describe("a signed-in creator", () => {
     const fixed = (await json<Created>(await generate({ n: 4, seed: 100 }))).data.map((job) => job.seed);
     expect(fixed.sort((a, b) => a - b)).toEqual([100, 101, 102, 103]);
 
+    // Seed 0 means "pick one": a real seed per image, recorded, so the batch is
+    // four different images and each can be made again. Passing 0 through to the
+    // backend, which takes seeds literally, made four copies of one image.
     signedInAs(user.id);
     const random = (await json<Created>(await generate({ n: 4, seed: 0 }))).data.map((job) => job.seed);
-    expect(random).toEqual([0, 0, 0, 0]);
+    expect(new Set(random).size).toBe(4);
+    for (const seed of random) expect(seed).toBeGreaterThan(0);
   });
 });
 

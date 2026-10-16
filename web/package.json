@@ -17,7 +17,12 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "showcase:render": "tsx scripts/showcase/render.mts",
-    "showcase:candidates": "tsx scripts/showcase/candidates.mts"
+    "showcase:candidates": "tsx scripts/showcase/candidates.mts",
+    "media:resolve": "tsx scripts/media/resolve.mts",
+    "media:shot-list": "tsx scripts/media/shot-list.mts",
+    "media:stills": "tsx scripts/media/stills.mts",
+    "media:swatches": "tsx scripts/media/swatches.mts",
+    "media:loop": "tsx scripts/media/loop.mts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "1.11.3",
@@ -28,6 +33,7 @@
     "@vercel/analytics": "^2.0.1",
     "drizzle-orm": "0.45.2",
     "lucide-react": "^1.22.0",
+    "motion": "14.3.0",
     "next": "16.2.9",
     "next-auth": "5.0.0-beta.32",
     "pg": "8.16.3",

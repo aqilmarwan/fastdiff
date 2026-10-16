@@ -1,0 +1,156 @@
+"use client";
+
+/**
+ * Resolve: the brand's signature moment (docs/frontend-rebuild-prompt.md, 17.4).
+ *
+ * A clip of every real denoise step of one generation, decoded and timed to the
+ * engine's measured per-step time, plays at real speed: noise becomes an image
+ * in about two seconds, because that is how long it takes. A ticker counts the
+ * real elapsed time and the price accrues with it -- cost scales with GPU time,
+ * so the accrual is honest -- landing exactly on what the image costs, and the
+ * receipt prints as the last frame lands.
+ *
+ * The ticker and price are live DOM driven from the video's own clock and the
+ * manifest's timeline, not burned into the frames: crisp, accessible, and in
+ * step with the picture. One sentence is announced per cycle.
+ *
+ * The still state -- the finished image with its receipt printed -- is what
+ * renders first, on the server, and all there is under reduced motion, "Pause
+ * motion" or Save-Data (17.1).
+ */
+
+import { useEffect, useRef, useState } from "react";
+
+import { mediaUrl, type MediaItem } from "@/lib/media";
+import { formatSeconds, formatUsd } from "@/lib/pricing/format";
+import { microsToUsd } from "@/lib/pricing/config";
+
+import { pickSources } from "./MotionMedia";
+import { useMotionPrefs } from "./motion-prefs";
+import { Poster } from "./Poster";
+
+type Props = {
+  item: MediaItem;
+  sizes: string;
+  /** "Fast", "Max", ... */
+  modeLabel: string;
+  /** The sourced saving line for the receipt, or null when there is no fresh reference. */
+  saving?: string | null;
+  /** Called when a cycle ends (after the hold), e.g. to move the stage to its next shot. */
+  onCycleEnd?: () => void;
+  /** The stage's clip: its poster is the LCP element. */
+  stage?: boolean;
+  className?: string;
+};
+
+const CODECS = { av1: 'video/mp4; codecs="av01.0.08M.08"', h264: 'video/mp4; codecs="avc1.640028"' } as const;
+
+export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, stage = false, className = "" }: Props) {
+  const prefs = useMotionPrefs();
+  const box = useRef<HTMLDivElement>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  const ticker = useRef<HTMLSpanElement>(null);
+  const price = useRef<HTMLSpanElement>(null);
+  const [inView, setInView] = useState(false);
+  const [width, setWidth] = useState(0);
+  const [printed, setPrinted] = useState(true);
+  const [announce, setAnnounce] = useState("");
+
+  const timeline = item.timeline;
+  const usd = microsToUsd(item.priceMicros);
+  const playable = Boolean(timeline && item.videos?.length) && prefs.play;
+  const playing = playable && inView;
+
+  useEffect(() => {
+    if (!box.current) return;
+    const observer = new IntersectionObserver(([entry]) => setInView(entry.intersectionRatio >= 0.35), {
+      threshold: [0, 0.35],
+    });
+    const sizer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(box.current);
+    sizer.observe(box.current);
+    return () => {
+      observer.disconnect();
+      sizer.disconnect();
+    };
+  }, []);
+
+  // Drive the ticker and price from the video's clock, frame by frame,
+  // writing straight to the DOM: no re-render per frame.
+  useEffect(() => {
+    const element = video.current;
+    if (!playing || !element || !timeline) return;
+    let frame = 0;
+    let landed = false;
+    const tick = () => {
+      const elapsed = Math.min(Math.max(element.currentTime - timeline.leadIn, 0), timeline.run);
+      if (ticker.current) ticker.current.textContent = `${elapsed.toFixed(2)}s`;
+      if (price.current) price.current.textContent = formatUsd((usd * elapsed) / timeline.run);
+      if (!landed && elapsed >= timeline.run) {
+        landed = true;
+        setPrinted(true);
+        setAnnounce(`Generated in ${formatSeconds(timeline.run)} for ${formatUsd(usd)}.`);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    const restart = () => {
+      landed = false;
+      setPrinted(false);
+    };
+    const ended = () => {
+      if (onCycleEnd) onCycleEnd();
+      else {
+        element.currentTime = 0;
+        element.play().catch(() => {});
+      }
+    };
+    element.addEventListener("play", restart);
+    element.addEventListener("ended", ended);
+    element.play().catch(() => {});
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      element.removeEventListener("play", restart);
+      element.removeEventListener("ended", ended);
+      element.pause();
+    };
+  }, [playing, timeline, usd, onCycleEnd]);
+
+  const sources = playing ? pickSources(item.videos ?? [], width, window.devicePixelRatio || 1) : [];
+  const run = timeline?.run ?? item.gpuSeconds;
+
+  return (
+    <div ref={box} className={`relative overflow-hidden bg-ink ${className}`} style={{ aspectRatio: `${item.width} / ${item.height}` }}>
+      <Poster item={item} sizes={sizes} alt={item.prompts[0]} priority={stage} />
+      {sources.length > 0 ? (
+        <video ref={video} muted playsInline preload="auto" aria-hidden tabIndex={-1} className="absolute inset-0 size-full object-cover">
+          {sources.map((source) => (
+            <source key={source.path} src={mediaUrl(source.path)} type={CODECS[source.codec ?? "h264"]} />
+          ))}
+        </video>
+      ) : null}
+
+      <div className="absolute right-4 bottom-4 flex flex-col items-end gap-2 sm:right-6 sm:bottom-6">
+        <p className="flex items-center gap-3 bg-ink/80 px-3 py-1.5 font-mono text-sm tabular-nums text-fg">
+          <span ref={ticker}>{formatSeconds(run)}</span>
+          <span ref={price} className="text-price">
+            {formatUsd(usd)}
+          </span>
+        </p>
+        {printed ? (
+          <p className={`bg-price px-3 py-2 text-sm text-on-price ${prefs.animate ? "animate-print" : ""}`}>
+            <span className="font-semibold">
+              1 {modeLabel} image · {formatUsd(usd)}
+            </span>
+            {" · "}
+            <span className="tabular-nums">{formatSeconds(run)}</span>
+            {saving ? <span className="block text-xs opacity-80">{saving}</span> : null}
+          </p>
+        ) : null}
+      </div>
+      <p className="sr-only" aria-live="polite">
+        {announce}
+      </p>
+    </div>
+  );
+}

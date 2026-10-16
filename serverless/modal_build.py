@@ -152,7 +152,9 @@ def smoke_quant(base_model: str = "stabilityai/stable-diffusion-xl-base-1.0") ->
     image=build_image,
     gpu="L40S",
     volumes={"/engines": engines, "/cache/hf": hf_cache},
-    timeout=10800,  # 3 h: SDXL download + capture + calibrated quantize + slow TRT build
+    # 6 h: SDXL download + capture + calibrated quantize + the TRT build, which searches
+    # kernels once per optimization profile -- four for SDXL's four shapes.
+    timeout=21600,
 )
 def build_variant(
     engine: str = "int8-base",
@@ -165,6 +167,7 @@ def build_variant(
     capture_prompts: int = 0,   # 0 = all 30; small = fast diagnostic capture
     recipe: str = "",           # INT8 recipe (build_engines.INT8_RECIPES); "" = the default
     gate: bool = True,          # quantized bundles must keep fp16's prompt adherence to ship
+    promote: bool = True,       # False: leave the bundle staged (judge it later with gate_variant)
     publish: bool = False,
 ) -> None:
     import shutil
@@ -204,8 +207,8 @@ def build_variant(
     # 4. A quantized bundle reaches serving only if it still draws what it is asked
     #    for. Otherwise (fp16, or gate=False) it is promoted as built.
     if gate and precision in ("int8", "fp8"):
-        gate_variant.remote(engine=engine)
-    else:
+        gate_variant.remote(engine=engine, promote=promote)
+    elif promote:
         _promote(engine)
 
     # 5. Optionally publish to S3 (needs a write-capable secret attached).
@@ -240,7 +243,8 @@ def _promote(engine: str) -> None:
     volumes={"/engines": engines, "/cache/hf": hf_cache},
     timeout=1800,
 )
-def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promote: bool = True) -> str:
+def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promote: bool = True,
+                 rebuild: bool = False) -> str:
     """Judge a staged bundle against fp16 and promote it only if it passes.
 
     The first INT8 engine was fast, finite and wrong -- it dropped the subject of
@@ -252,6 +256,11 @@ def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promot
     build_variant calls this after staging; run it alone to re-judge a bundle that
     is already staged:
         modal run serverless/modal_build.py::gate_variant --engine int8-base
+
+    `--rebuild` judges a new build of the reference engine itself against the live
+    one -- fp16 gaining wide shapes -- square-only, and no slower rather than faster
+    (pipelines/adherence.gate).
+        modal run serverless/modal_build.py::gate_variant --engine fp16-base --reference fp16-base --rebuild
     """
     import json
     import time
@@ -262,7 +271,7 @@ def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promot
     engines.reload()  # see the bundle the build container just committed
     staged = staged_name(engine)
     metadata = json.loads((Path("/engines") / staged / "metadata.json").read_text())
-    verdict, sheet, scores = adherence.gate(Path("/engines"), staged, Path("/engines"), reference)
+    verdict, sheet, scores = adherence.gate(Path("/engines"), staged, Path("/engines"), reference, rebuild=rebuild)
 
     report_dir = Path("/engines/_reports") / f"{engine}-{time.strftime('%Y%m%d-%H%M%S')}"
     report_dir.mkdir(parents=True)
@@ -280,3 +289,126 @@ def gate_variant(engine: str = "int8-base", reference: str = "fp16-base", promot
     if promote:
         _promote(engine)
     return verdict.summary()
+
+
+@app.function(image=gate_image, gpu="L40S", volumes={"/engines": engines}, timeout=1800)
+def measure_previews(engine: str = "int8-base", runs: int = 6) -> dict:
+    """What live previews cost (docs/frontend-rebuild-prompt.md, decision 22).
+
+    Renders the same prompts through the serving code with previews off and on,
+    warm, and reports the median denoise time of each; the budget is a few
+    percent. Returns one prompt's preview frames too, to judge how they look.
+    """
+    import statistics
+
+    sys.path.insert(0, "/root/inference")
+    from pipelines import Serving, TensorRTBackend
+    from schemas import GenerationParams, Variant
+
+    sys.path.insert(0, "/root/pipelines")
+    import adherence
+
+    backend = TensorRTBackend(Path("/engines"), max_resident=1)
+    variant = Variant.model_construct(id=engine, label=engine)
+    prompts = adherence.EVAL_PROMPTS[:runs]
+
+    def run(prompt: str, preview: bool, sink=None):
+        params = GenerationParams(prompt=prompt, variant_id=engine, steps=30, guidance=6.5, seed=20261016, preview=preview)
+        return backend.generate(variant, Serving(engine=engine), params, sink or (lambda _event: None))
+
+    run(prompts[0], False)  # warm: engines resident, previewer loaded below
+    run(prompts[0], True)
+    off = [run(prompt, False).denoise_ms for prompt in prompts]
+    on = [run(prompt, True).denoise_ms for prompt in prompts]
+    frames: list = []
+    final = run(prompts[1], True, lambda event: event.get("type") == "preview" and frames.append(event))
+    median_off, median_on = statistics.median(off), statistics.median(on)
+    report = {
+        "engine": engine,
+        "denoiseMsOff": median_off,
+        "denoiseMsOn": median_on,
+        "overheadPercent": round(100 * (median_on - median_off) / median_off, 2),
+        "previews": [{"step": f["step"], "bytes": len(f["image"]) * 3 // 4} for f in frames],
+        "frames": [f["image"] for f in frames] + [final.image_url],
+    }
+    print({k: v for k, v in report.items() if k != "frames"}, flush=True)
+    return report
+
+
+@app.local_entrypoint()
+def previews_report(engine: str = "int8-base", out: str = "previews-out") -> None:
+    """Run measure_previews and write a contact sheet of the preview frames."""
+    import base64
+    import io
+    import json
+    import pathlib
+
+    from PIL import Image
+
+    report = measure_previews.remote(engine=engine)
+    target = pathlib.Path(out)
+    target.mkdir(parents=True, exist_ok=True)
+    images = [Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB").resize((256, 256)) for url in report.pop("frames")]
+    sheet = Image.new("RGB", (256 * len(images), 256))
+    for index, image in enumerate(images):
+        sheet.paste(image, (256 * index, 0))
+    sheet.save(target / f"{engine}-previews.png")
+    (target / f"{engine}-previews.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
+
+
+@app.function(image=gate_image, gpu="L40S", volumes={"/engines": engines}, timeout=1800)
+def measure_upscale(image_png: bytes, prompt: str, engine: str = "int8-base",
+                    strengths: str = "0.25,0.3,0.35", seed: int = 7) -> dict:
+    """What Upscale 2x costs and looks like at a few strengths (decision 23).
+
+    Runs the serving code's upscale on one real image, warm, and returns each
+    result as PNG with its timing and UNet calls -- the numbers its price comes
+    from, and the pictures its strength is chosen by.
+    """
+    import base64
+
+    sys.path.insert(0, "/root/inference")
+    from pipelines import Serving, TensorRTBackend
+    from schemas import UpscaleParams, Variant
+
+    backend = TensorRTBackend(Path("/engines"), max_resident=1)
+    variant = Variant.model_construct(id=engine, label=engine)
+    data_url = "data:image/png;base64," + base64.b64encode(image_png).decode()
+    results = {}
+    for index, strength in enumerate(float(s) for s in strengths.split(",")):
+        params = UpscaleParams(image=data_url, prompt=prompt, variant_id=engine, seed=seed, strength=strength)
+        if index == 0:
+            backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)  # warm
+        out = backend.upscale(variant, Serving(engine=engine), params, lambda _event: None)
+        results[str(strength)] = {
+            "png": base64.b64decode(out["image_url"].split(",", 1)[1]),
+            **{k: v for k, v in out.items() if k != "image_url"},
+        }
+        print(strength, {k: v for k, v in out.items() if k != "image_url"}, flush=True)
+    return results
+
+
+@app.local_entrypoint()
+def upscale_report(image: str, prompt: str, out: str = "upscale-out", engine: str = "int8-base") -> None:
+    """Run measure_upscale on a local PNG; write each result and a crop sheet."""
+    import json
+    import pathlib
+
+    from PIL import Image
+
+    results = measure_upscale.remote(image_png=pathlib.Path(image).read_bytes(), prompt=prompt, engine=engine)
+    target = pathlib.Path(out)
+    target.mkdir(parents=True, exist_ok=True)
+    source = Image.open(image).convert("RGB")
+    crops = [source.resize((source.width * 2, source.height * 2), Image.LANCZOS)]
+    for strength, result in results.items():
+        (target / f"upscale-{strength}.png").write_bytes(result.pop("png"))
+        crops.append(Image.open(target / f"upscale-{strength}.png").convert("RGB"))
+    box = (crops[0].width // 2 - 256, crops[0].height // 3 - 256, crops[0].width // 2 + 256, crops[0].height // 3 + 256)
+    sheet = Image.new("RGB", (512 * len(crops), 512))
+    for index, image_ in enumerate(crops):
+        sheet.paste(image_.crop(box), (512 * index, 0))
+    sheet.save(target / "crops.png")
+    (target / "report.json").write_text(json.dumps(results, indent=2))
+    print(json.dumps(results, indent=2))

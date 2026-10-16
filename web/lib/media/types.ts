@@ -1,0 +1,87 @@
+/**
+ * A piece of marketing media: a real output of a model we sell, with its
+ * receipt. Written by the production scripts (scripts/showcase, scripts/media),
+ * never typed in by hand. Spec: docs/frontend-rebuild-prompt.md, 18.9.
+ *
+ * One record covers a still and a clip alike, because a clip is many stills:
+ * its prompts, seeds and frames say how it was made, and its price is every
+ * frame's price, so the receipt counts all of them.
+ */
+
+import type { ModeId } from "@/lib/pricing/config";
+
+export type MediaKind = "still" | "resolve" | "seed-loop" | "concept-morph" | "social-cut";
+
+export type Aspect = "1:1" | "16:9" | "21:9" | "9:16";
+
+/** One file. `path` is relative to the media origin (lib/media/origin.ts). */
+export type Rendition = {
+  path: string;
+  format: "webp" | "avif" | "png" | "mp4";
+  /** For mp4: which codec, so the <source> type is exact. */
+  codec?: "av1" | "h264";
+  width: number;
+  height: number;
+  bytes: number;
+};
+
+/** Something done to the model's output after it was made. Disclosed on the receipt (18.8). */
+export type PostStep =
+  | { op: "upscale-2x"; priceMicros: number; tool: string }
+  | { op: "camera-move"; tool: string }
+  | { op: "overlay"; tool: string };
+
+export type MediaItem = {
+  id: string;
+  kind: MediaKind;
+  /** The feed tab or stage it belongs to: "hero", "product", "photoreal", "social", "motion", "stage", ... */
+  category: string;
+  aspect: Aspect;
+  /** The model's output size, before any post step. */
+  width: number;
+  height: number;
+  model: "sdxl" | "flux-schnell";
+  mode: ModeId;
+  variantId: string;
+  steps: number;
+  guidance: number;
+  /** Fixed, so the same request makes the same image. A loop lists the seeds it travels between. */
+  seeds: number[];
+  /** One prompt for a still; a morph lists its keyframe prompts in order. */
+  prompts: string[];
+  negativePrompt?: string;
+  /** Clips only: how many generations made it, and how it plays. */
+  frames?: number;
+  fps?: number;
+  /**
+   * How it plays. "real-speed": a recording of one generation at the speed it
+   * ran (Resolve). "frame-sequence": every frame its own generation, played at
+   * `fps` (loops and morphs). "retimed:<factor>": a recording sped up or slowed.
+   */
+  timing?: "real-speed" | "frame-sequence" | `retimed:${number}`;
+  /**
+   * Resolve clips only: the clip's timeline in seconds -- a hold on pure noise
+   * (`leadIn`), the generation itself at real speed (`run`, the measured GPU
+   * time), then a hold on the finished image (`hold`). The ticker and price on
+   * the page are driven from these, so they match the frames exactly (17.4).
+   */
+  timeline?: { leadIn: number; run: number; hold: number };
+  /** What a customer would pay for every frame, at the price list in force when rendered, plus post steps. */
+  priceMicros: number;
+  /** Server-measured GPU time across every frame. */
+  gpuSeconds: number;
+  post: PostStep[];
+  /** Largest first. Always present: the still state of every item (17.1). */
+  posters: Rendition[];
+  /** Clips only, AV1 renditions before H.264. */
+  videos?: Rendition[];
+  depthMap?: Rendition;
+  /** The image's most vivid colour (#rrggbb), for places that show many outputs small (pricing). */
+  swatch?: string;
+  /**
+   * Resolve clips only: stills of the generation at evenly spaced real steps,
+   * first (pure noise) to last (the image), for the scroll story's filmstrip.
+   */
+  filmstrip?: (Rendition & { step: number })[];
+  createdAt: string;
+};

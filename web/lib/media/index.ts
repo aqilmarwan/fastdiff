@@ -1,0 +1,69 @@
+/**
+ * The site's media: real outputs, read from the manifest the production
+ * scripts write (docs/frontend-rebuild-prompt.md, 18.9). Pages that show media
+ * fall back gracefully when what they want has not been rendered yet, rather
+ * than showing placeholders as if they were outputs.
+ */
+
+import manifest from "./manifest.json";
+import { mediaUrl } from "./origin";
+import type { MediaItem, Rendition } from "./types";
+
+export type { Aspect, MediaItem, MediaKind, PostStep, Rendition } from "./types";
+export { mediaUrl } from "./origin";
+
+const ITEMS = manifest as MediaItem[];
+
+export const CATEGORIES = [
+  { id: "product", label: "Products & ads" },
+  { id: "photoreal", label: "Photoreal" },
+  { id: "social", label: "Thumbnails & social" },
+] as const;
+
+export function allMedia(): MediaItem[] {
+  return ITEMS;
+}
+
+export function mediaById(id: string): MediaItem | undefined {
+  return ITEMS.find((item) => item.id === id);
+}
+
+/** The hero's batch of four, in order, or null if it has not been rendered. */
+export function heroBatch(): MediaItem[] | null {
+  const batch = ITEMS.filter((item) => item.category === "hero").sort((a, b) => a.id.localeCompare(b.id));
+  return batch.length === 4 ? batch : null;
+}
+
+export function byCategory(category: string, limit?: number): MediaItem[] {
+  const items = ITEMS.filter((item) => item.category === category);
+  return limit ? items.slice(0, limit) : items;
+}
+
+/** The smallest poster at least `width` pixels wide, else the largest there is. */
+export function posterFor(item: MediaItem, width: number): Rendition {
+  const sorted = [...item.posters].sort((a, b) => a.width - b.width);
+  return sorted.find((poster) => poster.width >= width) ?? sorted[sorted.length - 1];
+}
+
+export function posterUrl(item: MediaItem, width: number): string {
+  return mediaUrl(posterFor(item, width).path);
+}
+
+/** The studio, opened on this item's prompt, ready to make it again. */
+export function makeThisHref(item: MediaItem): string {
+  return `/studio?${new URLSearchParams({ prompt: item.prompts[0] })}`;
+}
+
+/**
+ * The home stage's shots (section 18.5 A): Resolve clips in the "stage"
+ * category, paired by shot -- "A1-wide" with "A1-vert" -- so wide screens play
+ * the 21:9 cut and phones the 9:16 one. Empty until the stage is rendered.
+ */
+export function stageShots(): { id: string; wide: MediaItem; tall: MediaItem | null }[] {
+  const resolves = ITEMS.filter((item) => item.category === "stage" && item.kind === "resolve");
+  const wides = resolves.filter((item) => item.aspect === "21:9" || item.aspect === "16:9");
+  return wides.map((wide) => {
+    const shot = wide.id.replace(/-wide$/, "");
+    return { id: shot, wide, tall: resolves.find((item) => item.id === `${shot}-vert`) ?? null };
+  });
+}

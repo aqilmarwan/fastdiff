@@ -27,6 +27,10 @@ S3_BUCKET = "quant-studio-engine-bucket"
 
 app = modal.App(APP_NAME)
 
+TAESD_COMMIT = "027d3ef404a04a141e60d5ec0fee149c2c8bdd74"
+TAESD_URL = f"https://raw.githubusercontent.com/madebyollin/taesd/{TAESD_COMMIT}/taesdxl_decoder.pth"
+TAESD_SHA256 = "a3956b8a7a763f251c7357aad6375dacdb6d971121c73e97a3069fc33a94fe1e"
+
 # Persistent Volume holding the engine bundles (one dir per serving.engine).
 engines = modal.Volume.from_name("fastdiff-engines", create_if_missing=True)
 
@@ -60,6 +64,13 @@ serve_image = (
             "STUDIO_MAX_RESIDENT": "1",
             "STUDIO_CORS_ORIGINS": "https://centshot.ai,https://www.centshot.ai,https://fastdiff.vercel.app,http://localhost:3000",
         }
+    )
+    # TAESD's decoder (MIT) for live previews (inference/previews.py), pinned to a
+    # commit and checked by hash: a changed file fails the build, not a preview.
+    .run_commands(
+        "mkdir -p /root/previews",
+        f"curl -fsSL -o /root/previews/taesdxl_decoder.pth {TAESD_URL}",
+        f"echo '{TAESD_SHA256}  /root/previews/taesdxl_decoder.pth' | sha256sum -c -",
     )
     .workdir("/root/inference")
     .add_local_dir("inference", "/root/inference", copy=True)

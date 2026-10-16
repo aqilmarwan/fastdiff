@@ -43,6 +43,11 @@ EVAL_PROMPTS: tuple[str, ...] = (
     "an astronaut's helmet on a desk next to a coffee mug, product photo",
 )
 
+#: The cinematic shapes the engines also serve (decision 21). The gate renders
+#: the first WIDE_PROMPTS prompts at each, so no shape ships unjudged.
+WIDE_SIZES: tuple[tuple[int, int], ...] = ((1536, 640), (1344, 768), (768, 1344))
+WIDE_PROMPTS = 6
+
 EVAL_SEED = 20261014
 EVAL_STEPS = 30
 EVAL_GUIDANCE = 6.5
@@ -69,6 +74,11 @@ class Verdict:
     # PyTorch recipe probe runs fake quantization, whose speed means nothing).
     reference_ms: float | None = None
     candidate_ms: float | None = None
+    #: How many misses are tolerated: MAX_MISSES per 16 judged images.
+    max_misses: int = MAX_MISSES
+    #: "faster" for a quantized engine (its reason to exist); "no-slower" for a
+    #: rebuild of the reference itself, allowed 3% for measurement noise.
+    speed_rule: str = "faster"
 
     @property
     def mean_drop(self) -> float:
@@ -79,11 +89,13 @@ class Verdict:
         """A quantized engine exists to be faster; one that is not has no reason to ship."""
         if self.reference_ms is None or self.candidate_ms is None:
             return True
+        if self.speed_rule == "no-slower":
+            return self.candidate_ms <= self.reference_ms * 1.03
         return self.candidate_ms < self.reference_ms
 
     @property
     def passed(self) -> bool:
-        return self.mean_drop <= MAX_MEAN_DROP and len(self.misses) <= MAX_MISSES and self.faster
+        return self.mean_drop <= MAX_MEAN_DROP and len(self.misses) <= self.max_misses and self.faster
 
     def summary(self) -> str:
         state = "PASS" if self.passed else "FAIL"
@@ -93,13 +105,14 @@ class Verdict:
                      f" ({self.reference_ms / self.candidate_ms:.2f}x)")
         return (f"{state}: CLIP {self.candidate_mean:.2f} vs fp16 {self.reference_mean:.2f} "
                 f"(drop {self.mean_drop:+.2f}, limit {MAX_MEAN_DROP}); "
-                f"{len(self.misses)} misses of >{MISS_DROP} (limit {MAX_MISSES})" + speed
+                f"{len(self.misses)} misses of >{MISS_DROP} (limit {self.max_misses})" + speed
                 + (": " + " | ".join(self.misses) if self.misses else ""))
 
 
 def judge(prompts: list[str] | tuple[str, ...], reference: list[float], candidate: list[float],
-          reference_ms: float | None = None, candidate_ms: float | None = None) -> Verdict:
-    """Compare per-prompt CLIP scores of a candidate against the fp16 reference."""
+          reference_ms: float | None = None, candidate_ms: float | None = None,
+          speed_rule: str = "faster") -> Verdict:
+    """Compare per-image CLIP scores of a candidate against the fp16 reference."""
     if not (len(prompts) == len(reference) == len(candidate)) or not prompts:
         raise ValueError("need one reference and one candidate score per prompt")
     misses = [p for p, r, c in zip(prompts, reference, candidate) if r - c > MISS_DROP]
@@ -109,6 +122,8 @@ def judge(prompts: list[str] | tuple[str, ...], reference: list[float], candidat
         misses=misses,
         reference_ms=reference_ms,
         candidate_ms=candidate_ms,
+        max_misses=MAX_MISSES * max(1, round(len(prompts) / 16)),
+        speed_rule=speed_rule,
     )
 
 
@@ -159,7 +174,8 @@ def contact_sheet(rows: dict[str, list], tile: int = 192):
     return sheet
 
 
-def render_engine(engine_dir, engine: str, prompts=EVAL_PROMPTS, inference_dir=None) -> tuple[list, float]:
+def render_engine(engine_dir, engine: str, prompts=EVAL_PROMPTS, inference_dir=None,
+                  size: tuple[int, int] = (1024, 1024)) -> tuple[list, float]:
     """Render the prompts through a TensorRT bundle with the serving plane's own code.
 
     The gate judges the engine a customer would get, so it goes through
@@ -188,7 +204,7 @@ def render_engine(engine_dir, engine: str, prompts=EVAL_PROMPTS, inference_dir=N
     images, warm_ms = [], []
     for prompt in prompts:
         params = GenerationParams(prompt=prompt, variant_id=engine, steps=EVAL_STEPS,
-                                  guidance=EVAL_GUIDANCE, seed=EVAL_SEED)
+                                  guidance=EVAL_GUIDANCE, seed=EVAL_SEED, width=size[0], height=size[1])
         out = backend.generate(variant, Serving(engine=engine), params, lambda _event: None)
         raw = base64.b64decode(out.image_url.split(",", 1)[1])
         images.append(Image.open(io.BytesIO(raw)).convert("RGB"))
@@ -200,19 +216,66 @@ def render_engine(engine_dir, engine: str, prompts=EVAL_PROMPTS, inference_dir=N
     return images, statistics.median(warm_ms)
 
 
-def gate(candidate_dir, candidate: str, reference_dir, reference: str = "fp16-base"):
+def gate(candidate_dir, candidate: str, reference_dir, reference: str = "fp16-base", rebuild: bool = False):
     """Judge a bundle (<candidate_dir>/<candidate>/) against the fp16 reference bundle.
 
-    Returns (verdict, contact sheet, per-prompt scores keyed "reference" and
-    "candidate"). The caller decides what a failure means; serverless/modal_build.py
-    refuses to promote the bundle into serving.
+    Square at all EVAL_PROMPTS, and -- when the reference serves them -- each
+    WIDE_SIZES shape at the first WIDE_PROMPTS, at the same seed. A quantized
+    candidate must keep the CLIP score and be faster.
+
+    `rebuild` judges a new build of the reference itself (fp16 gaining wide
+    shapes): compared square-only against the live bundle, which may not serve
+    the wide shapes yet, and allowed to be no slower rather than faster. Its wide
+    renders must still score like its square ones -- an engine that renders a
+    shape as garbage does not ship.
+
+    Returns (verdict, contact sheet, scores keyed "reference"/"candidate" by
+    shape). serverless/modal_build.py refuses to promote a failing bundle.
     """
-    reference_images, reference_ms = render_engine(reference_dir, reference)
-    candidate_images, candidate_ms = render_engine(candidate_dir, candidate)
-    rows = {"reference": reference_images, "candidate": candidate_images}
+    def wide_sizes(engine_dir, engine):
+        import json
+        from pathlib import Path
+
+        meta = Path(engine_dir) / engine / "metadata.json"
+        served = json.loads(meta.read_text()).get("sizes", [[1024, 1024]]) if meta.is_file() else [[1024, 1024]]
+        return [size for size in WIDE_SIZES if list(size) in served]
+
+    square_ref, reference_ms = render_engine(reference_dir, reference)
+    square_cand, candidate_ms = render_engine(candidate_dir, candidate)
+    shapes = wide_sizes(candidate_dir, candidate)
+    compare = [] if rebuild else [size for size in shapes if size in wide_sizes(reference_dir, reference)]
+    wide_prompts = EVAL_PROMPTS[:WIDE_PROMPTS]
+    wide_ref = {size: render_engine(reference_dir, reference, wide_prompts, size=size)[0] for size in compare}
+    wide_cand = {size: render_engine(candidate_dir, candidate, wide_prompts, size=size)[0] for size in shapes}
+
     scorer = ClipScorer()
-    scores = {label: scorer.scores(images, EVAL_PROMPTS) for label, images in rows.items()}
+    key = lambda size: f"{size[0]}x{size[1]}"  # noqa: E731
+    scores = {
+        "reference": {"1024x1024": scorer.scores(square_ref, EVAL_PROMPTS),
+                      **{key(size): scorer.scores(images, wide_prompts) for size, images in wide_ref.items()}},
+        "candidate": {"1024x1024": scorer.scores(square_cand, EVAL_PROMPTS),
+                      **{key(size): scorer.scores(images, wide_prompts) for size, images in wide_cand.items()}},
+    }
     scorer.close()
-    verdict = judge(EVAL_PROMPTS, scores["reference"], scores["candidate"],
-                    reference_ms=reference_ms, candidate_ms=candidate_ms)
-    return verdict, contact_sheet({reference: reference_images, candidate: candidate_images}), scores
+
+    judged = ["1024x1024", *(key(size) for size in compare)]
+    prompts = [p for shape in judged for p in (EVAL_PROMPTS if shape == "1024x1024" else wide_prompts)]
+    verdict = judge(prompts,
+                    [s for shape in judged for s in scores["reference"][shape]],
+                    [s for shape in judged for s in scores["candidate"][shape]],
+                    reference_ms=reference_ms, candidate_ms=candidate_ms,
+                    speed_rule="no-slower" if rebuild else "faster")
+    if rebuild:
+        square = sum(scores["candidate"]["1024x1024"]) / len(EVAL_PROMPTS)
+        for size in shapes:
+            wide = scores["candidate"][key(size)]
+            if square - sum(wide) / len(wide) > MISS_DROP:
+                verdict.misses.append(f"{key(size)} renders score {square - sum(wide) / len(wide):.1f} below square")
+                verdict.max_misses = min(verdict.max_misses, len(verdict.misses) - 1)
+
+    rows = {f"{reference} 1024": square_ref, f"{candidate} 1024": square_cand}
+    for size in shapes:
+        if size in wide_ref:
+            rows[f"{reference} {key(size)}"] = wide_ref[size]
+        rows[f"{candidate} {key(size)}"] = wide_cand[size]
+    return verdict, contact_sheet(rows), scores

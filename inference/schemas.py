@@ -46,6 +46,9 @@ class Variant(_Camel):
     default_steps: int
     blurb: str
     licence: str
+    #: The (width, height) pairs this variant's engines serve, from the bundle's
+    #: metadata. Clients offer only these shapes.
+    sizes: list[list[int]] = Field(default_factory=lambda: [[1024, 1024]])
 
 
 class GenerationParams(_Camel):
@@ -57,8 +60,13 @@ class GenerationParams(_Camel):
     steps: int = Field(default=30, ge=1, le=60)
     guidance: float = Field(default=6.5, ge=0, le=20)
     seed: int = 0
-    width: int = Field(default=1024, ge=256, le=1024)
-    height: int = Field(default=1024, ge=256, le=1024)
+    # The widest shape any engine serves is 1536 (21:9). Which sizes a variant
+    # actually serves is the engine bundle's to say (metadata.json "sizes").
+    width: int = Field(default=1024, ge=256, le=1536)
+    height: int = Field(default=1024, ge=256, le=1536)
+    #: Stream small previews of the image as it forms (``preview`` SSE events).
+    #: Off by default, so clients that do not show them do not pay for them.
+    preview: bool = False
 
 
 def clamp_to_limits(params: GenerationParams) -> GenerationParams:
@@ -70,16 +78,19 @@ def clamp_to_limits(params: GenerationParams) -> GenerationParams:
     FastAPI app and a Registry at import time, and that worker deliberately
     defers all failable work to the first job.
 
+    Steps are clamped. Sizes are not: a side over the limit raises ValueError.
+    Clamping each side on its own used to turn a 1536x640 request into a
+    1024x640 image -- a different shape from the one asked for, recorded and
+    paid for as the one asked for (found 2026-10-16). Which sizes a variant
+    serves is checked by its backend.
+
     Reads `config` at call time, not import time, so the limits stay
     monkeypatchable in tests.
     """
-    return params.model_copy(
-        update={
-            "steps": min(params.steps, config.MAX_STEPS),
-            "width": min(params.width, config.MAX_DIM),
-            "height": min(params.height, config.MAX_DIM),
-        }
-    )
+    for side, value in (("width", params.width), ("height", params.height)):
+        if value > config.MAX_DIM:
+            raise ValueError(f"{side} {value} is over this service's limit of {config.MAX_DIM}")
+    return params.model_copy(update={"steps": min(params.steps, config.MAX_STEPS)})
 
 
 class LatencyBreakdown(_Camel):
@@ -99,6 +110,34 @@ class Metrics(_Camel):
     latency_ms: LatencyBreakdown
     throughput_steps_per_sec: float
     vram_peak_gb: float = Field(alias="vramPeakGB")
+
+
+class UpscaleParams(_Camel):
+    """POST /upscale body: enlarge an image 2x with the same engines (inference/upscale.py)."""
+
+    #: The image to enlarge, as a data URL (PNG, WebP or JPEG). Up to 1536 on its long side.
+    image: str = Field(min_length=32)
+    prompt: str = Field(min_length=1)
+    negative_prompt: str = ""
+    variant_id: str
+    seed: int = Field(default=1, ge=1)
+    #: How far each tile goes back into the noise: enough to draw real detail at
+    #: the new size, not enough to change what is there.
+    strength: float = Field(default=0.3, ge=0.1, le=0.6)
+    steps: int = Field(default=30, ge=10, le=60)
+    guidance: float = Field(default=6.5, ge=0, le=20)
+
+
+class UpscaleResult(_Camel):
+    image_url: str
+    variant_id: str
+    width: int
+    height: int
+    #: What it ran: tiles, and UNet calls across them (the cost of the upscale).
+    tiles: int
+    unet_calls: int
+    denoise_ms: int
+    total_ms: int
 
 
 class GenerationResult(_Camel):

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { PlanCards } from "@/components/marketing/PlanCards";
+import { allMedia } from "@/lib/media";
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton, Price } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
@@ -126,7 +127,7 @@ export default function PricingPage() {
         <p className="mb-8 max-w-2xl text-muted">
           A plan buys more credit than it costs, and puts you further up the queue when the GPUs are busy.
         </p>
-        <PlanCards paymentsEnabled={paymentsEnabled()} />
+        <PlanCards paymentsEnabled={paymentsEnabled()} swatches={allMedia().flatMap((item) => (item.swatch ? [item.swatch] : []))} />
       </section>
 
       {/* ------------------------------------------------- free and the API */}

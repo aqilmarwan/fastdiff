@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Archivo, Geist_Mono, Inter_Tight } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
+import { MotionRoot } from "@/components/media/MotionRoot";
 import { BRAND } from "@/lib/brand";
 
 /**
@@ -27,11 +28,12 @@ export const metadata: Metadata = {
   // deploy. It reads BRAND.origin so the rename stays a one-line change.
   metadataBase: new URL(BRAND.origin),
   title: {
-    default: `${BRAND.name} - SDXL inference, honestly measured`,
+    default: `${BRAND.name} - the cheapest image you'll make today`,
     template: `%s · ${BRAND.name}`,
   },
-  description:
-    "An image generation API for SDXL served as prebuilt TensorRT engines. Every response carries the server-measured latency breakdown, throughput and peak VRAM behind it.",
+  // The fallback for any page without its own: the creator pitch, as on the
+  // home page, not the developer one this app started as.
+  description: "Make images for a fraction of a cent each, with a receipt for every one.",
   // Only the SVG is declared here: app/favicon.ico is picked up by Next's file
   // convention and already emits its own <link>, so repeating it would just
   // duplicate the tag. /docs is a route handler, never renders through this
@@ -51,7 +53,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className={`${archivo.variable} ${interTight.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
-        {children}
+        <MotionRoot>{children}</MotionRoot>
         <Analytics />
       </body>
     </html>

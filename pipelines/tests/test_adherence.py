@@ -90,10 +90,29 @@ def test_gate_fails_an_engine_slower_than_fp16():
     assert adherence.judge(prompts, same, same).passed
 
 
+def test_rebuild_may_match_the_reference_speed_but_not_lose_it():
+    prompts = [f"p{i}" for i in range(4)]
+    same = [30.0] * 4
+    assert adherence.judge(prompts, same, same, reference_ms=1800, candidate_ms=1840, speed_rule="no-slower").passed
+    assert not adherence.judge(prompts, same, same, reference_ms=1800, candidate_ms=1900, speed_rule="no-slower").passed
+    # A quantized engine that is merely as fast as fp16 has no reason to ship.
+    assert not adherence.judge(prompts, same, same, reference_ms=1800, candidate_ms=1800).passed
+
+
+def test_miss_tolerance_scales_with_how_many_images_are_judged():
+    square = [f"p{i}" for i in range(16)]
+    assert adherence.judge(square, [30.0] * 16, [30.0] * 16).max_misses == adherence.MAX_MISSES
+    # 16 square plus 18 wide (6 prompts x 3 shapes) is twice the evidence.
+    both = square + [f"w{i}" for i in range(18)]
+    assert adherence.judge(both, [30.0] * 34, [30.0] * 34).max_misses == 2 * adherence.MAX_MISSES
+
+
 if __name__ == "__main__":
     test_xattn_recipes_keep_only_text_projections_fp16()
     test_calibration_spreads_across_prompts()
     test_eval_prompts_are_held_out()
     test_gate_passes_noise_and_fails_lost_subjects()
     test_gate_fails_an_engine_slower_than_fp16()
+    test_rebuild_may_match_the_reference_speed_but_not_lose_it()
+    test_miss_tolerance_scales_with_how_many_images_are_judged()
     print("ALL ADHERENCE TESTS PASSED")

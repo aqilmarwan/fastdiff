@@ -36,7 +36,16 @@ export type RequestContext = {
 /** Response body helper; handlers return this rather than building Responses. */
 export type Json = Record<string, unknown> | unknown[];
 
-export type HandlerResult = { body: Json; status?: number; headers?: Record<string, string> };
+export type HandlerResult = {
+  body: Json;
+  status?: number;
+  headers?: Record<string, string>;
+  /**
+   * Server-Sent Events instead of a JSON body. For routes that report work as
+   * it happens (the studio's live previews); `body` is ignored when set.
+   */
+  stream?: ReadableStream<Uint8Array>;
+};
 
 export function ok(body: Json, status = 200, headers?: Record<string, string>): HandlerResult {
   return { body, status, headers };
@@ -135,6 +144,7 @@ export function authenticated<C = unknown>(
     let body: Json = {};
     let extraHeaders: Record<string, string> = {};
     let setCookie: string | undefined;
+    let stream: ReadableStream<Uint8Array> | undefined;
 
     try {
       const resolved = await resolveActor(request, access);
@@ -148,6 +158,7 @@ export function authenticated<C = unknown>(
       status = result.status ?? 200;
       body = result.body;
       extraHeaders = result.headers ?? {};
+      stream = result.stream;
     } catch (error) {
       const apiError =
         error instanceof ApiError
@@ -197,17 +208,27 @@ export function authenticated<C = unknown>(
       });
     }
 
-    return Response.json(body, {
-      status,
-      headers: {
-        "x-request-id": requestId,
-        ...cors,
-        ...extraHeaders,
-        // Sent even when the request then failed: the visitor exists now, and
-        // a second shadow user per retry is exactly what the cookie prevents.
-        ...(setCookie ? { "set-cookie": setCookie } : {}),
-      },
-    });
+    const responseHeaders = {
+      "x-request-id": requestId,
+      ...cors,
+      ...extraHeaders,
+      // Sent even when the request then failed: the visitor exists now, and
+      // a second shadow user per retry is exactly what the cookie prevents.
+      ...(setCookie ? { "set-cookie": setCookie } : {}),
+    };
+    if (stream) {
+      return new Response(stream, {
+        status,
+        headers: {
+          ...responseHeaders,
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-transform",
+          // Proxies must not buffer: a preview that arrives late is no preview.
+          "x-accel-buffering": "no",
+        },
+      });
+    }
+    return Response.json(body, { status, headers: responseHeaders });
   };
 }
 

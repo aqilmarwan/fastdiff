@@ -12,6 +12,10 @@ import { savingForImage } from "@/lib/pricing/compare";
 import type { ModeCard } from "@/lib/studio/modes";
 
 import { CopyAsCode } from "./CopyAsCode";
+import { Resolve } from "@/components/media";
+import { ASPECTS, type AspectId } from "@/lib/aspects";
+import type { MediaItem } from "@/lib/media";
+
 import { ImageTile } from "./ImageTile";
 import { useStudio, isSettled, type Batch, type Job } from "./useStudio";
 import { BlockerNotice, SignupWall } from "./Walls";
@@ -38,11 +42,15 @@ export function Studio({
   modes,
   initialPrompt = "",
   autoGenerate = false,
+  showcase = [],
 }: {
   modes: ModeCard[];
   initialPrompt?: string;
   autoGenerate?: boolean;
+  /** Resolve clips for the empty state (section 18.5 H); none until rendered. */
+  showcase?: MediaItem[];
 }) {
+  const [reel, setReel] = useState(0);
   const { wallet } = useWallet();
   const { batches, generate, submitting, blocker, dismissBlocker } = useStudio();
 
@@ -52,6 +60,7 @@ export function Studio({
   const [n, setN] = useState<number>(() =>
     wallet.kind === "visitor" ? Math.max(1, Math.min(4, wallet.freeRemaining)) : 4,
   );
+  const [aspect, setAspect] = useState<AspectId>("1:1");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [guidance, setGuidance] = useState(DEFAULT_GUIDANCE);
   const [seed, setSeed] = useState(0);
@@ -59,6 +68,8 @@ export function Studio({
   const promptRef = useRef<HTMLTextAreaElement>(null);
 
   const mode = modes.find((m) => m.id === modeId)!;
+  // A shape the chosen mode's engine does not serve falls back to square.
+  const shape: AspectId = mode.aspects.includes(aspect) ? aspect : "1:1";
   const totalMicros = mode.priceMicros * n;
 
   const outOfFree = visitor && wallet.freeRemaining === 0;
@@ -77,7 +88,7 @@ export function Studio({
     const text = (override?.prompt ?? prompt).trim();
     if (!text || submitting) return;
     setFollowLatest(true);
-    void generate({ prompt: text, mode: modeId, n, negativePrompt, guidance, seed: override?.seed ?? seed });
+    void generate({ prompt: text, mode: modeId, n, aspect: shape, negativePrompt, guidance, seed: override?.seed ?? seed });
   }
 
   // Arrived from the home page's prompt box: make it straight away.
@@ -167,6 +178,39 @@ export function Studio({
           </p>
         </fieldset>
 
+        <fieldset>
+          <legend className="mb-3 text-xs font-medium uppercase tracking-[0.12em] text-faint">Shape</legend>
+          <div className="grid grid-cols-4 gap-1.5">
+            {ASPECTS.map((option) => {
+              const served = mode.aspects.includes(option.id);
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={option.id === shape}
+                  disabled={!served}
+                  title={served ? `${option.label}, ${option.width}x${option.height}` : `${option.label}: coming soon for ${mode.label}`}
+                  onClick={() => setAspect(option.id)}
+                  className={`flex flex-col items-center gap-1.5 border py-2 text-xs transition ${FOCUS_RING} ${
+                    option.id === shape
+                      ? "border-fg bg-panel-2 text-fg"
+                      : served
+                        ? "border-line text-muted hover:border-line-strong"
+                        : "cursor-not-allowed border-line text-faint opacity-50"
+                  }`}
+                >
+                  <span
+                    aria-hidden
+                    className="block h-3.5 border border-current"
+                    style={{ aspectRatio: `${option.width} / ${option.height}`, maxWidth: "1.75rem" }}
+                  />
+                  {option.id}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+
         <details className="group">
           <summary className={`cursor-pointer text-xs font-medium uppercase tracking-[0.12em] text-faint ${FOCUS_RING}`}>
             Advanced
@@ -228,10 +272,26 @@ export function Studio({
       <section aria-label="Canvas" className="flex min-h-[70vh] flex-col lg:min-h-0">
         <div className="flex-1 space-y-8 p-5 lg:overflow-y-auto">
           {blocker ? <BlockerNotice blocker={blocker} onDismiss={dismissBlocker} /> : null}
-          {outOfFree && !blocker ? <SignupWall /> : null}
+          {/* "Keep these" once there is something to keep (docs/frontend-rebuild-prompt.md,
+              8.3): not while the free batch is still forming, which would push the payoff
+              down the page; straight away for a visitor who used today's allowance earlier. */}
+          {outOfFree && !blocker && (batches.length === 0 || latestImage) ? <SignupWall /> : null}
 
           {batches.length === 0 && !outOfFree ? (
             <div className="mx-auto max-w-2xl py-16 text-center">
+              {showcase.length > 0 ? (
+                // Section 8.2: a real generation resolving at real speed, its
+                // receipt printing -- what pressing Generate does, before you do.
+                <div className="mx-auto mb-10 max-w-sm">
+                  <Resolve
+                    key={showcase[reel % showcase.length].id}
+                    item={showcase[reel % showcase.length]}
+                    sizes="24rem"
+                    modeLabel={modeById(showcase[reel % showcase.length].mode)?.label ?? ""}
+                    onCycleEnd={showcase.length > 1 ? () => setReel((n) => n + 1) : undefined}
+                  />
+                </div>
+              ) : null}
               <h1 className="display text-5xl sm:text-6xl">What will you make?</h1>
               <p className="mt-4 text-muted">
                 Describe it below. Every image shows what it cost{visitor ? ", and your first batch is free" : ""}.
@@ -371,7 +431,14 @@ function BatchView({
   const paid = made.reduce((sum, job) => sum + job.priceMicros, 0);
   const seconds = made.reduce((sum, job) => sum + (job.metrics?.latencyMs.total ?? 0) / 1000, 0);
   const label = modeById(batch.mode)?.label ?? batch.mode;
-  const columns = batch.jobs.length === 1 ? "grid-cols-1 max-w-md" : batch.jobs.length === 2 ? "grid-cols-2" : "grid-cols-2 md:grid-cols-4";
+  // Wide shapes get fewer, larger columns; a 21:9 tile four across is a sliver.
+  const wide = (batch.jobs[0]?.width ?? 1) / (batch.jobs[0]?.height ?? 1) >= 1.5;
+  const columns =
+    batch.jobs.length === 1
+      ? "grid-cols-1 max-w-md"
+      : wide || batch.jobs.length === 2
+        ? "grid-cols-1 md:grid-cols-2"
+        : "grid-cols-2 md:grid-cols-4";
 
   return (
     <article aria-label={`Batch: ${batch.prompt}`}>
@@ -447,7 +514,12 @@ function Detail({
 
       {job.imageUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={job.imageUrl} alt={job.prompt} className="aspect-square w-full bg-panel object-cover" />
+        <img
+          src={job.imageUrl}
+          alt={job.prompt}
+          className="w-full bg-panel object-cover"
+          style={{ aspectRatio: `${job.width} / ${job.height}` }}
+        />
       ) : null}
 
       <div className="mt-3 grid grid-cols-2 gap-2">
