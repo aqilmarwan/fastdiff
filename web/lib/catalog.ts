@@ -102,9 +102,9 @@ export const FALLBACK_VARIANTS: InferenceVariant[] = [
     base: "FLUX.1 [schnell]",
     loraName: null,
     sizeGB: 24.0,
-    vramGB: 33.0,
-    stepsPerSec: 9.8,
-    quality: 0,
+    vramGB: 35.9,
+    stepsPerSec: 2.5,
+    quality: 100,
     defaultSteps: 4,
     blurb:
       "Reference FLUX.1-schnell. Four steps, no classifier-free guidance -- the baseline the FP8 engine is measured against.",

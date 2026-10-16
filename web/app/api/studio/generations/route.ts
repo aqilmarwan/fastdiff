@@ -65,10 +65,11 @@ export const POST = authenticated(
     const mode = modeById(body.mode)!;
     const input = {
       prompt: body.prompt,
-      negativePrompt: body.negativePrompt,
+      // A prompt-only model ran without them; the record says so.
+      negativePrompt: mode.promptOnly ? "" : body.negativePrompt,
       variantId: mode.variantId,
       steps: mode.steps,
-      guidance: body.guidance,
+      guidance: mode.promptOnly ? 0 : body.guidance,
       seed: body.seed,
       ...(await sizeFor(mode.variantId, body.aspect)),
     };

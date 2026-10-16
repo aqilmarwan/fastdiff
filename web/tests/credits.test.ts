@@ -76,7 +76,11 @@ describe("pricing a request", () => {
 
   it("has no price for an engine nobody priced", () => {
     expect(quote("fp8-base", 28)).toBeNull();
-    expect(quote("bf16-schnell", 4)).toBeNull();
+    expect(quote("fp8-schnell", 4)).toBeNull();
+  });
+
+  it("prices FLUX.1-schnell as Sharp", () => {
+    expect(quote("bf16-schnell", 4)).toEqual({ priceMicros: 1_900, mode: "sharp" });
   });
 
   it("prices every mode through its own engine", () => {
