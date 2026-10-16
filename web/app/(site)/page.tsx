@@ -4,14 +4,15 @@ import Link from "next/link";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { HeroDemo } from "@/components/marketing/HeroDemo";
-import { ShowcaseGallery } from "@/components/marketing/ShowcaseGallery";
+import { DollarRiver } from "@/components/marketing/DollarRiver";
+import { Feed } from "@/components/media";
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton, Price, PriceTag } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, byCategory, heroBatch } from "@/lib/media";
+import { CATEGORIES, allMedia, byCategory, heroBatch } from "@/lib/media";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -48,9 +49,13 @@ export default function HomePage() {
   const cheapestPlan = PLANS[0];
   const hero = heroBatch();
   const heroSaving = hero ? savingForImage(hero[0].mode, hero[0].steps, hero[0].priceMicros) : null;
-  const gallery = CATEGORIES.map((category) => ({ ...category, images: byCategory(category.id, 12) })).filter(
-    (category) => category.images.length > 0,
-  );
+  // The living feed: every rendered item of each kind, motion first where there is any.
+  const motion = allMedia().filter((item) => item.kind === "seed-loop" || item.kind === "concept-morph");
+  const feed = [
+    ...CATEGORIES.map((category) => ({ id: category.id, label: category.label, items: byCategory(category.id, 24) })),
+    { id: "motion", label: "Motion", items: motion },
+  ].filter((tab) => tab.items.length > 0);
+  const river = [...byCategory("photoreal", 9), ...byCategory("product", 9)];
 
   return (
     <>
@@ -179,13 +184,20 @@ export default function HomePage() {
           </section>
         ) : null}
 
-        {/* -------------------------------------------------------- gallery */}
-        {gallery.length > 0 ? (
+        {/* ----------------------------------------------------------- feed */}
+        {feed.length > 0 ? (
           <section className="pt-section">
             <SectionHead kicker="Made here" title="Every one of these has a receipt.">
               Real images from the models we sell, each with what it cost to make. Pick one to make your own.
             </SectionHead>
-            <ShowcaseGallery categories={gallery} />
+            <Feed tabs={feed} />
+          </section>
+        ) : null}
+
+        {/* ------------------------------------------------ what $1 makes */}
+        {river.length > 0 ? (
+          <section className="pt-section">
+            <DollarRiver items={river} perDollar={Math.floor(1_000_000 / fast.priceMicros)} modeLabel={fast.label} />
           </section>
         ) : null}
 

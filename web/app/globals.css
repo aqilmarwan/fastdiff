@@ -119,6 +119,9 @@
   --animate-resolve: resolve 900ms var(--ease-editorial) both;
   --animate-pop: pop 380ms var(--ease-editorial) both;
   --animate-caret: caret 1s steps(1) infinite;
+  /* What a dollar makes: two copies of a row slide by one row's width. Slow on
+     purpose -- ambient, not a ticker. */
+  --animate-river: river 80s linear infinite;
 
   @keyframes print {
     from {
@@ -158,6 +161,11 @@
   @keyframes caret {
     50% {
       opacity: 0;
+    }
+  }
+  @keyframes river {
+    to {
+      transform: translateX(-50%);
     }
   }
 
