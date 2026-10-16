@@ -106,6 +106,34 @@ class Metrics(_Camel):
     vram_peak_gb: float = Field(alias="vramPeakGB")
 
 
+class UpscaleParams(_Camel):
+    """POST /upscale body: enlarge an image 2x with the same engines (inference/upscale.py)."""
+
+    #: The image to enlarge, as a data URL (PNG, WebP or JPEG). Up to 1536 on its long side.
+    image: str = Field(min_length=32)
+    prompt: str = Field(min_length=1)
+    negative_prompt: str = ""
+    variant_id: str
+    seed: int = Field(default=1, ge=1)
+    #: How far each tile goes back into the noise: enough to draw real detail at
+    #: the new size, not enough to change what is there.
+    strength: float = Field(default=0.3, ge=0.1, le=0.6)
+    steps: int = Field(default=30, ge=10, le=60)
+    guidance: float = Field(default=6.5, ge=0, le=20)
+
+
+class UpscaleResult(_Camel):
+    image_url: str
+    variant_id: str
+    width: int
+    height: int
+    #: What it ran: tiles, and UNet calls across them (the cost of the upscale).
+    tiles: int
+    unet_calls: int
+    denoise_ms: int
+    total_ms: int
+
+
 class GenerationResult(_Camel):
     image_url: str
     variant_id: str

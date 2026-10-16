@@ -447,6 +447,34 @@ class TensorRTBackend(_ResidentBundles):
             throughput=round(throughput, 2),
         )
 
+    def upscale(self, variant: Variant, serving: Serving, params, emit: Emit) -> dict:
+        """Enlarge an image 2x with this variant's engines (inference/upscale.py)."""
+        import upscale
+        from PIL import Image
+
+        bundle, cold, cold_ms = self._ensure_loaded(variant, serving)
+        if bundle.vae_encoder is None:
+            raise ValueError(f"{variant.id} cannot upscale: its bundle has no VAE encoder")
+        raw = base64.b64decode(params.image.split(",", 1)[1])
+        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        if max(image.size) > 1536 or image.width % 8 or image.height % 8:
+            raise ValueError(f"upscale takes images up to 1536 px whose sides are multiples of 8, not {image.size}")
+        started = time.perf_counter()
+        emit({"type": "status", "stage": "upscale", "message": "Upscaling 2x...", "cold": cold})
+        result, denoise_ms, tiles, calls = upscale.run(
+            bundle, self._encode, image, params.prompt, params.negative_prompt, params.seed,
+            params.steps, params.strength, params.guidance, emit,
+        )
+        return {
+            "image_url": _img_to_data_url(result),
+            "width": result.width,
+            "height": result.height,
+            "tiles": tiles,
+            "unet_calls": calls,
+            "denoise_ms": round(denoise_ms),
+            "total_ms": round((time.perf_counter() - started) * 1000.0),
+        }
+
     def _encode(self, bundle: _Bundle, prompt: str, negative: str):
         """SDXL dual-encoder conditioning. Returns (prompt_embeds[2,77,2048], pooled[2,1280])."""
         import torch
@@ -757,6 +785,18 @@ class Registry:
 
     def get(self, variant_id: str) -> Variant:
         return self._by_id[variant_id]
+
+    def upscale(self, params, emit: Emit):
+        """POST /upscale: only SDXL engine bundles with a VAE encoder can."""
+        from schemas import UpscaleResult
+
+        variant = self._by_id[params.variant_id]
+        serving = self._serving[variant.id]
+        backend = self._backends.get(serving.architecture, self.backend)
+        if not hasattr(backend, "upscale"):
+            raise ValueError(f"{variant.id} cannot upscale")
+        out = backend.upscale(variant, serving, params, emit)
+        return UpscaleResult(variant_id=variant.id, **out)
 
     def run(self, params: GenerationParams, emit: Emit) -> GenerationResult:
         variant = self._by_id[params.variant_id]

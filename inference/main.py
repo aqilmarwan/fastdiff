@@ -42,6 +42,7 @@ from schemas import (
     ImageData,
     ImageGenerationRequest,
     ImageGenerationResponse,
+    UpscaleParams,
     Variant,
     clamp_to_limits,
 )
@@ -140,13 +141,15 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
-async def _stream(params: GenerationParams) -> AsyncGenerator[str, None]:
-    """Run the (blocking) generation in a worker thread, yielding SSE frames.
+async def _stream(params, job=None) -> AsyncGenerator[str, None]:
+    """Run the (blocking) job -- a generation, or an upscale -- in a worker
+    thread, yielding SSE frames.
 
     Events emitted by the backend -- ``status`` / ``progress`` -- flow straight
     through; the terminal ``done`` (with the full result) or ``error`` frame is
     appended once the worker finishes.
     """
+    job = job or registry.run
     if not registry.has(params.variant_id):
         yield _sse({"type": "error", "message": f"unknown variant: {params.variant_id!r}"})
         return
@@ -161,7 +164,7 @@ async def _stream(params: GenerationParams) -> AsyncGenerator[str, None]:
 
     def worker() -> None:
         try:
-            result = registry.run(params, emit)
+            result = job(params, emit)
             emit({"type": "done", "result": result.model_dump(by_alias=True)})
         except Exception as exc:  # surface as an SSE error, never a 500 mid-stream
             log.exception("generation failed for variant %s", params.variant_id)
@@ -193,6 +196,17 @@ async def generate(params: GenerationParams) -> StreamingResponse:
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",  # disable proxy buffering so frames flush live
         },
+    )
+
+
+@app.post("/upscale")
+async def upscale(params: UpscaleParams) -> StreamingResponse:
+    """Enlarge an image 2x with the same engines (decision 23): SSE, a progress
+    event per tile, then the result."""
+    return StreamingResponse(
+        _stream(params, registry.upscale),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
 
 

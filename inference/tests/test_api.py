@@ -92,3 +92,25 @@ def test_unknown_variant_streams_error_not_500(client):
 def test_empty_prompt_is_rejected(client):
     resp = client.post("/generate", json={"prompt": "", "variantId": "fp16-base"})
     assert resp.status_code == 422                              # schema min_length=1
+
+
+def test_upscale_is_refused_by_a_plane_that_cannot_upscale(client):
+    """The demo plane has no engines, so no VAE encoder: /upscale says so as an
+    SSE error rather than failing the connection."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 64), (40, 80, 120)).save(buffer, format="PNG")
+    body = {
+        "image": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode(),
+        "prompt": "a lighthouse",
+        "variantId": client.get("/variants").json()[0]["id"],
+    }
+    response = client.post("/upscale", json=body)
+    assert response.status_code == 200
+    events = [line for line in response.text.splitlines() if line.startswith("data:")]
+    assert '"type": "error"' in events[-1]
+    assert "cannot upscale" in events[-1]
