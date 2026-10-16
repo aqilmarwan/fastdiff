@@ -97,7 +97,10 @@ export function ScrollStory({ chapters, label }: { chapters: Chapter[]; label: s
                 initial={false}
                 animate={{ opacity: index === active ? 1 : 0 }}
                 transition={fade}
-                className={index === 0 ? "relative" : "absolute inset-0"}
+                // The first chapter's media sets the stage's height; the rest are
+                // layered over it, centred, so short media (a chart) sits where
+                // its text does rather than at the top.
+                className={index === 0 ? "relative" : "absolute inset-0 flex flex-col justify-center"}
                 aria-hidden={index !== active}
               >
                 <Progress.Provider value={{ progress: scrollYProgress, index, count: chapters.length }}>

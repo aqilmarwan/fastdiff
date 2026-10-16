@@ -18,6 +18,7 @@ import {
   useChapterProgress,
   type FeedTab,
 } from "@/components/media";
+import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
 import { Button } from "@/components/ui";
 import type { MediaItem } from "@/lib/media";
 
@@ -104,6 +105,20 @@ export function MediaLab({ stills, feed, pair, parallax, clips }: Props) {
         ) : (
           <p className="text-sm text-faint">No clips in the manifest yet.</p>
         )}
+      </Section>
+
+      <Section title="How it's cheaper" note="The home page's scroll story, with the lab's Resolve clip for the filmstrip.">
+        <HowItsCheaper
+          resolve={clips.find((item) => item.filmstrip?.length) ?? null}
+          pair={pair.length === 2 ? [pair[0], pair[1]] : null}
+          still={stills[0]}
+          models={[{ name: "SDXL 1.0", licence: "CreativeML OpenRAIL++-M" }]}
+          costs={[
+            { label: "Centshot Fast", usd: 1.4, ours: true },
+            { label: "Together AI", usd: 1.99, ours: false },
+            { label: "Prodia", usd: 2.5, ours: false },
+          ]}
+        />
       </Section>
 
       <Section title="Feed">

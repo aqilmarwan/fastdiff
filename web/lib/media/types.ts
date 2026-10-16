@@ -71,5 +71,10 @@ export type MediaItem = {
   /** Clips only, AV1 renditions before H.264. */
   videos?: Rendition[];
   depthMap?: Rendition;
+  /**
+   * Resolve clips only: stills of the generation at evenly spaced real steps,
+   * first (pure noise) to last (the image), for the scroll story's filmstrip.
+   */
+  filmstrip?: (Rendition & { step: number })[];
   createdAt: string;
 };

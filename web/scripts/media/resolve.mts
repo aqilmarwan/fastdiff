@@ -146,9 +146,19 @@ for (const width of [640, ...widths.filter((w) => w > 640)]) {
   }
 }
 
+// Filmstrip: seven real steps, noise to image, for the scroll story (8.1, chapter 2).
+const filmstrip: (Rendition & { step: number })[] = [];
+for (const step of [0, 5, 10, 15, 20, 25, meta.steps]) {
+  const file = join(staging, `step-${String(step).padStart(2, "0")}.webp`);
+  const width = 384;
+  const height = Math.round((width * meta.height) / meta.width);
+  await sharp(join(frames, `f_${String(step).padStart(3, "0")}.jpg`)).resize(width, height).webp({ quality: 74 }).toFile(file);
+  filmstrip.push({ path: file, format: "webp", width, height, bytes: statSync(file).size, step });
+}
+
 // --- content-addressed placement ---------------------------------------------
 const hash = createHash("sha256");
-for (const rendition of [...videos, ...posters]) hash.update(readFileSync(rendition.path));
+for (const rendition of [...videos, ...posters, ...filmstrip]) hash.update(readFileSync(rendition.path));
 const sha8 = hash.digest("hex").slice(0, 8);
 const destination = join(WEB, "public", "m", id, sha8);
 mkdirSync(destination, { recursive: true });
@@ -184,6 +194,7 @@ const item: MediaItem = {
   post: [],
   posters: posters.map(place).sort((a, b) => b.width - a.width),
   videos: videos.map(place),
+  filmstrip: filmstrip.map((frame) => ({ ...place(frame), step: frame.step })),
   createdAt: new Date().toISOString().slice(0, 10),
 };
 

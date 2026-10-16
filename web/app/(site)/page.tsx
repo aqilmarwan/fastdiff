@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { HeroDemo } from "@/components/marketing/HeroDemo";
 import { DollarRiver } from "@/components/marketing/DollarRiver";
+import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
 import { Feed } from "@/components/media";
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton, Price, PriceTag } from "@/components/ui";
@@ -12,7 +13,7 @@ import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, allMedia, byCategory, heroBatch } from "@/lib/media";
+import { CATEGORIES, allMedia, byCategory, heroBatch, mediaById, type MediaItem } from "@/lib/media";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -56,6 +57,11 @@ export default function HomePage() {
     { id: "motion", label: "Motion", items: motion },
   ].filter((tab) => tab.items.length > 0);
   const river = [...byCategory("photoreal", 9), ...byCategory("product", 9)];
+  // The scroll story's evidence, as it is rendered (section 18.5 A and B); stills until then.
+  const stageResolve = allMedia().find((item) => item.kind === "resolve" && item.filmstrip?.length) ?? null;
+  const fastPair = allMedia().filter((item) => item.category === "compare");
+  const comparePair = fastPair.length >= 2 ? ([fastPair[0], fastPair[1]] as [MediaItem, MediaItem]) : null;
+  const storyStill = mediaById("photoreal-003") ?? byCategory("photoreal", 1)[0];
 
   return (
     <>
@@ -220,30 +226,24 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* ------------------------------------------------------------ why */}
+        {/* -------------------------------------------- how it's this cheap */}
         <section className="pt-section">
           <SectionHead kicker="How it is this cheap" title="No magic. Better engineering." />
-          <div className="grid gap-px bg-line md:grid-cols-3">
-            {[
-              {
-                title: "Same open models",
-                body: "SDXL 1.0, licensed for commercial use. What you make is yours to use.",
-              },
-              {
-                title: "Smarter engines",
-                body: "Compiled to TensorRT and quantised to INT8, so each image takes a fraction of the GPU time, with its quality measured against the full-precision original.",
-              },
-              {
-                title: "Cheaper GPUs, kept busy",
-                body: "Workhorse cards rather than flagship ones, and prices set from what an image actually costs us to make.",
-              },
-            ].map((item) => (
-              <div key={item.title} className="bg-ink p-6">
-                <h3 className="text-lg text-fg">{item.title}</h3>
-                <p className="mt-3 text-muted">{item.body}</p>
-              </div>
-            ))}
-          </div>
+          <HowItsCheaper
+            resolve={stageResolve}
+            pair={comparePair}
+            still={storyStill}
+            models={[{ name: "SDXL 1.0", licence: "CreativeML OpenRAIL++-M" }]}
+            costs={[
+              { label: `${BRAND.name} ${fast.label}`, usd: microsToUsd(fast.priceMicros) * 1000, ours: true },
+              ...fastComparison.market.map((row) => ({
+                label: row.price.competitor,
+                usd: row.usd * 1000,
+                ours: false,
+                source: row.price.source,
+              })),
+            ]}
+          />
         </section>
 
         {/* ---------------------------------------------------------- plans */}
