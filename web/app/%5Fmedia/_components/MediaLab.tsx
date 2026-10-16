@@ -20,6 +20,7 @@ import {
 } from "@/components/media";
 import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
 import { Button } from "@/components/ui";
+import { BRAND } from "@/lib/brand";
 import type { MediaItem } from "@/lib/media";
 
 type Props = { stills: MediaItem[]; feed: FeedTab[]; pair: MediaItem[]; parallax: MediaItem[]; clips: MediaItem[] };
@@ -114,7 +115,7 @@ export function MediaLab({ stills, feed, pair, parallax, clips }: Props) {
           still={stills[0]}
           models={[{ name: "SDXL 1.0", licence: "CreativeML OpenRAIL++-M" }]}
           costs={[
-            { label: "Centshot Fast", usd: 1.4, ours: true },
+            { label: `${BRAND.name} Fast`, usd: 1.4, ours: true },
             { label: "Together AI", usd: 1.99, ours: false },
             { label: "Prodia", usd: 2.5, ours: false },
           ]}
