@@ -45,4 +45,6 @@ export const transition = {
   media: { duration: duration.cinematic, ease: ease.cinema },
   stage: { duration: duration.epic, ease: ease.cinema },
   exit: { duration: duration.fast, ease: ease.exit },
+  /** No motion: what every transition becomes under reduced motion or "Pause motion". */
+  still: { duration: 0 },
 } as const;

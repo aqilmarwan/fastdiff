@@ -54,6 +54,13 @@ export type MediaItem = {
   frames?: number;
   fps?: number;
   timing?: "real-speed" | `retimed:${number}`;
+  /**
+   * Resolve clips only: the clip's timeline in seconds -- a hold on pure noise
+   * (`leadIn`), the generation itself at real speed (`run`, the measured GPU
+   * time), then a hold on the finished image (`hold`). The ticker and price on
+   * the page are driven from these, so they match the frames exactly (17.4).
+   */
+  timeline?: { leadIn: number; run: number; hold: number };
   /** What a customer would pay for every frame, at the price list in force when rendered, plus post steps. */
   priceMicros: number;
   /** Server-measured GPU time across every frame. */
