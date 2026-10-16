@@ -20,7 +20,9 @@
  * client whose stream breaks polls as before.
  */
 
-import { freeLimitReached, insufficientCredit } from "@/lib/api/errors";
+import { freeLimitReached, insufficientCredit, invalidRequest } from "@/lib/api/errors";
+import { fetchVariants } from "@/lib/api/inference";
+import { aspectById, servedAspects, type AspectId } from "@/lib/aspects";
 import { authenticated, ok, type HandlerResult } from "@/lib/api/handler";
 import type { Logger } from "@/lib/api/logger";
 import { studioGenerationBody } from "@/lib/api/schemas";
@@ -40,8 +42,20 @@ import type { Actor } from "@/lib/repo/actor";
 import type { Generation } from "@/lib/db/schema";
 import { createGenerations, getGenerationsByIds } from "@/lib/repo/generations";
 
-/** Every engine is built for one shape today; the studio offers only it. */
-const SIZE = { width: 1024, height: 1024 };
+/**
+ * The size for a requested aspect, if the mode's engine serves it. The backend
+ * reports what each variant serves (GET /variants); if it cannot be asked,
+ * only square is offered, as the engines always serve it.
+ */
+async function sizeFor(variantId: string, aspect: AspectId) {
+  const { width, height } = aspectById(aspect);
+  if (aspect === "1:1") return { width, height };
+  const variant = (await fetchVariants().catch(() => [])).find((v) => v.id === variantId);
+  if (!servedAspects(variant?.sizes).includes(aspect)) {
+    throw invalidRequest(`The ${aspect} shape is not available for this mode yet.`);
+  }
+  return { width, height };
+}
 
 export const POST = authenticated(
   "/api/studio/generations",
@@ -56,7 +70,7 @@ export const POST = authenticated(
       steps: mode.steps,
       guidance: body.guidance,
       seed: body.seed,
-      ...SIZE,
+      ...(await sizeFor(mode.variantId, body.aspect)),
     };
 
     if (actor.via === "anonymous") {

@@ -84,6 +84,8 @@ export type InferenceVariant = {
    * list until it does.
    */
   available?: boolean;
+  /** The (width, height) pairs its engines serve. Older services do not send it: square only. */
+  sizes?: number[][];
 };
 
 async function catalogOf(url: string): Promise<InferenceVariant[]> {

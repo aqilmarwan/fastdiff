@@ -13,6 +13,8 @@
 
 import { z } from "zod";
 
+import { ASPECT_IDS } from "@/lib/aspects";
+
 export const GENERATION_STATUSES = [
   "queued",
   "running",
@@ -56,6 +58,7 @@ export const studioGenerationBody = z.object({
   guidance: z.number().min(0).max(20).default(6.5),
   seed: z.int().min(0).max(2_147_483_647).default(0),
   n: z.int().min(1).max(8).default(4),
+  aspect: z.enum(ASPECT_IDS).default("1:1"),
 });
 
 export const listGenerationsQuery = z

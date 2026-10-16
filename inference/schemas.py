@@ -46,6 +46,9 @@ class Variant(_Camel):
     default_steps: int
     blurb: str
     licence: str
+    #: The (width, height) pairs this variant's engines serve, from the bundle's
+    #: metadata. Clients offer only these shapes.
+    sizes: list[list[int]] = Field(default_factory=lambda: [[1024, 1024]])
 
 
 class GenerationParams(_Camel):
@@ -75,16 +78,19 @@ def clamp_to_limits(params: GenerationParams) -> GenerationParams:
     FastAPI app and a Registry at import time, and that worker deliberately
     defers all failable work to the first job.
 
+    Steps are clamped. Sizes are not: a side over the limit raises ValueError.
+    Clamping each side on its own used to turn a 1536x640 request into a
+    1024x640 image -- a different shape from the one asked for, recorded and
+    paid for as the one asked for (found 2026-10-16). Which sizes a variant
+    serves is checked by its backend.
+
     Reads `config` at call time, not import time, so the limits stay
     monkeypatchable in tests.
     """
-    return params.model_copy(
-        update={
-            "steps": min(params.steps, config.MAX_STEPS),
-            "width": min(params.width, config.MAX_DIM),
-            "height": min(params.height, config.MAX_DIM),
-        }
-    )
+    for side, value in (("width", params.width), ("height", params.height)):
+        if value > config.MAX_DIM:
+            raise ValueError(f"{side} {value} is over this service's limit of {config.MAX_DIM}")
+    return params.model_copy(update={"steps": min(params.steps, config.MAX_STEPS)})
 
 
 class LatencyBreakdown(_Camel):

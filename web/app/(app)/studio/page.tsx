@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { Studio } from "@/components/studio/Studio";
+import { fetchVariants } from "@/lib/api/inference";
 import { BRAND } from "@/lib/brand";
 import { modeCards } from "@/lib/studio/modes";
 
@@ -20,5 +21,10 @@ export default async function StudioPage({
   searchParams: Promise<{ prompt?: string; go?: string }>;
 }) {
   const { prompt, go } = await searchParams;
-  return <Studio modes={modeCards()} initialPrompt={prompt?.slice(0, 2000) ?? ""} autoGenerate={go === "1"} />;
+  // The shapes each mode can make, from the engines themselves; square if the
+  // backend cannot be asked right now.
+  const sizes = new Map(
+    (await fetchVariants().catch(() => [])).map((variant) => [variant.id, variant.sizes ?? [[1024, 1024]]]),
+  );
+  return <Studio modes={modeCards(sizes)} initialPrompt={prompt?.slice(0, 2000) ?? ""} autoGenerate={go === "1"} />;
 }

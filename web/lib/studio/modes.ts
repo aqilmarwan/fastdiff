@@ -9,6 +9,7 @@
  * guessed one.
  */
 
+import { servedAspects, type AspectId } from "@/lib/aspects";
 import { FALLBACK_VARIANTS } from "@/lib/catalog";
 import { licenceOf } from "@/lib/licensing";
 import { MODES, type ModeId } from "@/lib/pricing/config";
@@ -24,9 +25,12 @@ export type ModeCard = {
   variantId: string;
   precision: string;
   licence: { name: string; url: string } | null;
+  /** The shapes its engine serves right now (decision 21); square when unknown. */
+  aspects: AspectId[];
 };
 
-export function modeCards(): ModeCard[] {
+/** `sizes`: what the backend reports each variant serves (GET /variants), when reachable. */
+export function modeCards(sizes: Map<string, number[][]> = new Map()): ModeCard[] {
   return MODES.map((mode) => {
     const variant = FALLBACK_VARIANTS.find((v) => v.id === mode.variantId);
     const licence = licenceOf(variant?.licence);
@@ -40,6 +44,7 @@ export function modeCards(): ModeCard[] {
       variantId: mode.variantId,
       precision: variant?.precision ?? "unknown",
       licence: licence ? { name: licence.name, url: licence.url } : null,
+      aspects: servedAspects(sizes.get(mode.variantId)),
     };
   });
 }

@@ -30,6 +30,8 @@ export function ImageTile({
 }) {
   const [now, setNow] = useState(() => Date.now());
   const busy = job.status === "queued" || job.status === "running";
+  // Every state takes the image's real shape before it exists, so nothing shifts.
+  const shape = { aspectRatio: `${job.width} / ${job.height}` };
 
   useEffect(() => {
     if (!busy) return;
@@ -44,7 +46,8 @@ export function ImageTile({
         onClick={onSelect}
         aria-pressed={selected}
         aria-label={`Open image: ${job.prompt}`}
-        className={`group relative block aspect-square w-full overflow-hidden bg-panel ${FOCUS_RING} ${
+        style={shape}
+        className={`group relative block w-full overflow-hidden bg-panel ${FOCUS_RING} ${
           selected ? "outline-2 outline-offset-2 outline-fg" : ""
         }`}
       >
@@ -74,7 +77,7 @@ export function ImageTile({
 
   if (job.status === "failed" || job.status === "canceled") {
     return (
-      <div className="grid aspect-square place-items-center border border-dashed border-line-strong bg-ink-2 p-4 text-center">
+      <div style={shape} className="grid place-items-center border border-dashed border-line-strong bg-ink-2 p-4 text-center">
         <div>
           <p className="text-sm text-fg">{job.status === "failed" ? "Did not render" : "Canceled"}</p>
           <p className="mt-1 text-xs text-muted">
@@ -88,7 +91,7 @@ export function ImageTile({
   const elapsed = Math.max(0, (now - startedAt) / 1000);
   if (job.preview) {
     return (
-      <div className="relative aspect-square overflow-hidden bg-panel" aria-busy="true" aria-label="Rendering">
+      <div style={shape} className="relative overflow-hidden bg-panel" aria-busy="true" aria-label="Rendering">
         {/* A real frame from the engine at this step, small and softened: a glimpse, not the image. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={job.preview.image} alt="" className="size-full scale-105 object-cover blur-[2px]" />
@@ -99,7 +102,7 @@ export function ImageTile({
     );
   }
   return (
-    <div className="relative grid aspect-square place-items-center overflow-hidden bg-panel" aria-busy="true">
+    <div style={shape} className="relative grid place-items-center overflow-hidden bg-panel" aria-busy="true">
       {/* A slow sweep, not a fake percentage. Collapses under reduced motion. */}
       <div aria-hidden className="absolute inset-0 animate-pulse bg-linear-to-br from-panel via-panel-2 to-panel" />
       <div className="relative text-center">

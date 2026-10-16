@@ -61,9 +61,10 @@ CORS_ORIGINS: list[str] = _list(
     "STUDIO_CORS_ORIGINS", "http://localhost:3000,http://localhost:3100"
 )
 
-# Generation guard-rails (also clamped per-request).
+# Generation guard-rails: steps are clamped per request; a side over MAX_DIM is refused.
 MAX_STEPS: int = int(os.getenv("STUDIO_MAX_STEPS", "60"))
-MAX_DIM: int = int(os.getenv("STUDIO_MAX_DIM", "1024"))
+# The widest side any engine serves is 1536 (21:9, SDXL_SIZES below).
+MAX_DIM: int = int(os.getenv("STUDIO_MAX_DIM", "1536"))
 
 # Override variants.yaml's `max_resident` (engine bundles kept hot in VRAM). Set to
 # 1 on a 24GB card (A10G/L4) so a second bundle can't OOM the GPU; None = use YAML.
@@ -81,3 +82,8 @@ BACKEND: str | None = os.getenv("STUDIO_BACKEND")
 #   xformers- xFormers memory-efficient attention.
 #   vanilla - naive matmul-softmax-matmul (no fusion); the "flash off" baseline.
 ATTENTION: str = os.getenv("STUDIO_ATTENTION", "sdpa")
+
+#: Every (width, height) an SDXL engine bundle can serve (decision 21). Mirrors
+#: pipelines/build_engines.py SDXL_SIZES, which builds them; a test keeps the
+#: two equal. Planes without engines (demo, diffusers) offer these for SDXL.
+SDXL_SIZES: tuple = ((1024, 1024), (1344, 768), (768, 1344), (1536, 640))

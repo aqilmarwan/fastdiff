@@ -114,3 +114,38 @@ def test_upscale_is_refused_by_a_plane_that_cannot_upscale(client):
     events = [line for line in response.text.splitlines() if line.startswith("data:")]
     assert '"type": "error"' in events[-1]
     assert "cannot upscale" in events[-1]
+
+
+def test_variants_report_the_shapes_they_serve(client):
+    """Clients offer only what the engines make; the demo plane draws any shape
+    and offers the SDXL engines' shapes, so the studio can be exercised locally."""
+    variants = client.get("/variants").json()
+    sdxl = next(v for v in variants if v["id"] == "int8-base")
+    assert [1536, 640] in sdxl["sizes"] and [1024, 1024] in sdxl["sizes"]
+
+
+def test_a_wide_request_is_made_at_exactly_its_size(client):
+    """A 21:9 request must come back 1536x640. The guard-rail used to clamp each
+    side on its own, which made it 1024x640 -- a different shape, recorded and
+    paid for as the one asked for."""
+    import base64
+    import io
+    import json
+
+    from PIL import Image
+
+    variant = client.get("/variants").json()[0]["id"]
+    response = client.post("/generate", json={"prompt": "a lighthouse", "variantId": variant, "width": 1536, "height": 640, "steps": 2})
+    done = [json.loads(line[5:]) for line in response.text.splitlines() if line.startswith("data:") and '"done"' in line][0]
+    image = Image.open(io.BytesIO(base64.b64decode(done["result"]["imageUrl"].split(",", 1)[1])))
+    assert image.size == (1536, 640)
+
+
+def test_a_side_over_the_limit_is_refused_not_resized(client, monkeypatch):
+    import config
+
+    monkeypatch.setattr(config, "MAX_DIM", 1024)
+    variant = client.get("/variants").json()[0]["id"]
+    response = client.post("/generate", json={"prompt": "a lighthouse", "variantId": variant, "width": 1536, "height": 640})
+    assert response.status_code == 422
+    assert "over this service's limit" in response.json()["detail"]

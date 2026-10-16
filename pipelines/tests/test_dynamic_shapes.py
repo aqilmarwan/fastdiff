@@ -91,3 +91,11 @@ def test_unet_exports_with_dynamic_height_and_width(tmp_path):
             want = Wrap(unet)(*args).numpy()
         assert got.shape[2:] == (h, w)
         assert abs(got - want).max() < 1e-3, (h, w)
+
+
+def test_serving_knows_the_sizes_the_build_makes():
+    """inference/config.py offers the shapes pipelines/build_engines.py builds."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "inference"))
+    import config as serving_config
+
+    assert tuple(serving_config.SDXL_SIZES) == tuple(SDXL_SIZES)

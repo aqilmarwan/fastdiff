@@ -188,8 +188,12 @@ async def _stream(params, job=None) -> AsyncGenerator[str, None]:
 
 @app.post("/generate")
 async def generate(params: GenerationParams) -> StreamingResponse:
+    try:
+        params = clamp_to_limits(params)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     return StreamingResponse(
-        _stream(clamp_to_limits(params)),
+        _stream(params),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -268,12 +272,13 @@ async def images_generations(req: ImageGenerationRequest) -> ImageGenerationResp
             width=width,
             height=height,
         )
-    except ValidationError as exc:
+        params = clamp_to_limits(params)
+    except (ValidationError, ValueError) as exc:
         raise HTTPException(400, f"invalid generation parameters: {exc}") from None
 
     try:
         async with _generating:
-            result = await asyncio.to_thread(registry.run, clamp_to_limits(params), lambda event: None)
+            result = await asyncio.to_thread(registry.run, params, lambda event: None)
     except Exception as exc:
         log.exception("generation failed for variant %s", variant_id)
         raise HTTPException(500, f"generation failed: {exc}") from None

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { AspectId } from "@/lib/aspects";
 import type { ModeId } from "@/lib/pricing/config";
 
 import { useWallet } from "./WalletContext";
@@ -17,6 +18,8 @@ export type Job = {
   seed: number;
   steps: number;
   guidance: number;
+  width: number;
+  height: number;
   imageUrl: string | null;
   error: string | null;
   metrics: { latencyMs: { total: number; denoise: number; vaeDecode: number }; throughputStepsPerSec: number; vramPeakGB: number } | null;
@@ -48,6 +51,7 @@ export type GenerateRequest = {
   prompt: string;
   mode: ModeId;
   n: number;
+  aspect?: AspectId;
   negativePrompt?: string;
   guidance?: number;
   seed?: number;

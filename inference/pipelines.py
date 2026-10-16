@@ -689,6 +689,21 @@ class Registry:
         max_resident = config.MAX_RESIDENT or max_resident or 2
         self._by_id = {v.id: v for v in self._variants}
         self._build_backends(architectures, base_models, max_resident)
+        for variant in self._variants:
+            variant.sizes = self._served_sizes(variant.id)
+
+    def _served_sizes(self, variant_id: str) -> list[list[int]]:
+        """The shapes a variant can actually make: what its engine bundle says it was
+        built for, or 1024x1024 for a bundle that says nothing. Planes without
+        engines can draw anything, and offer what the engines will serve."""
+        serving = self._serving[variant_id]
+        if not isinstance(self.backend, TensorRTBackend):
+            return [list(size) for size in config.SDXL_SIZES] if serving.architecture == "sdxl" else [[1024, 1024]]
+        meta = config.ENGINE_DIR / serving.engine / "metadata.json"
+        try:
+            return [list(size) for size in json.loads(meta.read_text()).get("sizes", [[1024, 1024]])]
+        except (OSError, ValueError):
+            return [[1024, 1024]]
 
     def _load_catalog(self, doc: dict, base: str, arch: str) -> None:
         for raw in doc["variants"]:

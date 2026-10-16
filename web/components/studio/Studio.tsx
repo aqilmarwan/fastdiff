@@ -12,6 +12,8 @@ import { savingForImage } from "@/lib/pricing/compare";
 import type { ModeCard } from "@/lib/studio/modes";
 
 import { CopyAsCode } from "./CopyAsCode";
+import { ASPECTS, type AspectId } from "@/lib/aspects";
+
 import { ImageTile } from "./ImageTile";
 import { useStudio, isSettled, type Batch, type Job } from "./useStudio";
 import { BlockerNotice, SignupWall } from "./Walls";
@@ -52,6 +54,7 @@ export function Studio({
   const [n, setN] = useState<number>(() =>
     wallet.kind === "visitor" ? Math.max(1, Math.min(4, wallet.freeRemaining)) : 4,
   );
+  const [aspect, setAspect] = useState<AspectId>("1:1");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [guidance, setGuidance] = useState(DEFAULT_GUIDANCE);
   const [seed, setSeed] = useState(0);
@@ -59,6 +62,8 @@ export function Studio({
   const promptRef = useRef<HTMLTextAreaElement>(null);
 
   const mode = modes.find((m) => m.id === modeId)!;
+  // A shape the chosen mode's engine does not serve falls back to square.
+  const shape: AspectId = mode.aspects.includes(aspect) ? aspect : "1:1";
   const totalMicros = mode.priceMicros * n;
 
   const outOfFree = visitor && wallet.freeRemaining === 0;
@@ -77,7 +82,7 @@ export function Studio({
     const text = (override?.prompt ?? prompt).trim();
     if (!text || submitting) return;
     setFollowLatest(true);
-    void generate({ prompt: text, mode: modeId, n, negativePrompt, guidance, seed: override?.seed ?? seed });
+    void generate({ prompt: text, mode: modeId, n, aspect: shape, negativePrompt, guidance, seed: override?.seed ?? seed });
   }
 
   // Arrived from the home page's prompt box: make it straight away.
@@ -165,6 +170,39 @@ export function Studio({
               ? `${wallet.freeRemaining} of ${wallet.freeDaily} free images left today.`
               : `${formatUsd(microsToUsd(totalMicros))} for ${n}. More tries, better picks.`}
           </p>
+        </fieldset>
+
+        <fieldset>
+          <legend className="mb-3 text-xs font-medium uppercase tracking-[0.12em] text-faint">Shape</legend>
+          <div className="grid grid-cols-4 gap-1.5">
+            {ASPECTS.map((option) => {
+              const served = mode.aspects.includes(option.id);
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={option.id === shape}
+                  disabled={!served}
+                  title={served ? `${option.label}, ${option.width}x${option.height}` : `${option.label}: coming soon for ${mode.label}`}
+                  onClick={() => setAspect(option.id)}
+                  className={`flex flex-col items-center gap-1.5 border py-2 text-xs transition ${FOCUS_RING} ${
+                    option.id === shape
+                      ? "border-fg bg-panel-2 text-fg"
+                      : served
+                        ? "border-line text-muted hover:border-line-strong"
+                        : "cursor-not-allowed border-line text-faint opacity-50"
+                  }`}
+                >
+                  <span
+                    aria-hidden
+                    className="block h-3.5 border border-current"
+                    style={{ aspectRatio: `${option.width} / ${option.height}`, maxWidth: "1.75rem" }}
+                  />
+                  {option.id}
+                </button>
+              );
+            })}
+          </div>
         </fieldset>
 
         <details className="group">
@@ -374,7 +412,14 @@ function BatchView({
   const paid = made.reduce((sum, job) => sum + job.priceMicros, 0);
   const seconds = made.reduce((sum, job) => sum + (job.metrics?.latencyMs.total ?? 0) / 1000, 0);
   const label = modeById(batch.mode)?.label ?? batch.mode;
-  const columns = batch.jobs.length === 1 ? "grid-cols-1 max-w-md" : batch.jobs.length === 2 ? "grid-cols-2" : "grid-cols-2 md:grid-cols-4";
+  // Wide shapes get fewer, larger columns; a 21:9 tile four across is a sliver.
+  const wide = (batch.jobs[0]?.width ?? 1) / (batch.jobs[0]?.height ?? 1) >= 1.5;
+  const columns =
+    batch.jobs.length === 1
+      ? "grid-cols-1 max-w-md"
+      : wide || batch.jobs.length === 2
+        ? "grid-cols-1 md:grid-cols-2"
+        : "grid-cols-2 md:grid-cols-4";
 
   return (
     <article aria-label={`Batch: ${batch.prompt}`}>
@@ -450,7 +495,12 @@ function Detail({
 
       {job.imageUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={job.imageUrl} alt={job.prompt} className="aspect-square w-full bg-panel object-cover" />
+        <img
+          src={job.imageUrl}
+          alt={job.prompt}
+          className="w-full bg-panel object-cover"
+          style={{ aspectRatio: `${job.width} / ${job.height}` }}
+        />
       ) : null}
 
       <div className="mt-3 grid grid-cols-2 gap-2">
