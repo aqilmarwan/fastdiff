@@ -47,9 +47,11 @@ async function still(item: MediaItem, width: number): Promise<string | null> {
 type Card = { kicker: string; title: string; line: string; items: MediaItem[] };
 
 export async function ogCard({ kicker, title, line, items }: Card): Promise<ImageResponse> {
-  const tiles = (await Promise.all(items.slice(0, 4).map(async (item) => ({ item, src: await still(item, 260) })))).filter(
-    (tile): tile is { item: MediaItem; src: string } => tile.src !== null,
-  );
+  // The first four that can be drawn here: an item whose files live on the
+  // media origin is skipped for the next, rather than leaving a gap.
+  const tiles = (await Promise.all(items.map(async (item) => ({ item, src: await still(item, 260) }))))
+    .filter((tile): tile is { item: MediaItem; src: string } => tile.src !== null)
+    .slice(0, 4);
   const mark = `data:image/svg+xml;base64,${(await readFile(join(root, "public/favicon.svg"))).toString("base64")}`;
 
   return new ImageResponse(

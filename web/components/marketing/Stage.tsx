@@ -18,7 +18,7 @@
 
 import { ArrowRight } from "lucide-react";
 import { AnimatePresence, m } from "motion/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { Resolve, useMotionPrefs } from "@/components/media";
 import { FOCUS_RING } from "@/components/ui";
@@ -62,7 +62,7 @@ export function Stage({ shots, modeLabel, saving, headline, lede, cta, starters 
     };
   }, [prompt, prefs.animate, touched]);
 
-  const next = () => setIndex((current) => (current + 1) % shots.length);
+  const next = useCallback(() => setIndex((current) => (current + 1) % shots.length), [shots.length]);
   const placeholder = !prefs.animate || touched ? "Describe an image…" : prompt.slice(0, typed) || " ";
 
   return (
@@ -78,7 +78,7 @@ export function Stage({ shots, modeLabel, saving, headline, lede, cta, starters 
           className="absolute inset-0 -z-10"
         >
           <div className="hidden h-full lg:block">
-            <Resolve item={shot.wide} sizes="100vw" modeLabel={modeLabel} saving={saving} onCycleEnd={shots.length > 1 ? next : undefined} stage className="size-full" />
+            <Resolve item={shot.wide} sizes="100vw" modeLabel={modeLabel} saving={saving} onCycleEnd={shots.length > 1 ? next : undefined} stage shownWhen="(min-width: 1024px)" className="size-full" />
           </div>
           <div className="h-full lg:hidden">
             <Resolve
@@ -87,6 +87,8 @@ export function Stage({ shots, modeLabel, saving, headline, lede, cta, starters 
               modeLabel={modeLabel}
               saving={saving}
               onCycleEnd={shots.length > 1 ? next : undefined}
+              stage
+              shownWhen="(max-width: 1023.98px)"
               className="size-full"
             />
           </div>

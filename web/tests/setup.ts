@@ -65,6 +65,15 @@ vi.mock("@/lib/api/inference", () => ({
       vramPeakGB: 18.4,
     },
   })),
+  runUpscale: vi.fn(async () => ({
+    imageUrl: "data:image/png;base64,iVBORw0KGgoUPSCALED",
+    metrics: {
+      cold: false,
+      latencyMs: { coldLoad: 0, denoise: 185, vaeDecode: 0, total: 1470 },
+      throughputStepsPerSec: 0,
+      vramPeakGB: 0,
+    },
+  })),
 }));
 
 let client: PGlite;

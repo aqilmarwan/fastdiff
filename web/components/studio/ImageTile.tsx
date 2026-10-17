@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { FOCUS_RING, PriceTag } from "@/components/ui";
-import { microsToUsd, modeById } from "@/lib/pricing/config";
+import { SDXL_WAKE_SECONDS, microsToUsd, modeById } from "@/lib/pricing/config";
 
 import type { Job } from "./useStudio";
 
@@ -121,10 +121,15 @@ export function ImageTile({
 export const WAKE_AFTER_SECONDS = 5;
 
 /** What a tile with no preview yet says while it waits, given how long it has waited. */
-export function pendingLabel(job: Pick<Job, "status" | "mode">, elapsed: number): { title: string; note: string | null } {
+export function pendingLabel(job: Pick<Job, "status" | "mode" | "sourceId">, elapsed: number): { title: string; note: string | null } {
+  // Upscale runs on the SDXL service, whatever made the source image.
   const mode = job.mode ? modeById(job.mode) : undefined;
-  if (mode?.wakeSeconds && elapsed >= WAKE_AFTER_SECONDS) {
-    return { title: `${mode.label} is starting up`, note: `About ${mode.wakeSeconds >= 60 ? "a minute" : `${mode.wakeSeconds}s`} the first time` };
+  const wake = job.sourceId ? SDXL_WAKE_SECONDS : mode?.wakeSeconds;
+  if (wake && elapsed >= WAKE_AFTER_SECONDS) {
+    const minutes = Math.ceil(wake / 60);
+    const wait = wake < 60 ? `Up to ${wake}s` : `Up to ${minutes === 1 ? "a minute" : `${minutes} minutes`}`;
+    return { title: job.sourceId ? "The upscaler is starting up" : `${mode!.label} is starting up`, note: `${wait} the first time` };
   }
+  if (job.sourceId) return { title: job.status === "queued" ? "Waiting for a GPU" : "Upscaling", note: null };
   return { title: job.status === "queued" ? "Waiting for a GPU" : "Rendering", note: null };
 }

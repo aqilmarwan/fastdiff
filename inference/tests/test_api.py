@@ -94,26 +94,29 @@ def test_empty_prompt_is_rejected(client):
     assert resp.status_code == 422                              # schema min_length=1
 
 
-def test_upscale_is_refused_by_a_plane_that_cannot_upscale(client):
-    """The demo plane has no engines, so no VAE encoder: /upscale says so as an
-    SSE error rather than failing the connection."""
+def test_the_demo_plane_simulates_an_upscale_at_twice_the_size(client):
+    """No GPU, no super-resolution engine: the demo plane stands in with a resize
+    and the measured timing, so the studio's Upscale 2x works in local dev."""
     import base64
     import io
+    import json
 
     from PIL import Image
 
     buffer = io.BytesIO()
-    Image.new("RGB", (64, 64), (40, 80, 120)).save(buffer, format="PNG")
+    Image.new("RGB", (64, 48), (40, 80, 120)).save(buffer, format="PNG")
     body = {
         "image": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode(),
         "prompt": "a lighthouse",
         "variantId": client.get("/variants").json()[0]["id"],
+        "strength": 0,
     }
     response = client.post("/upscale", json=body)
     assert response.status_code == 200
-    events = [line for line in response.text.splitlines() if line.startswith("data:")]
-    assert '"type": "error"' in events[-1]
-    assert "cannot upscale" in events[-1]
+    done = json.loads([line for line in response.text.splitlines() if line.startswith("data:")][-1][5:])
+    assert done["type"] == "done"
+    assert (done["result"]["width"], done["result"]["height"]) == (128, 96)
+    assert done["result"]["superResolutionMs"] > 0
 
 
 def test_variants_report_the_shapes_they_serve(client):

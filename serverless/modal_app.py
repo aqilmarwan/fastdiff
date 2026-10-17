@@ -114,11 +114,16 @@ def sync_engines(engine: str = "fp16-base") -> None:
     image=serve_image,
     gpu="L40S",
     volumes={ENGINE_MOUNT: engines},
-    min_containers=1,      # keep one warm -> stable warm p95 (the benchmark's point)
+    # Scales to zero while traffic is low (2026-10-17, as Sharp's did at gate 2):
+    # a warm container is an L40S at about $47 a day whether or not anyone
+    # generates. The studio says a mode is starting up while a cold request
+    # waits (lib/pricing/config.ts, wakeSeconds). Set min_containers=1 again once
+    # traffic pays for it, or for a warm-p95 benchmark run.
+    min_containers=0,
     max_containers=1,      # pin to ONE container: no cold scale-out, no per-request
                            # engine re-deserialize. A latency benchmark on "one
                            # dedicated GPU" must not bounce across cold containers.
-    scaledown_window=300,
+    scaledown_window=600,  # ten idle minutes, so a session's later requests stay warm
     timeout=600,
 )
 # 2, not 1: a GPU telemetry scrape (GET /gpu/metrics, which AIPerf polls during a
@@ -133,6 +138,10 @@ class Inference:
     def warm(self) -> None:
         # The engine bundle is already on the Volume. Do a tiny generation so the
         # TRT engine is deserialized and resident in VRAM before real traffic.
+        # INT8: it runs Draft and Fast, the modes most images are made in. One
+        # bundle is resident (STUDIO_MAX_RESIDENT=1), so warming fp16 -- the old
+        # benchmark reference -- made a cold Fast request load two bundles,
+        # 136 s end to end (2026-10-17).
         from fastapi.testclient import TestClient
 
         from main import app as fastapi_app  # inference/main.py
@@ -145,7 +154,7 @@ class Inference:
                 "/generate",
                 json={
                     "prompt": "warmup",
-                    "variantId": "fp16-base",
+                    "variantId": "int8-base",
                     "steps": 2,
                     "seed": 1,
                     "width": 1024,
@@ -161,3 +170,30 @@ class Inference:
     @modal.asgi_app()
     def serve(self):
         return self._app
+
+
+
+# The catalog without the GPU (inference/catalog_app.py), as the FLUX app has:
+# this app scales to zero, and any request to Inference starts its L40S, so the
+# web app reads /variants and /healthz here. Point it at both addresses:
+#   INFERENCE_URLS=https://<ws>--fastdiff-inference-inference-serve.<region>.modal.run|https://<ws>--fastdiff-inference-catalog.<region>.modal.run,...
+catalog_image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .pip_install_from_requirements("inference/requirements.txt")
+    .env({
+        "PYTHONPATH": "/root/inference",
+        "STUDIO_ENGINE_DIR": ENGINE_MOUNT,
+        "STUDIO_DEMO": "1",  # never a GPU plane here; nothing on this endpoint generates
+    })
+    .workdir("/root/inference")
+    .add_local_dir("inference", "/root/inference", ignore=["engines", "loras", "tests", "**/__pycache__"])
+)
+
+
+@app.function(image=catalog_image, cpu=0.25, memory=512, volumes={ENGINE_MOUNT: engines}, scaledown_window=300)
+@modal.concurrent(max_inputs=50)
+@modal.asgi_app()
+def catalog():
+    from catalog_app import app as catalog_fastapi
+
+    return catalog_fastapi

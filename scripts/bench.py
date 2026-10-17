@@ -30,7 +30,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 # client, so the three tools that read /generate share one parser. Still stdlib
 # only -- this is a sibling module in the same checkout, not a dependency.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "serverless"))
-from bench_compare import iter_sse_events  # noqa: E402 - needs the sys.path insert above
+from bench_compare import http_url, iter_sse_events  # noqa: E402 - needs the sys.path insert above
 
 
 def _generate(base: str, variant: str, steps: int, w: int, h: int, seed: int) -> dict:
@@ -43,6 +43,7 @@ def _generate(base: str, variant: str, steps: int, w: int, h: int, seed: int) ->
                                  headers={"Content-Type": "application/json"})
     t0 = time.perf_counter()
     metrics = None
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- base passed http_url: http(s) only
     with urllib.request.urlopen(req, timeout=300) as resp:
         for evt in iter_sse_events(resp):
             if evt.get("type") == "done":
@@ -94,7 +95,7 @@ def _bench_variant(base: str, variant: str, n: int, conc: int, steps: int, w: in
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("base_url")
+    ap.add_argument("base_url", type=http_url)
     ap.add_argument("--variants", default="fp16-base", help="comma-separated variant ids")
     ap.add_argument("-n", type=int, default=30, help="requests per variant (after warmup)")
     ap.add_argument("-c", "--concurrency", type=int, default=1)
@@ -103,7 +104,7 @@ def main() -> None:
     ap.add_argument("--height", type=int, default=1024)
     args = ap.parse_args()
 
-    base = args.base_url.rstrip("/")
+    base = args.base_url
     variants = [v.strip() for v in args.variants.split(",") if v.strip()]
     print(f"benchmarking {base}  n={args.n}  concurrency={args.concurrency}  steps={args.steps}\n")
 

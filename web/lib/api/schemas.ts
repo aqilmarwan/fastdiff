@@ -124,6 +124,9 @@ export const generationSchema = z
         "What it cost, in millionths of a US dollar, debited when queued. Refunded in full if the job fails or is canceled.",
       example: 1400,
     }),
+    sourceId: z.string().nullable().meta({
+      description: "The image this one is an Upscale 2x of, or null for a generation from a prompt.",
+    }),
     imageUrl: z.string().nullable().meta({
       description: "Base64 data URL of the image. Null until the job succeeds.",
     }),

@@ -25,6 +25,7 @@ export function serializeGeneration(row: Generation) {
     height: row.height,
     mode: row.mode,
     priceMicros: row.priceMicros,
+    sourceId: row.sourceId,
     imageUrl: row.imageUrl,
     metrics: row.metrics ?? null,
     error: row.error,

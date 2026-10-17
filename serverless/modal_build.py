@@ -384,6 +384,7 @@ def build_upscaler(promote: bool = False) -> None:
     from build_engines import _build_engine
 
     weights = Path("/tmp/RealESRGAN_x2plus.pth")
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- a constant https URL, the file then checked against its sha256
     urllib.request.urlretrieve(esrgan.WEIGHTS_URL, weights)
     model = esrgan.build_model().eval().cuda()
     esrgan.load_weights(model, weights)  # refuses anything but the pinned file

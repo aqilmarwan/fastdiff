@@ -120,3 +120,31 @@ class FluxInference:
     @modal.asgi_app()
     def serve(self):
         return self._app
+
+
+# The catalog without the GPU (inference/catalog_app.py). This app scales to
+# zero, and any request to FluxInference starts its L40S, so the web app reads
+# /variants and /healthz here instead: a quarter of a CPU, mounting the engine
+# volume only to read each bundle's sizes. Point the web app at both addresses:
+#   INFERENCE_URLS=...,https://<ws>--fastdiff-flux-inference-fluxinference-serve.<region>.modal.run|https://<ws>--fastdiff-flux-inference-catalog.<region>.modal.run
+catalog_image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .pip_install_from_requirements("inference/requirements.txt")
+    .env({
+        "PYTHONPATH": "/root/inference",
+        "STUDIO_ENGINE_DIR": ENGINE_MOUNT,
+        "STUDIO_CATALOGS": CATALOG,
+        "STUDIO_DEMO": "1",  # never a GPU plane here; nothing on this endpoint generates
+    })
+    .workdir("/root/inference")
+    .add_local_dir("inference", "/root/inference", ignore=["engines", "loras", "tests", "**/__pycache__"])
+)
+
+
+@app.function(image=catalog_image, cpu=0.25, memory=512, volumes={ENGINE_MOUNT: engines}, scaledown_window=300)
+@modal.concurrent(max_inputs=50)
+@modal.asgi_app()
+def catalog():
+    from catalog_app import app as catalog_fastapi
+
+    return catalog_fastapi

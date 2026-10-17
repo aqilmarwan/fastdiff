@@ -33,6 +33,10 @@ record.
 | 2026-10-17 | F9 re-rendered at radius 0.12 (barely moved: FLUX follows its noise far less than SDXL) | ~8 GPU-min | | |
 | 2026-10-17 | concept morphs F5-F8 re-rendered with even pacing, 1,349 renders for 720 kept frames | ~48 GPU-min | | |
 | 2026-10-17 | F9 re-rendered at FLUX's own radius, 0.35 | ~8 GPU-min | | |
+| 2026-10-17 | gate 2 approved. Resolve captures: 8 stage picks and 3 studio empty states, in parallel | ~11 x 4 min | | |
+| 2026-10-17 | FLUX app redeployed to scale to zero, with a CPU catalog; E10 re-rendered (11 seeds, one cold start of 102.5 s) | ~15 min | | |
+| 2026-10-17 | Upscale 2x on the four stage wides (Real-ESRGAN, 185 ms of GPU each) | ~4 min | | |
+| 2026-10-17 | D1's Resolve on Sharp: FLUX.1-schnell's four real steps, for the typography reveal | ~6 min | | |
 
 Rows from gate 1 on carry no per-row estimate: Modal's hourly billing below is
 the record, and it replaced the estimates, which ran high.
@@ -46,13 +50,14 @@ the record, and it replaced the estimates, which ran high.
 | 2026-10-16 09:00-12:00 | previews, the wide-engine builds and gates | $4.68 |
 | 2026-10-16 17:00-18:00 | deploys, prompt lab, Sharp and VRAM measurements, Upscale v1 tests, VAE check | $0.72 |
 | 2026-10-16 19:00-21:00 | round 1: cold start, loops, stills, the wedged-app redeploy, Upscale v2 build and gate, stage re-renders, radius tests, seed loops at 0.12 | $9.99 |
-| **Billed, phase M** | | **$15.41** |
-| 2026-10-17 09:00 on | F9 twice, the morph re-render (not billed yet; estimated from GPU time) | ~$2.30 |
-| **Phase M, with the estimate** | | **~$17.70** |
+| 2026-10-17 09:00-11:00 | F9 twice, the morph re-render, gate-2 Resolve captures, the FLUX redeploy and E10, Upscale on the stage wides, D1's Resolve | $3.97 |
+| **Phase M, billed** | | **$19.37** |
 
-The cap is $50 and the stop-and-report line is $40. Nothing is left running:
-the serving apps were stopped after the stills, and every media job is an
-ephemeral app that stops when its entrypoint returns.
+The cap is $50 and the stop-and-report line is $40; phase M closed at $19.37
+billed. Nothing is left running: the SDXL serving app is stopped, the FLUX
+app is deployed but scales to zero (gate 2), its catalog is a quarter-CPU
+function that also scales to zero, and every media job is an ephemeral app
+that stops when its entrypoint returns.
 
 ## Tools and licences (18.7)
 
@@ -62,5 +67,6 @@ ephemeral app that stops when its entrypoint returns.
 | Depth Anything V2 Small (depth-anything/Depth-Anything-V2-Small-hf) | HF, 2026-10-16 | Apache-2.0 | Lab depth maps (parallax) |
 | ffmpeg | 8.0 (Homebrew) with SVT-AV1 3.1.2 and x264 | LGPL/GPL build, run locally, not distributed | Encoding |
 | sharp | 0.34.5 | Apache-2.0 | Posters |
+| Depth Anything V2 Small, production (pipelines/media_depth.py) | HF, 2026-10-17 | Apache-2.0 | Depth maps for the stage and feed picks |
 | Real-ESRGAN x2plus (xinntao/Real-ESRGAN v0.2.1) | RealESRGAN_x2plus.pth, sha256 49fafd45... | BSD-3-Clause | Upscale 2x (product feature, approved at gate 1) |
 | CLIP ViT-L/14 (openai/clip-vit-large-patch14) | HF | MIT | Scoring candidates for review |

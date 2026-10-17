@@ -61,13 +61,17 @@ class _FluxBundle:
 
 
 def denoise(transformer, packed, context, pooled, img_ids, txt_ids, sched, timesteps,
-            emit=None):
+            emit=None, on_step=None):
     """Run the flow-matching loop and return the final packed latents.
 
     Split out of `generate` and device-agnostic on purpose: it is the part most
     likely to be silently wrong, and this way it can be exercised on CPU against a
     fake engine. `transformer` needs only an `infer(feeds) -> dict` method, which
     is TRTEngine's whole interface.
+
+    `on_step(i, packed, velocity, sigma)` hears every step before the scheduler
+    moves it on, as SDXL's hook does: media production decodes x_t - sigma * v,
+    the clean image the step predicts (serverless/modal_media.py).
     """
     import torch
 
@@ -85,6 +89,8 @@ def denoise(transformer, packed, context, pooled, img_ids, txt_ids, sched, times
             "img_ids": img_ids,
             "txt_ids": txt_ids,
         })["output"]
+        if on_step is not None:
+            on_step(i, packed, velocity, sched.sigmas[i])
         packed = sched.step(velocity, i, packed).to(dtype)
         if emit is not None:
             emit({"type": "progress", "step": i + 1, "totalSteps": len(timesteps)})
@@ -110,11 +116,13 @@ class FluxTensorRTBackend(_ResidentBundles):
         "scheduler_params": {"shift": 1.0, "use_dynamic_shifting": False},
     }
 
-    #: Internal override for media production (serverless/modal_media.py): the
+    #: Internal overrides for media production (serverless/modal_media.py): the
     #: initial noise, `[1, 16, H/8, W/8]` before packing, so a seed loop can travel
-    #: between two seeds' noises. An attribute rather than an argument, so
-    #: `generate` keeps the Backend protocol's signature; never set over HTTP.
+    #: between two seeds' noises, and a per-step hook (see `denoise`) for Resolve
+    #: captures. Attributes rather than arguments, so `generate` keeps the Backend
+    #: protocol's signature; never set over HTTP.
     initial_latents: Optional[object] = None
+    on_step: Optional[object] = None
 
     def _cfg(self, bundle: _FluxBundle, key: str):
         return bundle.meta.get(key, self.DEFAULTS[key])
@@ -280,7 +288,7 @@ class FluxTensorRTBackend(_ResidentBundles):
         cuda_sync()
         denoise_start = time.perf_counter()
         packed = denoise(bundle.transformer, packed, context, pooled, img_ids, txt_ids,
-                         sched, timesteps, emit=emit)
+                         sched, timesteps, emit=emit, on_step=self.on_step)
         cuda_sync()
         denoise_ms = (time.perf_counter() - denoise_start) * 1000.0
 

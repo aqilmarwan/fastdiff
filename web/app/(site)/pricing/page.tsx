@@ -7,7 +7,7 @@ import { FOCUS_RING, LinkButton, Price } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { paymentsEnabled } from "@/lib/billing/stripe";
 import { compareModes } from "@/lib/pricing/compare";
-import { API, FREE, microsToUsd } from "@/lib/pricing/config";
+import { API, FREE, UPSCALE_PRICE_MICROS, microsToUsd } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatUsd } from "@/lib/pricing/format";
 import { modeCards } from "@/lib/studio/modes";
 
@@ -41,6 +41,9 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
 ];
 
+/** Upscale 2x is bought per image, like a mode, though it makes nothing new (decision 23). */
+const UPSCALE_PITCH = "Any image you made, at twice the size, sharpened by a super-resolution model.";
+
 export default function PricingPage() {
   const comparisons = compareModes();
   const cards = modeCards();
@@ -60,8 +63,39 @@ export default function PricingPage() {
         <h2 id="per-image" className="mb-6 text-xs font-medium uppercase tracking-[0.14em] text-faint">
           Per image
         </h2>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[40rem] border-collapse text-left">
+        {/* Phones: one mode per row, its price beside its name. A four-column table
+            there scrolled sideways and hid the prices behind the fold. */}
+        <ul className="border-t border-line sm:hidden">
+          {comparisons.map(({ mode, saving }) => (
+            <li key={mode.id} className="border-b border-line py-5">
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="display text-2xl">{mode.label}</span>
+                <Price usd={microsToUsd(mode.priceMicros)} className="text-xl font-semibold" />
+              </div>
+              <p className="mt-1 text-sm text-muted">{cards.find((c) => c.id === mode.id)?.pitch}</p>
+              <p className="mt-2 text-xs text-faint">
+                {saving ? (
+                  <>
+                    Cheapest elsewhere <span className="tabular-nums text-fg">{formatUsd(saving.reference.usd)}</span> (
+                    {saving.reference.price.competitor}) · you save{" "}
+                    <span className="tabular-nums text-price">{formatPercent(saving.fraction)}</span>
+                  </>
+                ) : (
+                  "No current market price to compare against."
+                )}
+              </p>
+            </li>
+          ))}
+          <li className="border-b border-line py-5">
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="display text-2xl">Upscale 2x</span>
+              <Price usd={microsToUsd(UPSCALE_PRICE_MICROS)} className="text-xl font-semibold" />
+            </div>
+            <p className="mt-1 text-sm text-muted">{UPSCALE_PITCH}</p>
+          </li>
+        </ul>
+        <div className="hidden sm:block">
+          <table className="w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-line text-xs uppercase tracking-[0.12em] text-faint">
                 <th scope="col" className="py-3 font-medium">Mode</th>
@@ -98,6 +132,17 @@ export default function PricingPage() {
                   </tr>
                 );
               })}
+              <tr className="border-b border-line align-top">
+                <th scope="row" className="py-5 pr-6 font-normal">
+                  <span className="display text-2xl">Upscale 2x</span>
+                  <span className="mt-1 block text-sm text-muted">{UPSCALE_PITCH}</span>
+                </th>
+                <td className="py-5 text-right">
+                  <Price usd={microsToUsd(UPSCALE_PRICE_MICROS)} className="text-xl font-semibold" />
+                </td>
+                <td className="py-5 text-right text-sm text-muted">n/a</td>
+                <td className="py-5 text-right text-lg text-muted">n/a</td>
+              </tr>
             </tbody>
           </table>
         </div>

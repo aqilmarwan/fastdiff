@@ -301,6 +301,7 @@ def _capture_flux_calibration(repo, height, width, out_dir, steps=4):
             if v is None:
                 return
             batch[k] = v.detach().to("cpu")
+        # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- plain tensors, read back with weights_only=True
         torch.save(batch, out_dir / f"batch_{saved['n']:05d}.pt")
         saved["n"] += 1
 
@@ -424,6 +425,7 @@ def export_flux_onnx(precision: str = "bf16", height: int = 512, width: int = 51
 
             def forward_loop(model):
                 for i, f in enumerate(batches):
+                    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own calibration batches; weights_only=True loads tensors only, never pickled code
                     b = torch.load(f, map_location="cuda", weights_only=True)
                     with torch.no_grad():
                         model(hidden_states=b["hidden_states"],

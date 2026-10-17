@@ -133,3 +133,13 @@ describe("media hosting", () => {
     }
   });
 });
+
+describe("an item's price", () => {
+  it("splits into the generation and its post steps", async () => {
+    const { generationMicros, postMicros } = await import("@/lib/media");
+    const upscaled = { priceMicros: 2_300, post: [{ op: "upscale-2x", priceMicros: 900, tool: "Real-ESRGAN x2plus" }] } as MediaItem;
+    expect(generationMicros(upscaled)).toBe(1_400);
+    expect(postMicros(upscaled)).toBe(900);
+    expect(generationMicros({ priceMicros: 1_400, post: [] } as unknown as MediaItem)).toBe(1_400);
+  });
+});

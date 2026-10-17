@@ -14,7 +14,7 @@ import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, allMedia, byCategory, heroBatch, mediaById, stageShots, type MediaItem } from "@/lib/media";
+import { CATEGORIES, allMedia, byCategory, generationMicros, heroBatch, mediaById, stageShots, type MediaItem } from "@/lib/media";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -43,6 +43,9 @@ function SectionHead({ kicker, title, children }: { kicker: string; title: strin
   );
 }
 
+/** "Four ways to make it": the section counts the modes there are, not the ones there were. */
+const COUNT_WORDS: Record<number, string> = { 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six" };
+
 export default function HomePage() {
   const fast = modeById(DEFAULT_MODE)!;
   const comparisons = compareModes();
@@ -66,7 +69,7 @@ export default function HomePage() {
 
   const stage = stageShots();
   const stageSaving = stage.length
-    ? savingForImage(stage[0].wide.mode, stage[0].wide.steps, stage[0].wide.priceMicros)
+    ? savingForImage(stage[0].wide.mode, stage[0].wide.steps, generationMicros(stage[0].wide))
     : null;
   const starters = (
     <>
@@ -236,10 +239,11 @@ export default function HomePage() {
 
         {/* ---------------------------------------------------------- modes */}
         <section className="pt-section">
-          <SectionHead kicker="Three ways to make it" title="Pick the speed. See the price first.">
+          <SectionHead kicker={`${COUNT_WORDS[cards.length] ?? cards.length} ways to make it`} title="Pick the mode. See the price first.">
             Every image shows what it costs before you make it, and what it cost after.
           </SectionHead>
-          <div className="grid gap-4 md:grid-cols-3">
+          {/* Two by two on tablets, one row on desktops: no mode left alone on a line. */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {cards.map((card) => (
               <div key={card.id} className="flex flex-col border border-line p-6">
                 <div className="flex items-baseline justify-between">

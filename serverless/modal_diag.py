@@ -87,6 +87,7 @@ def diag_engine(engine: str = "int8-base",
     subprocess.run([sys.executable, "/root/pipelines/capture_calib.py", "--out", str(calib),
                     "--steps", "8", "--every", "3", "--limit-prompts", "1",
                     "--base-model", base_model], check=True)
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own calibration batches; weights_only=True loads tensors only, never pickled code
     b = torch.load(sorted(calib.glob("batch_*.pt"))[0], map_location="cuda", weights_only=True)
 
     logger = trt.Logger(trt.Logger.WARNING)
@@ -188,6 +189,7 @@ def diag_optlevel(opt_level: int = 0, calib_size: int = 16, prompts: int = 2,
     first_nan = None
     absmaxes = []
     for si in range(n_check):
+        # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own calibration batches; weights_only=True loads tensors only, never pickled code
         bb = torch.load(batches[si], map_location="cuda", weights_only=True)
         feeds = {k: bb[k].half().contiguous() for k in
                  ("sample", "timestep", "encoder_hidden_states", "text_embeds", "time_ids")}
@@ -302,6 +304,7 @@ def diag_realbuild(base_model: str = "stabilityai/stable-diffusion-xl-base-1.0")
             pred = x - sig * o
             return x + ((x - pred) / sig) * (self.sigmas[i + 1] - sig)
 
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own calibration batches; weights_only=True loads tensors only, never pickled code
     b0 = torch.load(sorted(calib.glob("batch_*.pt"))[0], map_location="cuda", weights_only=True)
     ehs, te, ti = b0["encoder_hidden_states"].half(), b0["text_embeds"].half(), b0["time_ids"].half()
     gen = torch.Generator(device="cuda").manual_seed(1)

@@ -21,7 +21,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { mediaUrl, type MediaItem } from "@/lib/media";
+import { generationMicros, mediaUrl, postMicros, type MediaItem } from "@/lib/media";
 import { formatSeconds, formatUsd } from "@/lib/pricing/format";
 import { microsToUsd } from "@/lib/pricing/config";
 
@@ -40,12 +40,14 @@ type Props = {
   onCycleEnd?: () => void;
   /** The stage's clip: its poster is the LCP element. */
   stage?: boolean;
+  /** For one of the stage's per-breakpoint copies: the media query it is shown at (see Poster). */
+  shownWhen?: string;
   className?: string;
 };
 
 const CODECS = { av1: 'video/mp4; codecs="av01.0.08M.08"', h264: 'video/mp4; codecs="avc1.640028"' } as const;
 
-export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, stage = false, className = "" }: Props) {
+export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, stage = false, shownWhen, className = "" }: Props) {
   const prefs = useMotionPrefs();
   const box = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -56,8 +58,19 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
   const [printed, setPrinted] = useState(true);
   const [announce, setAnnounce] = useState("");
 
+  // Read when the clip ends, not a dependency of playback: callers pass a fresh
+  // function each render, and restarting playback on every render paused and
+  // replayed the video each frame, flickering the receipt (a CLS of 1.1 on phones).
+  const cycleEnd = useRef(onCycleEnd);
+  useEffect(() => {
+    cycleEnd.current = onCycleEnd;
+  });
+
   const timeline = item.timeline;
-  const usd = microsToUsd(item.priceMicros);
+  // The clip is the generation: its ticker and receipt show what that cost. A
+  // post step (Upscale 2x, for the large posters) is its own receipt line.
+  const usd = microsToUsd(generationMicros(item));
+  const upscaled = item.post.some((step) => step.op === "upscale-2x");
   const playable = Boolean(timeline && item.videos?.length) && prefs.play;
   const playing = playable && inView;
 
@@ -98,7 +111,7 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
       setPrinted(false);
     };
     const ended = () => {
-      if (onCycleEnd) onCycleEnd();
+      if (cycleEnd.current) cycleEnd.current();
       else {
         element.currentTime = 0;
         element.play().catch(() => {});
@@ -114,14 +127,14 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
       element.removeEventListener("ended", ended);
       element.pause();
     };
-  }, [playing, timeline, usd, onCycleEnd]);
+  }, [playing, timeline, usd]);
 
   const sources = playing ? pickSources(item.videos ?? [], width, window.devicePixelRatio || 1) : [];
   const run = timeline?.run ?? item.gpuSeconds;
 
   return (
     <div ref={box} className={`relative overflow-hidden bg-ink ${className}`} style={{ aspectRatio: `${item.width} / ${item.height}` }}>
-      <Poster item={item} sizes={sizes} alt={item.prompts[0]} priority={stage} />
+      <Poster item={item} sizes={sizes} alt={item.prompts[0]} priority={stage} shownWhen={shownWhen} />
       {sources.length > 0 ? (
         <video ref={video} muted playsInline preload="auto" aria-hidden tabIndex={-1} className="absolute inset-0 size-full object-cover">
           {sources.map((source) => (
@@ -137,16 +150,21 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
             {formatUsd(usd)}
           </span>
         </p>
-        {printed ? (
-          <p className={`bg-price px-3 py-2 text-sm text-on-price ${prefs.animate ? "animate-print" : ""}`}>
-            <span className="font-semibold">
-              1 {modeLabel} image · {formatUsd(usd)}
-            </span>
-            {" · "}
-            <span className="tabular-nums">{formatSeconds(run)}</span>
-            {saving ? <span className="block text-xs opacity-80">{saving}</span> : null}
-          </p>
-        ) : null}
+        {/* Always laid out, hidden until it prints: the ticker above it never moves
+            (no layout shift), and remounting on print replays the print animation. */}
+        <p
+          key={printed ? "printed" : "waiting"}
+          aria-hidden={!printed}
+          className={`bg-price px-3 py-2 text-sm text-on-price ${printed ? (prefs.animate ? "animate-print" : "") : "invisible"}`}
+        >
+          <span className="font-semibold">
+            1 {modeLabel} image · {formatUsd(usd)}
+          </span>
+          {" · "}
+          <span className="tabular-nums">{formatSeconds(run)}</span>
+          {upscaled ? <span className="block text-xs">Upscaled 2x · {formatUsd(microsToUsd(postMicros(item)))}</span> : null}
+          {saving ? <span className="block text-xs opacity-80">{saving}</span> : null}
+        </p>
       </div>
       <p className="sr-only" aria-live="polite">
         {announce}

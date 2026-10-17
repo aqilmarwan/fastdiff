@@ -1,12 +1,12 @@
 "use client";
 
-import { ArrowUp, Download, Loader2, Repeat2, X } from "lucide-react";
+import { ArrowUp, Download, Expand, Loader2, Repeat2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, FOCUS_RING, LinkButton, Price, Receipt } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
-import { modeById, microsToUsd, type ModeId } from "@/lib/pricing/config";
+import { UPSCALE_PRICE_MICROS, modeById, microsToUsd, type ModeId } from "@/lib/pricing/config";
 import { formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
 import { savingForImage } from "@/lib/pricing/compare";
 import type { ModeCard } from "@/lib/studio/modes";
@@ -52,7 +52,7 @@ export function Studio({
 }) {
   const [reel, setReel] = useState(0);
   const { wallet } = useWallet();
-  const { batches, generate, submitting, blocker, dismissBlocker } = useStudio();
+  const { batches, generate, upscale, submitting, blocker, dismissBlocker } = useStudio();
 
   const visitor = wallet.kind === "visitor";
   const [prompt, setPrompt] = useState(initialPrompt);
@@ -75,6 +75,7 @@ export function Studio({
   const outOfFree = visitor && wallet.freeRemaining === 0;
   const tooManyForFree = visitor && n > wallet.freeRemaining;
   const cannotAfford = wallet.kind === "account" && wallet.balanceMicros < totalMicros;
+  const canUpscale = wallet.kind === "account" && wallet.balanceMicros >= UPSCALE_PRICE_MICROS;
 
   const jobs = useMemo(() => batches.flatMap((batch) => batch.jobs), [batches]);
   const latestImage = jobs.find((job) => job.status === "succeeded" && job.imageUrl);
@@ -401,6 +402,8 @@ export function Studio({
           variantId={modeById(shown.mode ?? modeId)?.variantId ?? mode.variantId}
           onVariations={() => submit({ prompt: shown.prompt, seed: 0 })}
           canGenerate={!outOfFree && !cannotAfford && !submitting}
+          onUpscale={() => void upscale(shown)}
+          canUpscale={canUpscale}
         />
       ) : (
         <aside className="hidden border-l border-line p-6 xl:block">
@@ -419,6 +422,11 @@ export function Studio({
             submit({ prompt: selected.prompt, seed: 0 });
           }}
           canGenerate={!outOfFree && !cannotAfford && !submitting}
+          onUpscale={() => {
+            setSelectedId(null);
+            void upscale(selected);
+          }}
+          canUpscale={canUpscale}
         />
       ) : null}
     </div>
@@ -438,7 +446,7 @@ function BatchView({
   const made = batch.jobs.filter((job) => job.status === "succeeded");
   const paid = made.reduce((sum, job) => sum + job.priceMicros, 0);
   const seconds = made.reduce((sum, job) => sum + (job.metrics?.latencyMs.total ?? 0) / 1000, 0);
-  const label = modeById(batch.mode)?.label ?? batch.mode;
+  const label = batch.mode ? (modeById(batch.mode)?.label ?? batch.mode) : "Upscale 2x";
   // Wide shapes get fewer, larger columns; a 21:9 tile four across is a sliver.
   const wide = (batch.jobs[0]?.width ?? 1) / (batch.jobs[0]?.height ?? 1) >= 1.5;
   const columns =
@@ -487,6 +495,8 @@ function Detail({
   onClose,
   onVariations,
   canGenerate,
+  onUpscale,
+  canUpscale,
 }: {
   job: Job;
   variant: "column" | "sheet";
@@ -495,8 +505,11 @@ function Detail({
   onClose?: () => void;
   onVariations: () => void;
   canGenerate: boolean;
+  onUpscale: () => void;
+  canUpscale: boolean;
 }) {
   const mode = job.mode ? modeById(job.mode) : undefined;
+  const upscaled = Boolean(job.sourceId);
   const saving = savingForImage(job.mode, job.steps, job.priceMicros);
   const seconds = (job.metrics?.latencyMs.total ?? 0) / 1000;
   // A free image's useful footnote is what it would have cost on a plan.
@@ -541,6 +554,16 @@ function Detail({
         <Button onClick={onVariations} disabled={!canGenerate}>
           <Repeat2 size={15} aria-hidden /> Variations
         </Button>
+        {/* Upscale 2x (decision 23): its price on the button, paid from credit, so a visitor is offered a sign-up instead. */}
+        {upscaled || job.status !== "succeeded" ? null : visitor ? (
+          <LinkButton href="/signin?callbackUrl=/studio" variant="secondary" className="col-span-2">
+            <Expand size={15} aria-hidden /> Sign up to upscale 2x
+          </LinkButton>
+        ) : (
+          <Button onClick={onUpscale} disabled={!canUpscale} className="col-span-2">
+            <Expand size={15} aria-hidden /> Upscale 2x · {formatUsd(microsToUsd(UPSCALE_PRICE_MICROS))}
+          </Button>
+        )}
       </div>
 
       {/* Keyed on the job, so each new image's receipt prints rather than swapping in place. */}
@@ -550,7 +573,7 @@ function Detail({
           seconds={seconds}
           images={1}
           saving={saving}
-          lines={[{ label: "Mode", value: mode?.label ?? "Custom" }]}
+          lines={upscaled ? [{ label: "Made by", value: "Upscale 2x" }] : [{ label: "Mode", value: mode?.label ?? "Custom" }]}
           note={
             job.priceMicros === 0 ? (
               <>
@@ -579,15 +602,23 @@ function Detail({
       <details className="mt-5 border-t border-line pt-4 text-sm">
         <summary className={`cursor-pointer text-muted hover:text-fg ${FOCUS_RING}`}>Details</summary>
         <dl className="mt-3 space-y-1.5 text-xs">
-          {[
-            ["Engine", variantId],
-            ["Steps", String(job.steps)],
-            ["Seed", String(job.seed)],
-            ["Denoise", job.metrics ? formatSeconds(job.metrics.latencyMs.denoise / 1000) : "n/a"],
-            ["Decode", job.metrics ? formatSeconds(job.metrics.latencyMs.vaeDecode / 1000) : "n/a"],
-            ["Throughput", job.metrics ? `${job.metrics.throughputStepsPerSec.toFixed(1)} steps/s` : "n/a"],
-            ["Peak VRAM", job.metrics ? `${job.metrics.vramPeakGB.toFixed(1)} GB` : "n/a"],
-          ].map(([label, value]) => (
+          {(upscaled
+            ? [
+                ["Engine", "Real-ESRGAN x2plus"],
+                ["Size", `${job.width} × ${job.height}`],
+                ["Super-resolution", job.metrics ? formatSeconds(job.metrics.latencyMs.denoise / 1000) : "n/a"],
+                ["GPU time", job.metrics ? formatSeconds(job.metrics.latencyMs.total / 1000) : "n/a"],
+              ]
+            : [
+                ["Engine", variantId],
+                ["Steps", String(job.steps)],
+                ["Seed", String(job.seed)],
+                ["Denoise", job.metrics ? formatSeconds(job.metrics.latencyMs.denoise / 1000) : "n/a"],
+                ["Decode", job.metrics ? formatSeconds(job.metrics.latencyMs.vaeDecode / 1000) : "n/a"],
+                ["Throughput", job.metrics ? `${job.metrics.throughputStepsPerSec.toFixed(1)} steps/s` : "n/a"],
+                ["Peak VRAM", job.metrics ? `${job.metrics.vramPeakGB.toFixed(1)} GB` : "n/a"],
+              ]
+          ).map(([label, value]) => (
             <div key={label} className="flex justify-between gap-4">
               <dt className="text-faint">{label}</dt>
               <dd className="font-mono tabular-nums text-fg">{value}</dd>
@@ -596,10 +627,13 @@ function Detail({
         </dl>
       </details>
 
-      <div className="mt-5">
-        <p className="mb-2 text-xs font-medium uppercase tracking-[0.12em] text-faint">Make it with the API</p>
-        <CopyAsCode job={job} variantId={variantId} />
-      </div>
+      {/* The public API generates; it does not upscale (yet), so an upscale has no snippet to copy. */}
+      {upscaled ? null : (
+        <div className="mt-5">
+          <p className="mb-2 text-xs font-medium uppercase tracking-[0.12em] text-faint">Make it with the API</p>
+          <CopyAsCode job={job} variantId={variantId} />
+        </div>
+      )}
     </aside>
   );
 }

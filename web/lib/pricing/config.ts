@@ -16,6 +16,14 @@ import type { ComparableModel } from "./market";
 
 export const MICROS_PER_USD = 1_000_000;
 
+/**
+ * How long the SDXL service takes to wake from zero: 126 s from a cold request
+ * to its image through the inference client (2026-10-17) -- container, the
+ * engine read from its volume, warm-up. It scales to zero while traffic is low,
+ * as Sharp's does; Draft, Fast, Max and Upscale all run on it.
+ */
+export const SDXL_WAKE_SECONDS = 130;
+
 export const usdToMicros = (usd: number): number => Math.round(usd * MICROS_PER_USD);
 export const microsToUsd = (micros: number): number => micros / MICROS_PER_USD;
 
@@ -64,6 +72,7 @@ export const MODES: Mode[] = [
     steps: 20,
     comparable: "sdxl",
     priceMicros: 900,
+    wakeSeconds: SDXL_WAKE_SECONDS,
   },
   {
     id: "fast",
@@ -73,6 +82,7 @@ export const MODES: Mode[] = [
     steps: 30,
     comparable: "sdxl",
     priceMicros: 1_400,
+    wakeSeconds: SDXL_WAKE_SECONDS,
   },
   {
     id: "max",
@@ -82,6 +92,7 @@ export const MODES: Mode[] = [
     steps: 30,
     comparable: "sdxl",
     priceMicros: 1_900,
+    wakeSeconds: SDXL_WAKE_SECONDS,
   },
   {
     id: "sharp",
@@ -93,8 +104,9 @@ export const MODES: Mode[] = [
     priceMicros: 1_900,
     promptOnly: true,
     // Scales to zero while traffic is low (gate 2, 2026-10-17): a warm Sharp is
-    // a second L40S at about $47 a day. Its cold start measured at least 48 s.
-    wakeSeconds: 60,
+    // a second L40S at about $47 a day. A cold request measured 102.5 s end to
+    // end through the inference client (container, engine load, warm-up, image).
+    wakeSeconds: 105,
   },
 ];
 
@@ -107,6 +119,13 @@ export const DEFAULT_MODE: ModeId = "fast";
  * 2026-10-17; docs/media/review/round-1/README.md).
  */
 export const UPSCALE_PRICE_MICROS = 900;
+
+/**
+ * Where an upscale is sent: the SDXL service, which serves the super-resolution
+ * engine (inference/esrgan.py) whatever model made the source image. Its own
+ * id addresses the service; no SDXL model runs.
+ */
+export const UPSCALE_VARIANT_ID = "int8-base";
 
 export function modeById(id: string): Mode | undefined {
   return MODES.find((mode) => mode.id === id);

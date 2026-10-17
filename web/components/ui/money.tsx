@@ -80,7 +80,9 @@ export function Receipt({
   return (
     <section aria-label="Receipt" className="bg-price p-6 text-on-price">
       <p className="text-xs font-semibold uppercase tracking-[0.12em]">{saving ? "You saved" : "You paid"}</p>
-      <p className="display mt-2 text-7xl tabular-nums">
+      {/* A percentage is two or three glyphs; a price like $0.0009 is seven, and at
+          the percentage's size it runs out of the panel. */}
+      <p className={`display mt-2 tabular-nums ${saving || paidUsd === 0 ? "text-7xl" : "text-5xl"}`}>
         {saving ? formatPercent(saving.fraction) : formatUsd(paidUsd)}
       </p>
 
