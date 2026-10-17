@@ -1,0 +1,25 @@
+/**
+ * A tile waiting on a mode whose GPU sleeps (Sharp, gate 2) says it is starting
+ * up once the wait is longer than a warm render, and not before.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import { pendingLabel, WAKE_AFTER_SECONDS } from "@/components/studio/ImageTile";
+
+describe("a tile waiting for its image", () => {
+  it("says Sharp is starting up once it has waited longer than a warm render", () => {
+    expect(pendingLabel({ status: "queued", mode: "sharp" }, WAKE_AFTER_SECONDS + 1)).toEqual({
+      title: "Sharp is starting up",
+      note: "About a minute the first time",
+    });
+  });
+
+  it("says nothing about waking before then", () => {
+    expect(pendingLabel({ status: "queued", mode: "sharp" }, 1)).toEqual({ title: "Waiting for a GPU", note: null });
+  });
+
+  it("never says it for a mode whose GPU stays warm", () => {
+    expect(pendingLabel({ status: "running", mode: "fast" }, 30)).toEqual({ title: "Rendering", note: null });
+  });
+});

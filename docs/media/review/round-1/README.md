@@ -45,6 +45,8 @@ Phase M stops here (docs/frontend-rebuild-prompt.md, M3): nothing below is encod
 
 ## Decisions for the founder
 
+**Approved on 2026-10-17: all five, as recommended.**
+
 1. **The picks.** Approve, or swap any by naming the shot and seed (or `c0`/`c1` for a loop).
 2. **The stage.** A1, A3, A4 and A5, with A2 off the stage.
 3. **E10.** Three more Sharp seeds in round 2 (about $0.01, plus a FLUX cold start).

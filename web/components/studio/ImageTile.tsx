@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { FOCUS_RING, PriceTag } from "@/components/ui";
-import { microsToUsd } from "@/lib/pricing/config";
+import { microsToUsd, modeById } from "@/lib/pricing/config";
 
 import type { Job } from "./useStudio";
 
@@ -101,14 +101,30 @@ export function ImageTile({
       </div>
     );
   }
+  const waiting = pendingLabel(job, elapsed);
   return (
     <div style={shape} className="relative grid place-items-center overflow-hidden bg-panel" aria-busy="true">
       {/* A slow sweep, not a fake percentage. Collapses under reduced motion. */}
       <div aria-hidden className="absolute inset-0 animate-pulse bg-linear-to-br from-panel via-panel-2 to-panel" />
-      <div className="relative text-center">
-        <p className="text-sm text-fg">{job.status === "queued" ? "Waiting for a GPU" : "Rendering"}</p>
-        <p className="mt-1 font-mono text-xs tabular-nums text-muted">{elapsed.toFixed(1)}s</p>
+      <div className="relative px-3 text-center">
+        <p className="text-sm text-fg">{waiting.title}</p>
+        <p className="mt-1 font-mono text-xs tabular-nums text-muted">
+          {waiting.note ? `${waiting.note} · ` : ""}
+          {elapsed.toFixed(1)}s
+        </p>
       </div>
     </div>
   );
+}
+
+/** Seconds of silence after which a mode whose GPU sleeps is taken to be waking up. A warm one has finished by then. */
+export const WAKE_AFTER_SECONDS = 5;
+
+/** What a tile with no preview yet says while it waits, given how long it has waited. */
+export function pendingLabel(job: Pick<Job, "status" | "mode">, elapsed: number): { title: string; note: string | null } {
+  const mode = job.mode ? modeById(job.mode) : undefined;
+  if (mode?.wakeSeconds && elapsed >= WAKE_AFTER_SECONDS) {
+    return { title: `${mode.label} is starting up`, note: `About ${mode.wakeSeconds >= 60 ? "a minute" : `${mode.wakeSeconds}s`} the first time` };
+  }
+  return { title: job.status === "queued" ? "Waiting for a GPU" : "Rendering", note: null };
 }

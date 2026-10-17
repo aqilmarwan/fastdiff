@@ -40,6 +40,12 @@ export type Mode = {
    * the job records what actually ran (guidance 0, no negative prompt).
    */
   promptOnly?: true;
+  /**
+   * The GPU behind this mode sleeps when nobody is using it, and waking it
+   * takes about this many seconds (measured). The studio says so on a request
+   * that waits, instead of a silent minute.
+   */
+  wakeSeconds?: number;
 };
 
 /**
@@ -86,10 +92,21 @@ export const MODES: Mode[] = [
     comparable: "flux1-schnell",
     priceMicros: 1_900,
     promptOnly: true,
+    // Scales to zero while traffic is low (gate 2, 2026-10-17): a warm Sharp is
+    // a second L40S at about $47 a day. Its cold start measured at least 48 s.
+    wakeSeconds: 60,
   },
 ];
 
 export const DEFAULT_MODE: ModeId = "fast";
+
+/**
+ * Upscale 2x (decision 23): one price per image, whatever its size. Super-
+ * resolution holds the GPU about 1.4 s for a 2048 x 2048 result, image coding
+ * included -- $0.00076 at full use -- and it sells at Draft's price (gate 2,
+ * 2026-10-17; docs/media/review/round-1/README.md).
+ */
+export const UPSCALE_PRICE_MICROS = 900;
 
 export function modeById(id: string): Mode | undefined {
   return MODES.find((mode) => mode.id === id);
