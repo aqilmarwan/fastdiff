@@ -14,7 +14,8 @@ import { ImageResponse } from "next/og";
 import sharp from "sharp";
 
 import { BRAND } from "@/lib/brand";
-import { posterFor, type MediaItem } from "@/lib/media";
+import { mediaUrl, posterFor, type MediaItem } from "@/lib/media";
+import { MEDIA_ORIGIN } from "@/lib/media/origin";
 import { formatUsd } from "@/lib/pricing/format";
 import { microsToUsd } from "@/lib/pricing/config";
 
@@ -32,11 +33,23 @@ const fonts = async () => [
   { name: "Text", data: await readFile(join(root, "app/_og/Archivo-Medium.ttf")), weight: 500 as const },
 ];
 
-/** A poster as a JPEG data URI satori can draw; null when its file is not local (it lives on R2). */
+/** A poster's bytes: from public/ on a machine that rendered it, else from the media origin (R2). */
+async function posterBytes(path: string): Promise<Buffer> {
+  try {
+    return await readFile(join(root, "public", path));
+  } catch (error) {
+    if (!MEDIA_ORIGIN) throw error;
+    const response = await fetch(mediaUrl(path));
+    if (!response.ok) throw new Error(`${mediaUrl(path)}: ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  }
+}
+
+/** A poster as a JPEG data URI satori can draw; null when it cannot be had here. */
 async function still(item: MediaItem, width: number): Promise<string | null> {
   const poster = posterFor(item, width);
   try {
-    const bytes = await readFile(join(root, "public", poster.path));
+    const bytes = await posterBytes(poster.path);
     const jpeg = await sharp(bytes).resize(width, width, { fit: "cover" }).jpeg({ quality: 82 }).toBuffer();
     return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
   } catch {
@@ -47,8 +60,8 @@ async function still(item: MediaItem, width: number): Promise<string | null> {
 type Card = { kicker: string; title: string; line: string; items: MediaItem[] };
 
 export async function ogCard({ kicker, title, line, items }: Card): Promise<ImageResponse> {
-  // The first four that can be drawn here: an item whose files live on the
-  // media origin is skipped for the next, rather than leaving a gap.
+  // The first four that can be drawn here: an item whose poster cannot be had
+  // is skipped for the next, rather than leaving a gap.
   const tiles = (await Promise.all(items.map(async (item) => ({ item, src: await still(item, 260) }))))
     .filter((tile): tile is { item: MediaItem; src: string } => tile.src !== null)
     .slice(0, 4);

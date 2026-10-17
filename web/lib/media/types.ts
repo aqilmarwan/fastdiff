@@ -34,7 +34,7 @@ export type PostStep =
 export type MediaItem = {
   id: string;
   kind: MediaKind;
-  /** The feed tab or stage it belongs to: "hero", "product", "photoreal", "social", "motion", "stage", ... */
+  /** The feed tab or stage it belongs to: "product", "photoreal", "social", "motion", "stage", ... */
   category: string;
   aspect: Aspect;
   /** The model's output size, before any post step. */

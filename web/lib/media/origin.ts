@@ -1,9 +1,11 @@
+import { preconnect } from "react-dom";
+
 /**
- * Where media files are served from. Production points this at R2
- * (https://media.centshot.ai, docs/frontend-rebuild-prompt.md 17.9); without
- * it, paths resolve against the site itself, which serves `public/` -- how
- * development works, and how the legacy showcase files in git are served
- * until they move to R2.
+ * Where media files are served from: R2 at https://media.centshot.ai
+ * (docs/frontend-rebuild-prompt.md 17.9), for production, previews, and any
+ * machine that wants the site's media without rendering it. Without it, paths
+ * resolve against the site itself, which serves `public/` -- how a machine
+ * that rendered the files shows them (NEXT_PUBLIC_MEDIA_LOCAL below).
  */
 export const MEDIA_ORIGIN = (process.env.NEXT_PUBLIC_MEDIA_ORIGIN ?? "").replace(/\/$/, "");
 
@@ -18,6 +20,15 @@ export const MEDIA_HOSTED = Boolean(MEDIA_ORIGIN) || process.env.NEXT_PUBLIC_MED
 
 /** A path that lives on the media origin rather than in the site's own public/. */
 export const onMediaHost = (path: string): boolean => path.startsWith("/m/");
+
+/**
+ * Open the connection to the media origin while the HTML is still arriving,
+ * on pages that show media (17.9). Not crossorigin: posters and clips load as
+ * plain <img> and <video>, so that is the connection they reuse.
+ */
+export function preconnectMedia(): void {
+  if (MEDIA_ORIGIN) preconnect(MEDIA_ORIGIN);
+}
 
 export function mediaUrl(path: string): string {
   return `${MEDIA_ORIGIN}${path}`;
