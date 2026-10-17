@@ -2,8 +2,8 @@
  * Encode a seed loop or concept morph from its rendered frames
  * (docs/frontend-rebuild-prompt.md, 18.4.2, 18.4.3 and 18.12), and record it.
  *
- *   modal run serverless/modal_media.py::loop --shot F1 --out web/.media-work
- *   pnpm media:loop F1 [--category motion] [--manifest lib/media/manifest.json]
+ *   modal run serverless/modal_media.py::loop --shots F1 --candidates 2 --out web/.media-work
+ *   pnpm media:loop F1 --candidate 1 [--category motion] [--manifest lib/media/manifest.json]
  *
  * Every frame is its own generation, so the clip plays as a frame sequence at
  * 24 fps -- morph keyframes held for half a second -- and its receipt charges
@@ -34,10 +34,12 @@ const { positionals, values } = parseArgs({
     manifest: { type: "string", default: "public/m/_lab/manifest.json" },
     work: { type: "string", default: ".media-work" },
     widths: { type: "string", default: "720" },
+    /** The selected candidate: frames live in <work>/<shot>/c<n>/ (serverless/modal_media.py::loop). */
+    candidate: { type: "string", default: "0" },
   },
 });
 const id = positionals[0];
-if (!id) throw new Error("usage: loop.mts <shot> [--category motion] [--manifest ...]");
+if (!id) throw new Error("usage: loop.mts <shot> [--candidate n] [--category motion] [--manifest ...]");
 
 type Meta = {
   kind: "seed-loop" | "concept-morph";
@@ -51,10 +53,12 @@ type Meta = {
   width: number;
   height: number;
   frames: number;
+  /** Every generation made, kept or not (serverless/modal_media.py); older captures lack it. */
+  renders?: number;
   keys: number[];
   gpuSeconds: number;
 };
-const work = join(WEB, values.work!, id);
+const work = join(WEB, values.work!, id, `c${values.candidate}`);
 const meta = JSON.parse(readFileSync(join(work, "meta.json"), "utf8")) as Meta;
 const mode = modeById(meta.mode);
 if (!mode) throw new Error(`unknown mode ${meta.mode}`);
@@ -141,7 +145,7 @@ const item: MediaItem = {
   aspect: meta.width === meta.height ? "1:1" : meta.width > meta.height ? (meta.width / meta.height > 2 ? "21:9" : "16:9") : "9:16",
   width: meta.width,
   height: meta.height,
-  model: "sdxl",
+  model: meta.variantId.includes("schnell") ? "flux-schnell" : "sdxl",
   mode: mode.id,
   variantId: meta.variantId,
   steps: meta.steps,
@@ -150,10 +154,11 @@ const item: MediaItem = {
   prompts: meta.prompts,
   negativePrompt: meta.negativePrompt,
   frames: meta.frames,
+  ...(meta.renders && meta.renders > meta.frames ? { renders: meta.renders } : {}),
   fps: FPS,
   timing: "frame-sequence",
-  // Every rendered frame is a generation, charged as one.
-  priceMicros: meta.frames * mode.priceMicros,
+  // Every generation made is charged as one, kept or not.
+  priceMicros: (meta.renders ?? meta.frames) * mode.priceMicros,
   gpuSeconds: meta.gpuSeconds,
   post: [],
   posters: posters.map(place).sort((a, b) => b.width - a.width),

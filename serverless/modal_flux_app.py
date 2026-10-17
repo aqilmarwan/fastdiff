@@ -63,9 +63,15 @@ serve_image = (
     image=serve_image,
     gpu="L40S",
     volumes={ENGINE_MOUNT: engines},
-    min_containers=1,      # warm, for a stable warm p95 -- the benchmark's point
+    # Sharp scales to zero while traffic is low (gate 2, 2026-10-17): a warm
+    # container is a second L40S at about $47 a day, whether or not anyone
+    # generates. The cold start costs the first request at least 48 s, and the
+    # studio says "Sharp is starting up" while it waits (lib/pricing/config.ts,
+    # wakeSeconds). Set min_containers=1 again once Sharp's sales pay for it, or
+    # for a warm-p95 benchmark run.
+    min_containers=0,
     max_containers=1,      # one dedicated GPU; no cold scale-out mid-benchmark
-    scaledown_window=300,
+    scaledown_window=600,  # ten idle minutes, so a session's later requests stay warm
     # Longer than the SDXL app's 600s: a cold start here deserialises a 23.8 GB
     # transformer plan and loads a 9.5 GB T5 in torch.
     timeout=1200,

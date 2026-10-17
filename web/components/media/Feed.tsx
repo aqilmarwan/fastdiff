@@ -71,12 +71,17 @@ export function Feed({ tabs, label = "What people make" }: { tabs: FeedTab[]; la
   );
 }
 
-/** "$0.0014" for a still, "96 frames · $0.134" for a clip: the receipt counts every frame (18.8). */
+/**
+ * "$0.0014" for a still, "96 frames · $0.134" for a clip, "96 frames from 180
+ * generations" when a morph made more than it kept: the receipt counts every
+ * generation (18.8).
+ */
 export function receiptLabel(item: MediaItem): { usd: number; note: string | null } {
   const usd = microsToUsd(item.priceMicros);
   // A Resolve is one image shown step by step: its receipt is one image.
   if (item.kind === "still" || item.kind === "resolve") return { usd, note: null };
-  return { usd, note: `${item.frames} frames` };
+  const made = item.renders && item.renders > (item.frames ?? 0) ? ` from ${item.renders} generations` : "";
+  return { usd, note: `${item.frames} frames${made}` };
 }
 
 export function FeedTile({ item }: { item: MediaItem }) {

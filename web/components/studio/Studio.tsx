@@ -216,31 +216,39 @@ export function Studio({
             Advanced
           </summary>
           <div className="mt-4 space-y-4 text-sm">
-            <label className="block">
-              <span className="text-xs text-muted">Avoid</span>
-              <textarea
-                value={negativePrompt}
-                onChange={(event) => setNegativePrompt(event.target.value)}
-                rows={2}
-                maxLength={2000}
-                placeholder="blurry, watermark"
-                className="mt-1.5 w-full border border-control bg-ink px-2.5 py-2 text-sm text-fg placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
-              />
-            </label>
-            <label className="block">
-              <span className="flex justify-between text-xs text-muted">
-                Prompt strength <span className="font-mono tabular-nums text-fg">{guidance.toFixed(1)}</span>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={20}
-                step={0.5}
-                value={guidance}
-                onChange={(event) => setGuidance(Number(event.target.value))}
-                className="mt-2 w-full accent-primary"
-              />
-            </label>
+            {mode.promptOnly ? (
+              <p className="text-xs leading-relaxed text-muted">
+                {`${mode.label} follows the prompt alone: it takes no “avoid” list and no prompt strength.`}
+              </p>
+            ) : (
+              <>
+                <label className="block">
+                  <span className="text-xs text-muted">Avoid</span>
+                  <textarea
+                    value={negativePrompt}
+                    onChange={(event) => setNegativePrompt(event.target.value)}
+                    rows={2}
+                    maxLength={2000}
+                    placeholder="blurry, watermark"
+                    className="mt-1.5 w-full border border-control bg-ink px-2.5 py-2 text-sm text-fg placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+                  />
+                </label>
+                <label className="block">
+                  <span className="flex justify-between text-xs text-muted">
+                    Prompt strength <span className="font-mono tabular-nums text-fg">{guidance.toFixed(1)}</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={20}
+                    step={0.5}
+                    value={guidance}
+                    onChange={(event) => setGuidance(Number(event.target.value))}
+                    className="mt-2 w-full accent-primary"
+                  />
+                </label>
+              </>
+            )}
             <label className="block">
               <span className="text-xs text-muted">Seed (0 picks a new one each time)</span>
               <input
@@ -255,7 +263,7 @@ export function Studio({
         </details>
 
         <p className="border-t border-line pt-4 text-xs leading-relaxed text-faint">
-          SDXL 1.0
+          {mode.base}
           {mode.licence ? (
             <>
               {" · "}

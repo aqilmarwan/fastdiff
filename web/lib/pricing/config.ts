@@ -19,7 +19,8 @@ export const MICROS_PER_USD = 1_000_000;
 export const usdToMicros = (usd: number): number => Math.round(usd * MICROS_PER_USD);
 export const microsToUsd = (micros: number): number => micros / MICROS_PER_USD;
 
-export type ModeId = "draft" | "fast" | "max";
+export const MODE_IDS = ["draft", "fast", "max", "sharp"] as const;
+export type ModeId = (typeof MODE_IDS)[number];
 
 export type Mode = {
   id: ModeId;
@@ -33,12 +34,26 @@ export type Mode = {
   comparable: ComparableModel;
   /** Price per image in micro-dollars. */
   priceMicros: number;
+  /**
+   * The model takes the prompt alone: no negative prompt and no prompt
+   * strength. FLUX.1-schnell is guidance-distilled, so both would be ignored;
+   * the job records what actually ran (guidance 0, no negative prompt).
+   */
+  promptOnly?: true;
+  /**
+   * The GPU behind this mode sleeps when nobody is using it, and waking it
+   * takes about this many seconds (measured). The studio says so on a request
+   * that waits, instead of a silent minute.
+   */
+  wakeSeconds?: number;
 };
 
 /**
  * The creator-facing modes. Draft and Fast run the INT8 engine, Max the FP16
  * reference -- the reference earns its keep here as the quality anchor even
- * though the gallery does not advertise it as a product.
+ * though the gallery does not advertise it as a product. Sharp is a different
+ * model, FLUX.1-schnell, for lettering and crisp detail; square only for now
+ * (decision 21), priced at Max's price (approved at gate 1, 2026-10-17).
  */
 export const MODES: Mode[] = [
   {
@@ -68,9 +83,30 @@ export const MODES: Mode[] = [
     comparable: "sdxl",
     priceMicros: 1_900,
   },
+  {
+    id: "sharp",
+    label: "Sharp",
+    pitch: "Text that reads right: signs, posters, labels.",
+    variantId: "bf16-schnell",
+    steps: 4,
+    comparable: "flux1-schnell",
+    priceMicros: 1_900,
+    promptOnly: true,
+    // Scales to zero while traffic is low (gate 2, 2026-10-17): a warm Sharp is
+    // a second L40S at about $47 a day. Its cold start measured at least 48 s.
+    wakeSeconds: 60,
+  },
 ];
 
 export const DEFAULT_MODE: ModeId = "fast";
+
+/**
+ * Upscale 2x (decision 23): one price per image, whatever its size. Super-
+ * resolution holds the GPU about 1.4 s for a 2048 x 2048 result, image coding
+ * included -- $0.00076 at full use -- and it sells at Draft's price (gate 2,
+ * 2026-10-17; docs/media/review/round-1/README.md).
+ */
+export const UPSCALE_PRICE_MICROS = 900;
 
 export function modeById(id: string): Mode | undefined {
   return MODES.find((mode) => mode.id === id);

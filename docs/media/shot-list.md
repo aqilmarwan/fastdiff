@@ -1,8 +1,8 @@
-# Shot list for approval
+# Shot list
 
 Generated from `web/scripts/media/shots.json` by `pnpm media:shot-list`; do not edit by hand.
-The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18. Nothing here is rendered
-until this list is approved (gate 1); the renders come back as contact sheets for the second gate.
+The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18. Approved at gate 1
+(2026-10-17, docs/media/gate-1.md); the renders come back as contact sheets for the second gate.
 
 Every SDXL shot uses the negative prompt: "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated". FLUX (Sharp) takes none.
 
@@ -16,9 +16,8 @@ Every SDXL shot uses the negative prompt: "text, letters, watermark, logo, signa
 | F. Motion loops | 9 | 2,040 | $2.95 |
 | **Total** | **40** | **2,180** | **$3.17** |
 
-Customer prices are what the renders would cost a customer (Sharp at its draft price, $0.0019,
-pending approval); the GPU cost is the container time in
-docs/media/production-log.md, against the pass's $50 cap.
+Customer prices are what the renders would cost a customer; the GPU cost is the container
+time in docs/media/production-log.md, against the pass's $50 cap.
 
 ## A. Stage: hero Resolve shots
 
@@ -26,43 +25,57 @@ docs/media/production-log.md, against the pass's $50 cap.
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> a lone lighthouse on a black basalt sea stack at blue hour, its beam a single cobalt ray through drifting sea mist, silky long exposure water, lighthouse on the right third, vast empty dark sky on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
+> a lone lighthouse shining one long bright cobalt-blue light beam across the sky, on a black basalt sea stack at blue hour, drifting sea mist, silky long exposure water, lighthouse on the right third, vast empty dark sky on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
+
+Revised: the beam leads the prompt as what the lighthouse does; round 1 drew no beam in any of 8 candidates, even named plainly (gate 2 prep).
 
 ### A1-vert Lighthouse
 
 9:16 at 768x1344 · fast · 4 candidates · resolve + depth · for: home stage (phones)
 
-> a lone lighthouse on a black basalt sea stack at blue hour, its beam a single cobalt ray through drifting sea mist, silky long exposure water, lighthouse in the lower third, vast empty dark sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
+> a lone lighthouse shining one long bright cobalt-blue light beam across the sky, on a black basalt sea stack at blue hour, drifting sea mist, silky long exposure water, lighthouse in the lower third, vast empty dark sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
+
+Revised: the beam leads the prompt as what the lighthouse does; round 1 drew no beam in any of 8 candidates, even named plainly (gate 2 prep).
 
 ### A2-wide Perfume
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> a matte black glass perfume bottle on wet black slate, a thin cobalt rim light tracing its edges, fine mist and water droplets, bottle on the right third, empty black space on the left, luxury product photography, anamorphic wide shot, deep black shadows, crisp reflections
+> a matte black glass perfume bottle against a pitch-black background, on wet black slate, a thin bright cobalt-blue rim light tracing its edges, fine mist and water droplets, bottle on the right third, empty black space on the left, luxury product photography, anamorphic wide shot, deep black shadows, crisp reflections
+
+Revised: the black background named early; round 1 put the bottle in a light grey studio, lifting the blacks (gate 2 prep).
 
 ### A2-vert Perfume
 
 9:16 at 768x1344 · fast · 4 candidates · resolve + depth · for: home stage (phones)
 
-> a matte black glass perfume bottle on wet black slate, a thin cobalt rim light tracing its edges, fine mist and water droplets, bottle in the lower third, empty black space above, luxury product photography, vertical cinematic shot, deep black shadows, crisp reflections
+> a matte black glass perfume bottle on wet black slate, a thin bright cobalt-blue rim light tracing its edges, fine mist and water droplets, bottle in the lower third, empty black space above, luxury product photography, vertical cinematic shot, deep black shadows, crisp reflections
+
+Revised: accent named early and plainly (gate 1).
 
 ### A3-wide Alley
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> a fictional young woman in a cobalt raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman on the right third, empty dark street on the left, anamorphic wide shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain
+> a fictional young woman in a bright cobalt-blue raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman on the right third, empty dark street on the left, anamorphic wide shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain
+
+Revised: accent named early and plainly (gate 1).
 
 ### A3-vert Alley
 
 9:16 at 768x1344 · fast · 4 candidates · resolve + depth · for: home stage (phones)
 
-> a fictional young woman in a cobalt raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman in the lower third, dark rainy alley above, vertical cinematic shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain
+> a fictional young woman in a bright cobalt-blue raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman in the lower third, dark rainy alley above, vertical cinematic shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain
+
+Revised: accent named early and plainly (gate 1).
 
 ### A4-wide Salt flat
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> a mint green vintage convertible parked on a white salt flat at dusk, thin water mirroring a deep indigo sky, car on the right third, vast empty horizon on the left, anamorphic wide shot, minimal, cinematic, deep black shadows, 35mm film grain
+> one small mint green vintage convertible parked on the right third of a white salt flat at deep dusk, thin water mirroring a dark indigo sky, vast empty horizon on the left, anamorphic wide shot, minimal, cinematic, deep black shadows, 35mm film grain
+
+Revised: one small car placed on the right third first, deeper dusk; round 1 centred it, drew two cars once, and ran bright (gate 2 prep).
 
 ### A4-vert Salt flat
 
@@ -74,7 +87,9 @@ docs/media/production-log.md, against the pass's $50 cap.
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> a steaming bowl of black sesame ramen on a dark walnut counter, a single shaft of cool blue window light, steam curling upward, bowl on the right third, empty dark space on the left, anamorphic wide shot, cinematic food photography, deep black shadows, 35mm film grain
+> the left half of the frame in deep shadow, a steaming bowl of black sesame ramen on the right third of a dark walnut counter, a single shaft of cool blue window light, steam curling upward, anamorphic wide shot, cinematic food photography, deep black shadows, 35mm film grain
+
+Revised: the dark safe zone leads the prompt; round 1 centred the bowl and lit the room (gate 2 prep).
 
 ### A5-vert Ramen
 
@@ -88,7 +103,9 @@ docs/media/production-log.md, against the pass's $50 cap.
 
 16:9 at 1344x768 · fast+max · 4 candidates · compare pair (median rule) · for: scroll story: same quality
 
-> close-up portrait of a fictional elderly fisherman with weathered skin and a grey wool cap, a cobalt knit scarf, soft overcast window light, 85mm, shallow depth of field, documentary photography, deep black shadows, 35mm film grain
+> close-up portrait of a fictional elderly fisherman in a bright cobalt-blue knit scarf and a grey wool cap, weathered skin, soft overcast window light, 85mm, shallow depth of field, documentary photography, deep black shadows, 35mm film grain
+
+Revised: accent named early and plainly (gate 1).
 
 ### B2 Watch movement
 
@@ -100,7 +117,9 @@ docs/media/production-log.md, against the pass's $50 cap.
 
 16:9 at 1344x768 · fast+max · 4 candidates · compare pair (median rule) · for: scroll story: same quality
 
-> a sunlit greenhouse full of ferns and monstera leaves, humid haze and shafts of light, a single cobalt watering can on a wooden bench, interior photography, deep black shadows, 35mm film grain
+> a single bright cobalt-blue watering can on a wooden bench in a sunlit greenhouse full of ferns and monstera leaves, humid haze and shafts of light, interior photography, deep black shadows, 35mm film grain
+
+Revised: accent named early and plainly (gate 1).
 
 ## C. Modes: one prompt, every mode
 
@@ -108,13 +127,17 @@ docs/media/production-log.md, against the pass's $50 cap.
 
 1:1 at 1024x1024 · draft+fast+max+sharp · 4 candidates · mode comparison · for: home modes, model pages
 
-> a glass of iced matcha latte on a pale stone counter, soft morning light, condensation on the glass, one mint green straw, minimal food photography, deep black shadows
+> a glass of iced matcha latte with one mint green straw on a pale stone counter, soft morning light, condensation on the glass, minimal food photography, deep black shadows
+
+Revised: accent named early and plainly (gate 1).
 
 ### C2 Chef
 
 1:1 at 1024x1024 · draft+fast+max+sharp · 4 candidates · mode comparison · for: home modes, model pages
 
-> a fictional chef plating a dessert in a dark restaurant kitchen, warm rim light, a cobalt enamel plate, tweezers placing a mint leaf, shallow depth of field, cinematic food photography
+> a fictional chef plating a dessert on a bright cobalt-blue enamel plate in a dark restaurant kitchen, warm rim light, tweezers placing a mint leaf, shallow depth of field, cinematic food photography
+
+Revised: accent named early and plainly (gate 1).
 
 ## D. Typography (Sharp, FLUX)
 
@@ -154,7 +177,9 @@ docs/media/production-log.md, against the pass's $50 cap.
 
 9:16 at 768x1344 · fast · 4 candidates · still + depth · for: living feed
 
-> a tall glass of sparkling yuzu soda on a black bar top, rising bubbles, a single mint green garnish, backlit, dark moody drink photography, deep black shadows
+> a tall glass of sparkling yuzu soda with a single mint green garnish on a black bar top, rising bubbles, backlit, dark moody drink photography, deep black shadows
+
+Revised: accent named early and plainly (gate 1).
 
 ### E3
 
@@ -190,13 +215,17 @@ docs/media/production-log.md, against the pass's $50 cap.
 
 16:9 at 1344x768 · fast · 4 candidates · still + depth · for: living feed
 
-> a minimalist home office at night, a large monitor glowing with soft cobalt light, rain on the window, plants, a warm desk lamp, cinematic interior photography, deep shadows, 35mm film grain
+> a minimalist home office at night, a large monitor glowing with soft cobalt-blue light, rain on the window, plants, a warm desk lamp, cinematic interior photography, deep shadows, 35mm film grain
+
+Revised: accent named early and plainly (gate 1).
 
 ### E9
 
 16:9 at 1344x768 · fast · 4 candidates · still + depth · for: living feed
 
-> a fictional barista pouring latte art in a dark cafe, close on the hands and the cup, warm tungsten light, a cobalt enamel milk jug, shallow depth of field, cinematic photography
+> a fictional barista pouring latte art from a bright cobalt-blue enamel milk jug in a dark cafe, close on the hands and the cup, warm tungsten light, shallow depth of field, cinematic photography
+
+Revised: accent named early and plainly (gate 1).
 
 ### E10
 
@@ -214,7 +243,9 @@ docs/media/production-log.md, against the pass's $50 cap.
 
 16:9 at 1344x768 · fast · 4 candidates · still + depth · for: living feed
 
-> overhead shot of a sushi platter on a black slate board, a cobalt ceramic soy dish, chopsticks, minimal composition, high contrast food photography, deep black shadows
+> overhead shot of a sushi platter and a bright cobalt-blue ceramic soy dish on a black slate board, chopsticks, minimal composition, high contrast food photography, deep black shadows
+
+Revised: accent named early and plainly (gate 1).
 
 ## F. Motion loops
 
@@ -228,19 +259,25 @@ docs/media/production-log.md, against the pass's $50 cap.
 
 16:9 at 1344x768 · fast · 2 candidates · seed loop, 96 frames, 24 fps · for: feed (Motion), model reels
 
-> tall wild grass at dusk under a deep indigo sky, glowing fireflies, soft mint green light, shallow depth of field, cinematic, 35mm film grain
+> tall wild grass glowing in soft mint green light at dusk under a deep indigo sky, fireflies, shallow depth of field, cinematic, 35mm film grain
+
+Revised: accent named early and plainly (gate 1).
 
 ### F3 seed loop
 
 1:1 at 1024x1024 · fast · 2 candidates · seed loop, 96 frames, 24 fps · for: feed (Motion), model reels
 
-> a liquid chrome sculpture on a black pedestal, flowing organic shape, cobalt reflections, studio product render, pure black background
+> a liquid chrome sculpture with bright cobalt-blue reflections on a black pedestal, flowing organic shape, studio product render, pure black background
+
+Revised: accent named early and plainly (gate 1).
 
 ### F4 seed loop
 
 16:9 at 1344x768 · fast · 2 candidates · seed loop, 96 frames, 24 fps · for: feed (Motion), model reels
 
-> low sea fog drifting between black basalt cliffs at dawn, pale cobalt light, cinematic wide shot, deep black shadows, 35mm film grain
+> low sea fog drifting between black basalt cliffs at dawn, pale cobalt-blue light, cinematic wide shot, deep black shadows, 35mm film grain
+
+Revised: accent named early and plainly (gate 1).
 
 ### F9 seed loop
 
@@ -257,7 +294,9 @@ Keyframes, in order:
 - a ceramic coffee mug on a black table, soft studio light, product photography, deep black shadows
 - a clear glass coffee mug on a black table, soft studio light, product photography, deep black shadows
 - a polished chrome coffee mug on a black table, soft studio light, product photography, deep black shadows
-- a matte cobalt coffee mug on a black table, soft studio light, product photography, deep black shadows
+- a matte cobalt-blue coffee mug on a black table, soft studio light, product photography, deep black shadows
+
+Revised: accent named early and plainly (gate 1).
 
 ### F6 Seasons
 
@@ -278,7 +317,9 @@ Keyframes, in order:
 
 - a city skyline across a calm river at noon under a clear sky, cinematic wide shot, deep shadows
 - a city skyline across a calm river at golden dusk, cinematic wide shot, deep shadows
-- a city skyline across a calm river at night with glowing windows and cobalt reflections, cinematic wide shot, deep shadows
+- a city skyline across a calm river at night with glowing windows and cobalt-blue reflections, cinematic wide shot, deep shadows
+
+Revised: accent named early and plainly (gate 1).
 
 ### F8 Colourways
 

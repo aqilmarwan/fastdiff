@@ -82,6 +82,31 @@ log.info("Serving %d variants on the %r plane", len(registry.variants()), regist
 _generating = asyncio.Lock()
 
 
+async def _until_done(work: asyncio.Future) -> None:
+    """Wait for a generation's worker thread to finish, whatever cancels this request.
+
+    The thread cannot be interrupted, and it holds the GPU until it returns, so
+    `_generating` must be held until then too. A client that goes away cancels
+    the request: Starlette through an anyio cancel scope, which re-delivers the
+    cancellation at every await inside it, and Modal through the task itself.
+    Either one, unshielded, ends this wait early and releases the lock with the
+    thread still running, and the next request then drives the same TensorRT
+    contexts from a second thread (tests/test_cancellation.py). The cancellation
+    still happens; it happens once the GPU is free.
+    """
+    import anyio
+
+    cancelled = False
+    with anyio.CancelScope(shield=True):
+        while not work.done():
+            try:
+                await asyncio.shield(work)
+            except asyncio.CancelledError:
+                cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+
+
 # --------------------------------------------------------------------------- #
 # Meta / health
 # --------------------------------------------------------------------------- #
@@ -183,7 +208,7 @@ async def _stream(params, job=None) -> AsyncGenerator[str, None]:
                     break
                 yield _sse(event)
         finally:
-            await task
+            await _until_done(task)
 
 
 @app.post("/generate")
@@ -278,7 +303,9 @@ async def images_generations(req: ImageGenerationRequest) -> ImageGenerationResp
 
     try:
         async with _generating:
-            result = await asyncio.to_thread(registry.run, params, lambda event: None)
+            work = asyncio.get_running_loop().run_in_executor(None, registry.run, params, lambda event: None)
+            await _until_done(work)
+            result = work.result()
     except Exception as exc:
         log.exception("generation failed for variant %s", variant_id)
         raise HTTPException(500, f"generation failed: {exc}") from None

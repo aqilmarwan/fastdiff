@@ -1,6 +1,6 @@
 {
   "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
-  "source": "docs/frontend-rebuild-prompt.md, section 18.5",
+  "source": "docs/frontend-rebuild-prompt.md, section 18.5; approved at gate 1 on 2026-10-17",
   "shots": [
     {
       "id": "A1-wide",
@@ -13,7 +13,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + upscale 2x + depth",
-      "prompt": "a lone lighthouse on a black basalt sea stack at blue hour, its beam a single cobalt ray through drifting sea mist, silky long exposure water, lighthouse on the right third, vast empty dark sky on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain"
+      "prompt": "a lone lighthouse shining one long bright cobalt-blue light beam across the sky, on a black basalt sea stack at blue hour, drifting sea mist, silky long exposure water, lighthouse on the right third, vast empty dark sky on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
+      "revised": "the beam leads the prompt as what the lighthouse does; round 1 drew no beam in any of 8 candidates, even named plainly (gate 2 prep)"
     },
     {
       "id": "A1-vert",
@@ -26,7 +27,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + depth",
-      "prompt": "a lone lighthouse on a black basalt sea stack at blue hour, its beam a single cobalt ray through drifting sea mist, silky long exposure water, lighthouse in the lower third, vast empty dark sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain"
+      "prompt": "a lone lighthouse shining one long bright cobalt-blue light beam across the sky, on a black basalt sea stack at blue hour, drifting sea mist, silky long exposure water, lighthouse in the lower third, vast empty dark sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain",
+      "revised": "the beam leads the prompt as what the lighthouse does; round 1 drew no beam in any of 8 candidates, even named plainly (gate 2 prep)"
     },
     {
       "id": "A2-wide",
@@ -39,7 +41,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + upscale 2x + depth",
-      "prompt": "a matte black glass perfume bottle on wet black slate, a thin cobalt rim light tracing its edges, fine mist and water droplets, bottle on the right third, empty black space on the left, luxury product photography, anamorphic wide shot, deep black shadows, crisp reflections"
+      "prompt": "a matte black glass perfume bottle against a pitch-black background, on wet black slate, a thin bright cobalt-blue rim light tracing its edges, fine mist and water droplets, bottle on the right third, empty black space on the left, luxury product photography, anamorphic wide shot, deep black shadows, crisp reflections",
+      "revised": "the black background named early; round 1 put the bottle in a light grey studio, lifting the blacks (gate 2 prep)"
     },
     {
       "id": "A2-vert",
@@ -52,7 +55,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + depth",
-      "prompt": "a matte black glass perfume bottle on wet black slate, a thin cobalt rim light tracing its edges, fine mist and water droplets, bottle in the lower third, empty black space above, luxury product photography, vertical cinematic shot, deep black shadows, crisp reflections"
+      "prompt": "a matte black glass perfume bottle on wet black slate, a thin bright cobalt-blue rim light tracing its edges, fine mist and water droplets, bottle in the lower third, empty black space above, luxury product photography, vertical cinematic shot, deep black shadows, crisp reflections",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "A3-wide",
@@ -65,7 +69,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + upscale 2x + depth",
-      "prompt": "a fictional young woman in a cobalt raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman on the right third, empty dark street on the left, anamorphic wide shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain"
+      "prompt": "a fictional young woman in a bright cobalt-blue raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman on the right third, empty dark street on the left, anamorphic wide shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "A3-vert",
@@ -78,7 +83,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + depth",
-      "prompt": "a fictional young woman in a cobalt raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman in the lower third, dark rainy alley above, vertical cinematic shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain"
+      "prompt": "a fictional young woman in a bright cobalt-blue raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman in the lower third, dark rainy alley above, vertical cinematic shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "A4-wide",
@@ -91,7 +97,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + upscale 2x + depth",
-      "prompt": "a mint green vintage convertible parked on a white salt flat at dusk, thin water mirroring a deep indigo sky, car on the right third, vast empty horizon on the left, anamorphic wide shot, minimal, cinematic, deep black shadows, 35mm film grain"
+      "prompt": "one small mint green vintage convertible parked on the right third of a white salt flat at deep dusk, thin water mirroring a dark indigo sky, vast empty horizon on the left, anamorphic wide shot, minimal, cinematic, deep black shadows, 35mm film grain",
+      "revised": "one small car placed on the right third first, deeper dusk; round 1 centred it, drew two cars once, and ran bright (gate 2 prep)"
     },
     {
       "id": "A4-vert",
@@ -117,7 +124,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + upscale 2x + depth",
-      "prompt": "a steaming bowl of black sesame ramen on a dark walnut counter, a single shaft of cool blue window light, steam curling upward, bowl on the right third, empty dark space on the left, anamorphic wide shot, cinematic food photography, deep black shadows, 35mm film grain"
+      "prompt": "the left half of the frame in deep shadow, a steaming bowl of black sesame ramen on the right third of a dark walnut counter, a single shaft of cool blue window light, steam curling upward, anamorphic wide shot, cinematic food photography, deep black shadows, 35mm film grain",
+      "revised": "the dark safe zone leads the prompt; round 1 centred the bowl and lit the room (gate 2 prep)"
     },
     {
       "id": "A5-vert",
@@ -143,7 +151,8 @@
       "mode": "fast+max",
       "candidates": 4,
       "treatment": "compare pair (median rule)",
-      "prompt": "close-up portrait of a fictional elderly fisherman with weathered skin and a grey wool cap, a cobalt knit scarf, soft overcast window light, 85mm, shallow depth of field, documentary photography, deep black shadows, 35mm film grain"
+      "prompt": "close-up portrait of a fictional elderly fisherman in a bright cobalt-blue knit scarf and a grey wool cap, weathered skin, soft overcast window light, 85mm, shallow depth of field, documentary photography, deep black shadows, 35mm film grain",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "B2",
@@ -169,7 +178,8 @@
       "mode": "fast+max",
       "candidates": 4,
       "treatment": "compare pair (median rule)",
-      "prompt": "a sunlit greenhouse full of ferns and monstera leaves, humid haze and shafts of light, a single cobalt watering can on a wooden bench, interior photography, deep black shadows, 35mm film grain"
+      "prompt": "a single bright cobalt-blue watering can on a wooden bench in a sunlit greenhouse full of ferns and monstera leaves, humid haze and shafts of light, interior photography, deep black shadows, 35mm film grain",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "C1",
@@ -182,7 +192,8 @@
       "mode": "draft+fast+max+sharp",
       "candidates": 4,
       "treatment": "mode comparison",
-      "prompt": "a glass of iced matcha latte on a pale stone counter, soft morning light, condensation on the glass, one mint green straw, minimal food photography, deep black shadows"
+      "prompt": "a glass of iced matcha latte with one mint green straw on a pale stone counter, soft morning light, condensation on the glass, minimal food photography, deep black shadows",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "C2",
@@ -195,7 +206,8 @@
       "mode": "draft+fast+max+sharp",
       "candidates": 4,
       "treatment": "mode comparison",
-      "prompt": "a fictional chef plating a dessert in a dark restaurant kitchen, warm rim light, a cobalt enamel plate, tweezers placing a mint leaf, shallow depth of field, cinematic food photography"
+      "prompt": "a fictional chef plating a dessert on a bright cobalt-blue enamel plate in a dark restaurant kitchen, warm rim light, tweezers placing a mint leaf, shallow depth of field, cinematic food photography",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "D1",
@@ -273,7 +285,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still + depth",
-      "prompt": "a tall glass of sparkling yuzu soda on a black bar top, rising bubbles, a single mint green garnish, backlit, dark moody drink photography, deep black shadows"
+      "prompt": "a tall glass of sparkling yuzu soda with a single mint green garnish on a black bar top, rising bubbles, backlit, dark moody drink photography, deep black shadows",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "E3",
@@ -351,7 +364,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still + depth",
-      "prompt": "a minimalist home office at night, a large monitor glowing with soft cobalt light, rain on the window, plants, a warm desk lamp, cinematic interior photography, deep shadows, 35mm film grain"
+      "prompt": "a minimalist home office at night, a large monitor glowing with soft cobalt-blue light, rain on the window, plants, a warm desk lamp, cinematic interior photography, deep shadows, 35mm film grain",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "E9",
@@ -364,7 +378,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still + depth",
-      "prompt": "a fictional barista pouring latte art in a dark cafe, close on the hands and the cup, warm tungsten light, a cobalt enamel milk jug, shallow depth of field, cinematic photography"
+      "prompt": "a fictional barista pouring latte art from a bright cobalt-blue enamel milk jug in a dark cafe, close on the hands and the cup, warm tungsten light, shallow depth of field, cinematic photography",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "E10",
@@ -403,7 +418,8 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still + depth",
-      "prompt": "overhead shot of a sushi platter on a black slate board, a cobalt ceramic soy dish, chopsticks, minimal composition, high contrast food photography, deep black shadows"
+      "prompt": "overhead shot of a sushi platter and a bright cobalt-blue ceramic soy dish on a black slate board, chopsticks, minimal composition, high contrast food photography, deep black shadows",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "F1",
@@ -429,7 +445,8 @@
       "mode": "fast",
       "candidates": 2,
       "treatment": "seed loop, 96 frames, 24 fps",
-      "prompt": "tall wild grass at dusk under a deep indigo sky, glowing fireflies, soft mint green light, shallow depth of field, cinematic, 35mm film grain"
+      "prompt": "tall wild grass glowing in soft mint green light at dusk under a deep indigo sky, fireflies, shallow depth of field, cinematic, 35mm film grain",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "F3",
@@ -442,7 +459,8 @@
       "mode": "fast",
       "candidates": 2,
       "treatment": "seed loop, 96 frames, 24 fps",
-      "prompt": "a liquid chrome sculpture on a black pedestal, flowing organic shape, cobalt reflections, studio product render, pure black background"
+      "prompt": "a liquid chrome sculpture with bright cobalt-blue reflections on a black pedestal, flowing organic shape, studio product render, pure black background",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "F4",
@@ -455,7 +473,8 @@
       "mode": "fast",
       "candidates": 2,
       "treatment": "seed loop, 96 frames, 24 fps",
-      "prompt": "low sea fog drifting between black basalt cliffs at dawn, pale cobalt light, cinematic wide shot, deep black shadows, 35mm film grain"
+      "prompt": "low sea fog drifting between black basalt cliffs at dawn, pale cobalt-blue light, cinematic wide shot, deep black shadows, 35mm film grain",
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "F9",
@@ -481,13 +500,14 @@
       "mode": "fast",
       "candidates": 2,
       "treatment": "concept morph, 4 keys",
-      "prompt": "a {ceramic | clear glass | polished chrome | matte cobalt} coffee mug on a black table, soft studio light, product photography, deep black shadows",
+      "prompt": "a {ceramic | clear glass | polished chrome | matte cobalt-blue} coffee mug on a black table, soft studio light, product photography, deep black shadows",
       "keys": [
         "a ceramic coffee mug on a black table, soft studio light, product photography, deep black shadows",
         "a clear glass coffee mug on a black table, soft studio light, product photography, deep black shadows",
         "a polished chrome coffee mug on a black table, soft studio light, product photography, deep black shadows",
-        "a matte cobalt coffee mug on a black table, soft studio light, product photography, deep black shadows"
-      ]
+        "a matte cobalt-blue coffee mug on a black table, soft studio light, product photography, deep black shadows"
+      ],
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "F6",
@@ -519,12 +539,13 @@
       "mode": "fast",
       "candidates": 2,
       "treatment": "concept morph, 3 keys",
-      "prompt": "a city skyline across a calm river {at noon under a clear sky | at golden dusk | at night with glowing windows and cobalt reflections}, cinematic wide shot, deep shadows",
+      "prompt": "a city skyline across a calm river {at noon under a clear sky | at golden dusk | at night with glowing windows and cobalt-blue reflections}, cinematic wide shot, deep shadows",
       "keys": [
         "a city skyline across a calm river at noon under a clear sky, cinematic wide shot, deep shadows",
         "a city skyline across a calm river at golden dusk, cinematic wide shot, deep shadows",
-        "a city skyline across a calm river at night with glowing windows and cobalt reflections, cinematic wide shot, deep shadows"
-      ]
+        "a city skyline across a calm river at night with glowing windows and cobalt-blue reflections, cinematic wide shot, deep shadows"
+      ],
+      "revised": "accent named early and plainly (gate 1)"
     },
     {
       "id": "F8",

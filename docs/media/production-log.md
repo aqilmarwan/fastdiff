@@ -2,9 +2,9 @@
 
 Every GPU job in phase M (docs/frontend-rebuild-prompt.md, 18.11): what ran,
 for how long, why, and what it cost. The cap for the pass is $50; stop and
-report at $40. Costs are Modal L40S at $1.95/hour of container time, which
-includes image builds and warm-up, so they are estimates from wall-clock
-time; Modal's billing page is the record.
+report at $40. Early rows estimate cost from wall-clock container time at
+Modal's L40S rate ($1.95/hour); Modal's hourly billing, below the table, is the
+record.
 
 | Date | Job | Container time | Est. cost | Running total |
 |---|---|---|---|---|
@@ -12,6 +12,47 @@ time; Modal's billing page is the record.
 | 2026-10-16 | measure_previews, second cadence (every 4 steps, 256px decode): 3.5% | ~6 min | $0.20 | $0.53 |
 | 2026-10-16 | serving app redeploy with previews; three live studio batches | ~25 min warm | $0.81 | $1.34 |
 | 2026-10-16 | resolve_frames: hero-1 Resolve capture (lab fixture) | ~4 min | $0.13 | $1.47 |
+| 2026-10-16 | wide engines, first try: fp16 and INT8 rebuilt with one dynamic profile, in parallel | ~2 x 50 min | $3.25 | $4.72 |
+| 2026-10-16 | fp16 rebuild gate: FAIL, the dynamic profile was 4.4% slower than the old engine | ~20 min | $0.65 | $5.37 |
+| 2026-10-16 | wide engines, second try: one static profile per shape, fp16 and INT8 | ~2 x 45 min | $2.93 | $8.30 |
+| 2026-10-16 | fp16 rebuild gate: PASS (0.98x, CLIP 29.42 vs 29.37), promoted | ~20 min | $0.65 | $8.95 |
+| 2026-10-16 | INT8 gate, first run: the client lost its connection mid-run | ~15 min | $0.49 | $9.44 |
+| 2026-10-16 | INT8 gate, detached: PASS (1.40x, CLIP 28.57 vs 28.91, all shapes), promoted | ~35 min | $1.14 | $10.58 |
+| 2026-10-16 | SDXL and FLUX deploys, warm: prompt lab (A1 wide and tall, D1, E7), Sharp cost, VRAM and steps/s | ~20 min, two GPUs | $0.65 | $11.23 |
+| 2026-10-16 | measure_upscale: strengths 0.25 to 0.35 with the shot's prompt, then 0.1 and 0.3 neutral | ~2 x 6 min | $0.39 | $11.62 |
+| 2026-10-16 | VAE round-trip check for Upscale (includes a crash-looping first launch, stopped) | ~6 min | $0.20 | $11.82 |
+
+| 2026-10-16 | gate 1 approved. SDXL and FLUX deploys; FLUX cold start measured (48 s at least) | ~10 min, two GPUs | | |
+| 2026-10-16 | loops, round 1: F1-F9, two candidates each, 18 containers at once (1,488 SDXL + 192 FLUX frames) | ~52 GPU-min | | |
+| 2026-10-16 | stills, round 1: A-E, 164 candidates through the live endpoints | ~25 min warm, two GPUs | | |
+| 2026-10-16 | live SDXL app wedged by a cancelled request (fixed in inference/main.py); redeploy | ~15 min | | |
+| 2026-10-16 | Upscale v2: Real-ESRGAN engine build (three tries: exporter, image), then the gate on six renders | ~25 min | | |
+| 2026-10-16 | stage re-renders: four refined A prompts, then four more seeds for five shots | ~5 min warm | | |
+| 2026-10-16 | seed-loop radius tests (0.35, 0.12) on F3 and F4 | ~12 GPU-min | | |
+| 2026-10-16 | seed loops re-rendered at radius 0.12: F1-F4 (F9's result download failed with a 403) | ~30 GPU-min | | |
+| 2026-10-17 | F9 re-rendered at radius 0.12 (barely moved: FLUX follows its noise far less than SDXL) | ~8 GPU-min | | |
+| 2026-10-17 | concept morphs F5-F8 re-rendered with even pacing, 1,349 renders for 720 kept frames | ~48 GPU-min | | |
+| 2026-10-17 | F9 re-rendered at FLUX's own radius, 0.35 | ~8 GPU-min | | |
+
+Rows from gate 1 on carry no per-row estimate: Modal's hourly billing below is
+the record, and it replaced the estimates, which ran high.
+
+### Billed by Modal
+
+`modal billing report --start 2026-10-15 -r h --json`, summed by window:
+
+| Window (UTC) | What ran | Billed |
+|---|---|---|
+| 2026-10-16 09:00-12:00 | previews, the wide-engine builds and gates | $4.68 |
+| 2026-10-16 17:00-18:00 | deploys, prompt lab, Sharp and VRAM measurements, Upscale v1 tests, VAE check | $0.72 |
+| 2026-10-16 19:00-21:00 | round 1: cold start, loops, stills, the wedged-app redeploy, Upscale v2 build and gate, stage re-renders, radius tests, seed loops at 0.12 | $9.99 |
+| **Billed, phase M** | | **$15.41** |
+| 2026-10-17 09:00 on | F9 twice, the morph re-render (not billed yet; estimated from GPU time) | ~$2.30 |
+| **Phase M, with the estimate** | | **~$17.70** |
+
+The cap is $50 and the stop-and-report line is $40. Nothing is left running:
+the serving apps were stopped after the stills, and every media job is an
+ephemeral app that stops when its entrypoint returns.
 
 ## Tools and licences (18.7)
 
@@ -21,3 +62,5 @@ time; Modal's billing page is the record.
 | Depth Anything V2 Small (depth-anything/Depth-Anything-V2-Small-hf) | HF, 2026-10-16 | Apache-2.0 | Lab depth maps (parallax) |
 | ffmpeg | 8.0 (Homebrew) with SVT-AV1 3.1.2 and x264 | LGPL/GPL build, run locally, not distributed | Encoding |
 | sharp | 0.34.5 | Apache-2.0 | Posters |
+| Real-ESRGAN x2plus (xinntao/Real-ESRGAN v0.2.1) | RealESRGAN_x2plus.pth, sha256 49fafd45... | BSD-3-Clause | Upscale 2x (product feature, approved at gate 1) |
+| CLIP ViT-L/14 (openai/clip-vit-large-patch14) | HF | MIT | Scoring candidates for review |

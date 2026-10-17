@@ -9,7 +9,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { allMedia, heroBatch } from "@/lib/media";
+import { receiptLabel } from "@/components/media/Feed";
+import { heroBatch, recordedMedia } from "@/lib/media";
+import type { MediaItem } from "@/lib/media/types";
 import { budgetFor } from "@/lib/media/budget";
 import { modeById } from "@/lib/pricing/config";
 
@@ -18,7 +20,7 @@ const prompts = JSON.parse(readFileSync(join(ROOT, "scripts/showcase/prompts.jso
   hero: { id: string; prompt: string; mode: string; seed: number; n: number };
   items: { id: string; category: string; prompt: string; mode: string; seed: number }[];
 };
-const items = allMedia();
+const items = recordedMedia();
 
 // Words that put a person in frame. A prompt that uses one must say
 // "fictional": the founder's rule, and a guard against ever prompting for a
@@ -63,7 +65,7 @@ describe("the media manifest", () => {
 
     // Every frame is a generation at the mode's price, plus whatever post
     // steps were bought: the receipt counts all of it (18.8).
-    const frames = item.kind === "still" ? 1 : (item.frames ?? 0);
+    const frames = item.kind === "still" ? 1 : (item.renders ?? item.frames ?? 0);
     expect(frames, "frames").toBeGreaterThan(0);
     const post = item.post.reduce((sum, step) => sum + ("priceMicros" in step ? step.priceMicros : 0), 0);
     expect(item.priceMicros).toBe(frames * mode!.priceMicros + post);
@@ -107,5 +109,27 @@ describe("the media manifest", () => {
     const hero = items.filter((item) => item.category === "hero");
     expect([0, 4]).toContain(hero.length);
     if (hero.length) expect(heroBatch()).toHaveLength(4);
+  });
+});
+
+describe("a clip's receipt", () => {
+  const morph = { kind: "concept-morph", frames: 96, priceMicros: 180 * 1_400 } as MediaItem;
+
+  it("counts the frames it shows", () => {
+    expect(receiptLabel({ ...morph, priceMicros: 96 * 1_400 }).note).toBe("96 frames");
+  });
+
+  it("says so when it made more generations than it kept", () => {
+    expect(receiptLabel({ ...morph, renders: 180 })).toEqual({ usd: 0.252, note: "96 frames from 180 generations" });
+  });
+});
+
+describe("media hosting", () => {
+  it("leaves out items made of media-origin files when nothing hosts them", async () => {
+    // The test environment sets neither NEXT_PUBLIC_MEDIA_ORIGIN nor _LOCAL.
+    const { allMedia } = await import("@/lib/media");
+    for (const item of allMedia()) {
+      for (const file of [...item.posters, ...(item.videos ?? [])]) expect(file.path).not.toMatch(/^\/m\//);
+    }
   });
 });

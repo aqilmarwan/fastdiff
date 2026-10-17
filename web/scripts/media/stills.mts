@@ -34,9 +34,6 @@ const { positionals, values } = parseArgs({
   options: { candidates: { type: "string" }, sheet: { type: "string", default: "candidates" }, mode: { type: "string" } },
 });
 
-/** Sharp is FLUX.1-schnell: four steps, no guidance, no negative prompt. Not on sale yet (section 16). */
-const SHARP = { variantId: "bf16-schnell", steps: 4, guidance: 0 };
-
 /** A seed per shot and candidate: crc32 of "<id>:<n>", never 0 (0 would ask for a random one). */
 export function seedFor(id: string, n: number): number {
   let crc = 0xffffffff;
@@ -47,9 +44,9 @@ export function seedFor(id: string, n: number): number {
   return ((crc ^ 0xffffffff) >>> 0) % 2_147_483_646 + 1;
 }
 
-const chosen = positionals.length ? positionals.map((id) => shots.find((shot) => shot.id === id) ?? fail(id)) : shots;
-function fail(id: string): never {
-  throw new Error(`no shot ${id} in shots.json`);
+const chosen = positionals.length ? positionals.map((id) => shots.find((shot) => shot.id === id) ?? fail(`no shot ${id} in shots.json`)) : shots;
+function fail(message: string): never {
+  throw new Error(message);
 }
 
 const tiles: { file: string; label: string }[] = [];
@@ -57,8 +54,9 @@ for (const shot of chosen) {
   const modes = (values.mode ?? shot.mode).split("+");
   const count = Number(values.candidates ?? shot.candidates);
   for (const modeName of modes) {
-    const mode = modeName === "sharp" ? null : modeById(modeName as ModeId);
-    const engine = mode ? { variantId: mode.variantId, steps: mode.steps, guidance: 6.5 } : SHARP;
+    const mode = modeById(modeName as ModeId) ?? fail(`no mode ${modeName} in lib/pricing/config.ts`);
+    // A prompt-only mode (Sharp) runs as the studio runs it: no guidance, no negative prompt.
+    const guidance = mode.promptOnly ? 0 : 6.5;
     for (let n = 0; n < count; n++) {
       const seed = seedFor(shot.id, n);
       const folder = join(WORK, shot.id);
@@ -68,10 +66,10 @@ for (const shot of chosen) {
         const started = Date.now();
         const result = await runGeneration({
           prompt: shot.prompt,
-          negativePrompt: mode ? negativePrompt : "",
-          variantId: engine.variantId,
-          steps: engine.steps,
-          guidance: engine.guidance,
+          negativePrompt: mode.promptOnly ? "" : negativePrompt,
+          variantId: mode.variantId,
+          steps: mode.steps,
+          guidance,
           seed,
           width: shot.width,
           height: shot.height,

@@ -23,10 +23,11 @@ type Shot = {
   treatment: string;
   prompt: string;
   keys?: string[];
+  /** Why the prompt changed after it was first proposed, when it did. */
+  revised?: string;
 };
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
-const SHARP_DRAFT_MICROS = 1_900;
 const { shots, negativePrompt } = JSON.parse(readFileSync(join(import.meta.dirname, "shots.json"), "utf8")) as {
   shots: Shot[];
   negativePrompt: string;
@@ -44,9 +45,7 @@ const GROUPS: Record<string, string> = {
 /** Generations a shot costs to render as candidates, and what they would cost a customer. */
 function renders(shot: Shot): { images: number; micros: number } {
   const modes = shot.mode.split("+") as ModeId[];
-  // Sharp (FLUX) is not on sale yet; its price awaits the founder (section 16), so
-  // these estimates use the draft: the Max price.
-  const price = (mode: ModeId) => modeById(mode)?.priceMicros ?? (mode === ("sharp" as ModeId) ? SHARP_DRAFT_MICROS : 0);
+  const price = (mode: ModeId) => modeById(mode)?.priceMicros ?? 0;
   if (shot.treatment.startsWith("seed loop")) return { images: shot.candidates * 96, micros: shot.candidates * 96 * price(modes[0]) };
   if (shot.keys) {
     const frames = shot.keys.length * 36; // 24 per transition + 12 held per key
@@ -54,17 +53,17 @@ function renders(shot: Shot): { images: number; micros: number } {
   }
   if (shot.group === "C") {
     // Candidates in Fast, then the chosen seed in Draft and Max; Sharp has its own candidates.
-    return { images: shot.candidates + 2 + 3, micros: shot.candidates * price("fast") + price("draft") + price("max") + 3 * price("sharp" as ModeId) };
+    return { images: shot.candidates + 2 + 3, micros: shot.candidates * price("fast") + price("draft") + price("max") + 3 * price("sharp") };
   }
   return { images: shot.candidates * modes.length, micros: shot.candidates * modes.reduce((sum, mode) => sum + price(mode), 0) };
 }
 
 const lines: string[] = [
-  "# Shot list for approval",
+  "# Shot list",
   "",
   "Generated from `web/scripts/media/shots.json` by `pnpm media:shot-list`; do not edit by hand.",
-  "The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18. Nothing here is rendered",
-  "until this list is approved (gate 1); the renders come back as contact sheets for the second gate.",
+  "The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18. Approved at gate 1",
+  "(2026-10-17, docs/media/gate-1.md); the renders come back as contact sheets for the second gate.",
   "",
   `Every SDXL shot uses the negative prompt: "${negativePrompt}". FLUX (Sharp) takes none.`,
   "",
@@ -82,9 +81,8 @@ for (const [group, title] of Object.entries(GROUPS)) {
 }
 lines.push(`| **Total** | **${shots.length}** | **${totalImages.toLocaleString("en-US")}** | **$${(totalMicros / 1e6).toFixed(2)}** |`, "");
 lines.push(
-  "Customer prices are what the renders would cost a customer (Sharp at its draft price, $0.0019,",
-  "pending approval); the GPU cost is the container time in",
-  "docs/media/production-log.md, against the pass's $50 cap.",
+  "Customer prices are what the renders would cost a customer; the GPU cost is the container",
+  "time in docs/media/production-log.md, against the pass's $50 cap.",
   "",
 );
 
@@ -103,6 +101,7 @@ for (const [group, title] of Object.entries(GROUPS)) {
     } else {
       lines.push(`> ${shot.prompt}`);
     }
+    if (shot.revised) lines.push("", `Revised: ${shot.revised}.`);
     lines.push("");
   }
 }

@@ -23,7 +23,7 @@ State as of 2026-10-16, after P0 and P1. Verify it against the repo before you b
 ### 1.1 The product underneath
 
 - Quantised diffusion models served as prebuilt **TensorRT engines** on warm serverless GPUs (Modal, L40S). Two separate Modal apps: SDXL (`serverless/modal_app.py`, endpoint `https://mrwndevs--fastdiff-inference-inference-serve.us-east.modal.run`) and FLUX.1-schnell (`serverless/modal_flux_app.py`). A bf16 FLUX.1 bundle needs about 36 GB, so it cannot share a card with SDXL. No Hugging Face or diffusers at serving time.
-- **SDXL engines:** `fp16-base` (the reference) and `int8-base`. INT8 is built with ModelOpt **SmoothQuant** and has to pass an adherence gate before it is promoted (`serverless/modal_build.py::gate_variant`, `pipelines/adherence.py`). The gate requires CLIP within 1 point of fp16 on 16 held-out prompts and a faster engine than fp16. The first INT8 engine lost the subject of most prompts; read `docs/int8-prompt-adherence.md` to see why the gate exists. Measured on 2026-10-14: INT8 is 1.37x faster than fp16 at CLIP 29.31 vs 29.37.
+- **SDXL engines:** `fp16-base` (the reference) and `int8-base`. INT8 is built with ModelOpt **SmoothQuant** and has to pass an adherence gate before it is promoted (`serverless/modal_build.py::gate_variant`, `pipelines/adherence.py`). The gate requires CLIP within 1 point of fp16 on 16 held-out prompts and a faster engine than fp16. The first INT8 engine lost the subject of most prompts; read `docs/int8-prompt-adherence.md` to see why the gate exists. Measured on 2026-10-16 with the per-shape engines: INT8 is 1.40x faster than fp16 (1763 vs 2468 ms denoise) at CLIP 29.26 vs 29.42 at 1024x1024, and 28.57 vs 28.91 across all four shapes.
 - **FLUX.1-schnell engines** (Apache-2.0): `bf16-schnell-1024` (1602 ms denoise at 4 steps, CLIP 32.95) and an FP8 engine that is slower on an L40S (`docs/fp8-when-it-pays.md`). They are built and served, but **not on sale**. FLUX.2-dev is off sale (non-commercial licence).
 - **Every engine is 1024x1024 only.** FLUX packs latents into a token sequence, so its engines are built per resolution.
 - There is no VAE encoder engine (so no img2img or upscale yet) and no intermediate preview output (so no live denoise preview).
@@ -871,7 +871,8 @@ All of these run in `serverless/modal_media.py` (M2), using the **serving engine
 
 #### 18.4.2 Seed loops (variation breathing)
 
-- Fixed prompt, fixed mode. Initial noise travels a **great circle** between two seeds' noises: `z(θ) = cos(θ)·z_a + sin(θ)·z_b` for θ from 0 to 2π. The loop is seamless by construction.
+- Fixed prompt, fixed mode. Initial noise travels a small circle around one seed's noise: `z(θ) = √(1−r²)·z_a + r·(cos θ·z_b + sin θ·z_c)` for θ from 0 to 2π. The loop is seamless by construction and every frame's noise stays unit variance.
+- **Radius 0.12 on SDXL, 0.35 on FLUX** (round 1, 2026-10-17). The full great circle between two seeds (r = 1) visits unrelated images, and even 0.35 reshapes an SDXL scene; FLUX's four steps follow the noise far less, so it needs the wider orbit to move at all.
 - 96 frames at 24fps (4s), one full generation per frame.
 - Pick subjects that morph gracefully: liquids, smoke, fog, fabric, grass, chrome, macro textures. Avoid faces and text, which flicker.
 - Reject loops with visible popping. The flash check (17.6) also applies.
@@ -879,6 +880,7 @@ All of these run in `serverless/modal_media.py` (M2), using the **serving engine
 #### 18.4.3 Concept morphs (prompt interpolation)
 
 - Fixed initial noise. Interpolate the text conditioning (sequence embeddings and the pooled vector) linearly between 2 to 4 keyframe prompts that differ in one slot only (material, season, colourway, time of day).
+- **Evenly paced** (round 1): SDXL swings between prompts over a few percent of the blend, so evenly spaced weights make jump cuts. Render up to twice the frames kept, the extra ones where consecutive frames differ most, and keep frames at equal visual distance (`inference/morph.py`). Every render is charged and shown on the receipt.
 - 24 frames per transition and a 12-frame hold on each key, then back to the first key, giving a seamless loop.
 - The keyframe prompts are shot-list entries, so each key image is also a reproducible still.
 
@@ -893,6 +895,7 @@ All of these run in `serverless/modal_media.py` (M2), using the **serving engine
 - SDXL tiled img2img at 2x: 1024px tiles with 128px overlap, denoise strength 0.25 to 0.35 (tune in M1 for detail without hallucination), Max mode weights, and the same prompt as the source.
 - Its own price and receipt line.
 - Used for stage shots (21:9 to 3072x1280) and the top wide feed shots. Never upscale text-bearing FLUX shots, which drift letters; show them at native resolution.
+- **Measured in M1 (2026-10-16): the tiled img2img alone does not pass.** On the INT8 engine, a 1024px source upscaled to 2048 comes out softer than plain Lanczos at every strength from 0.1 to 0.35, and from 0.3 up it paints a second, ghost lighthouse into a tile. The VAE round trip is not the cause (37 to 40 dB, identical by eye); the denoise pass is. At low noise, SDXL smooths a 2x-zoomed tile toward a clean surface instead of adding detail, and at higher noise it redraws the tile. The proposed fix, for the founder at gate 1 (docs/media/gate-1.md): a learned 2x super-resolution stage first (Real-ESRGAN x2plus, BSD-3-Clause, served as a TensorRT engine), with the SDXL tile pass kept only if a sharpness and adherence gate shows it adds detail. Upscale is not sold, and no shot is upscaled, until that gate passes.
 
 ### 18.5 The shot list (proposed; approve in M2)
 

@@ -461,16 +461,16 @@ class TensorRTBackend(_ResidentBundles):
         from PIL import Image
 
         bundle, cold, cold_ms = self._ensure_loaded(variant, serving)
-        if bundle.vae_encoder is None:
-            raise ValueError(f"{variant.id} cannot upscale: its bundle has no VAE encoder")
+        if params.strength > 0 and bundle.vae_encoder is None:
+            raise ValueError(f"{variant.id} cannot refine an upscale: its bundle has no VAE encoder")
         raw = base64.b64decode(params.image.split(",", 1)[1])
         image = Image.open(io.BytesIO(raw)).convert("RGB")
         if max(image.size) > 1536 or image.width % 8 or image.height % 8:
             raise ValueError(f"upscale takes images up to 1536 px whose sides are multiples of 8, not {image.size}")
         started = time.perf_counter()
         emit({"type": "status", "stage": "upscale", "message": "Upscaling 2x...", "cold": cold})
-        result, denoise_ms, tiles, calls = upscale.run(
-            bundle, self._encode, image, params.prompt, params.negative_prompt, params.seed,
+        result, sr_ms, denoise_ms, tiles, calls = upscale.run(
+            bundle, self._upscaler(), self._encode, image, params.prompt, params.negative_prompt, params.seed,
             params.steps, params.strength, params.guidance, emit,
         )
         return {
@@ -479,9 +479,26 @@ class TensorRTBackend(_ResidentBundles):
             "height": result.height,
             "tiles": tiles,
             "unet_calls": calls,
+            "super_resolution_ms": round(sr_ms),
             "denoise_ms": round(denoise_ms),
             "total_ms": round((time.perf_counter() - started) * 1000.0),
         }
+
+    #: Upscale's super-resolution engine (inference/esrgan.py), loaded on first
+    #: use and then kept: it is 67 MB of weights, shared by every variant.
+    _sr: object = None
+
+    def _upscaler(self):
+        import esrgan
+        from trt_runtime import TRTEngine
+
+        if self._sr is None:
+            plan = self.engine_dir / esrgan.BUNDLE / "sr.plan"
+            if not plan.is_file():
+                raise ValueError(f"no super-resolution engine at {plan}: build it with "
+                                 "serverless/modal_build.py::build_upscaler")
+            self._sr = TRTEngine(plan)
+        return self._sr
 
     def _encode(self, bundle: _Bundle, prompt: str, negative: str):
         """SDXL dual-encoder conditioning. Returns (prompt_embeds[2,77,2048], pooled[2,1280])."""

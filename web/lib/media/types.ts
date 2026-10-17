@@ -52,6 +52,12 @@ export type MediaItem = {
   negativePrompt?: string;
   /** Clips only: how many generations made it, and how it plays. */
   frames?: number;
+  /**
+   * Clips only, when more generations were made than kept: a concept morph
+   * renders densely where the picture jumps and keeps frames at equal visual
+   * distance (inference/morph.py). The price counts every one of these.
+   */
+  renders?: number;
   fps?: number;
   /**
    * How it plays. "real-speed": a recording of one generation at the speed it

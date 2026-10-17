@@ -11,6 +11,7 @@ Measured on a warm L40S at 1024x1024: the median server-reported GPU time across
 | Draft | SDXL INT8, 20 steps | 1.33s | 2,717 images |
 | Fast | SDXL INT8, 30 steps | 1.95s | 1,851 images |
 | Max | SDXL FP16, 30 steps | 2.55s | 1,413 images |
+| Sharp | FLUX.1-schnell BF16, 4 steps | 1.78s | 2,022 images |
 
 A warm GPU costs money while idle, so **cost per image depends on utilisation** (the share of the day the GPU is actually generating): GPU rate × GPU time ÷ utilisation.
 
@@ -21,9 +22,11 @@ A warm GPU costs money while idle, so **cost per image depends on utilisation** 
 | RunPod ($0.79/hr, $19/day warm) | Draft $0.0009 | +68% | +54% | +19% | -62% |
 | | Fast $0.0014 | +70% | +56% | +24% | -52% |
 | | Max $0.0019 | +71% | +58% | +26% | -47% |
+| | Sharp $0.0019 | +79% | +71% | +49% | -3% |
 | Modal ($1.95/hr, $47/day warm) | Draft $0.0009 | +20% | -14% | -99% | -299% |
 | | Fast $0.0014 | +25% | -8% | -88% | -276% |
 | | Max $0.0019 | +27% | -4% | -82% | -263% |
+| | Sharp $0.0019 | +49% | +28% | -27% | -154% |
 
 **The finding:** "cheapest per image" is a sustainable business on RunPod-class GPU pricing above roughly a third utilisation (Fast breaks even at 31%, Draft at 32%). On Modal it is not: Fast breaks even only at 75% utilisation. Launch traffic will start well below either figure, so early months run at a loss by design. That loss is the customer acquisition cost of the headline promise.
 
@@ -36,6 +39,9 @@ A warm GPU costs money while idle, so **cost per image depends on utilisation** 
 | Draft | **$0.0009** | Prodia SDXL, up to 25 steps: $0.0020 | 55% |
 | Fast | **$0.0014** | Together SD XL: $0.00199 per 1024² image | 30% |
 | Max | **$0.0019** | Together SD XL: $0.00199 per 1024² image | 5% |
+| Sharp | **$0.0019** | FLUX.1-schnell on Replicate and fal: $0.003 per image | 37% |
+
+Sharp (FLUX.1-schnell, square only for now) was approved at gate 1 on 2026-10-17 at Max's price; its GPU time is the warm L40S measurement from that session. It needs its own GPU (35 GB of VRAM), so a warm Sharp is a second $47/day on Modal: its margins above assume it shares nothing.
 
 Max is only 5% under the cheapest market price. It is the premium tier and the anchor, and it still clears the "cheapest" bar, but only just.
 

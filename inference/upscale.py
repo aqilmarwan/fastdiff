@@ -1,12 +1,21 @@
-"""Upscale 2x: SDXL tiled img2img on the serving engines (docs/frontend-rebuild-
-prompt.md, decision 23 and 18.4.5).
+"""Upscale 2x on the serving engines (docs/frontend-rebuild-prompt.md, decision 23
+and 18.4.5).
 
-The image is enlarged with Lanczos, cut into overlapping 1024x1024 tiles, and
-each tile is pushed back a little way into the noise (``strength``) and
-denoised again with the same prompt -- enough for the model to draw real
-detail at the new size, not enough to change what is there. Tiles are blended
-with feathered edges so no seam shows. It is a product feature with its own
-price: what it costs is what it ran, tiles times steps.
+Two stages:
+
+1. **Super-resolution.** Real-ESRGAN x2plus (inference/esrgan.py) makes the
+   sharp 2x image. This stage is the one that adds resolution: SDXL alone
+   cannot, because on a resized image it smooths at low noise and redraws at
+   high noise (measured 2026-10-16, docs/media/gate-1.md).
+2. **Refine, off by default (``strength`` > 0).** The 2x image is cut into
+   overlapping 1024x1024 tiles, and each tile is pushed back a little way into
+   the noise and denoised again with the same prompt. The gate
+   (serverless/modal_build.py::upscale_report, 2026-10-17) measured it on six
+   renders at every served shape: at 0.15 and 0.25 it was softer and less
+   faithful to the source than super-resolution alone, for 2 to 5 seconds more
+   GPU. It stays for img2img work, not for Upscale.
+
+It is a product feature with its own price: what it costs is what it ran.
 
 The layout and blending are plain functions, tested on a laptop
 (inference/tests/test_upscale.py); `run` needs the engines.
@@ -50,15 +59,29 @@ def layout(width: int, height: int) -> list[tuple[int, int]]:
     return [(x, y) for y in tile_starts(height) for x in tile_starts(width)]
 
 
-def run(bundle, encode: Callable, image, prompt: str, negative: str, seed: int, steps: int,
+def super_resolve(engine, image):
+    """The 2x image from the super-resolution engine: RGB in [0, 1] in, [0, 1] out."""
+    import numpy
+    import torch
+    from PIL import Image
+
+    pixels = torch.from_numpy(numpy.asarray(image).copy()).permute(2, 0, 1).unsqueeze(0).float().div(255)
+    out = engine.infer({"image": pixels.to("cuda")})["upscaled"].float().clamp(0, 1)
+    array = out[0].mul(255).round().byte().permute(1, 2, 0).cpu().numpy()
+    return Image.fromarray(array, "RGB")
+
+
+def run(bundle, sr_engine, encode: Callable, image, prompt: str, negative: str, seed: int, steps: int,
         strength: float, guidance: float, emit: Callable) -> tuple:
-    """Upscale `image` (PIL RGB) 2x. Returns (PIL image, denoise_ms, tiles, unet_calls).
+    """Upscale `image` (PIL RGB) 2x. Returns (PIL image, sr_ms, denoise_ms, tiles, unet_calls).
 
     `encode(bundle, prompt, negative)` is the backend's own text conditioning, so
-    the tiles see exactly what a generation would.
+    the tiles see exactly what a generation would. A strength of 0 is the
+    super-resolution stage alone: no tiles, no UNet calls.
     """
     import time
 
+    import numpy
     import torch
     from PIL import Image
 
@@ -66,9 +89,16 @@ def run(bundle, encode: Callable, image, prompt: str, negative: str, seed: int, 
     from pipelines import VAE_SCALE
     from trt_runtime import EulerScheduler
 
-    width, height = image.width * 2, image.height * 2
-    big = image.resize((width, height), Image.LANCZOS)
-    source = torch.from_numpy(__import__("numpy").asarray(big).copy()).permute(2, 0, 1).float().div(127.5).sub(1)
+    cuda_sync()
+    began = time.perf_counter()
+    big = super_resolve(sr_engine, image)
+    cuda_sync()
+    sr_ms = (time.perf_counter() - began) * 1000.0
+    if strength <= 0:
+        return big, sr_ms, 0.0, 0, 0
+
+    width, height = big.width, big.height
+    source = torch.from_numpy(numpy.asarray(big).copy()).permute(2, 0, 1).float().div(127.5).sub(1)
 
     prompt_embeds, pooled = encode(bundle, prompt, negative)
     time_ids = torch.tensor([[TILE, TILE, 0, 0, TILE, TILE]] * 2, device="cuda", dtype=torch.float16)
@@ -114,4 +144,4 @@ def run(bundle, encode: Callable, image, prompt: str, negative: str, seed: int, 
 
     blended = (canvas / weight.clamp(min=1e-6)).clamp(-1, 1)
     array = ((blended + 1) * 127.5).round().byte().permute(1, 2, 0).numpy()
-    return Image.fromarray(array, "RGB"), denoise_ms, len(tiles), calls
+    return Image.fromarray(array, "RGB"), sr_ms, denoise_ms, len(tiles), calls

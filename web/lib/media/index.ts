@@ -6,13 +6,26 @@
  */
 
 import manifest from "./manifest.json";
-import { mediaUrl } from "./origin";
+import { MEDIA_HOSTED, mediaUrl, onMediaHost } from "./origin";
 import type { MediaItem, Rendition } from "./types";
 
 export type { Aspect, MediaItem, MediaKind, PostStep, Rendition } from "./types";
 export { mediaUrl } from "./origin";
 
-const ITEMS = manifest as MediaItem[];
+const RECORDED = manifest as MediaItem[];
+
+/** Every file an item is made of. */
+function filesOf(item: MediaItem): Rendition[] {
+  return [...item.posters, ...(item.videos ?? []), ...(item.filmstrip ?? []), ...(item.depthMap ? [item.depthMap] : [])];
+}
+
+/** The items this deployment can actually serve (origin.ts, MEDIA_HOSTED). */
+const ITEMS = RECORDED.filter((item) => MEDIA_HOSTED || !filesOf(item).some((file) => onMediaHost(file.path)));
+
+/** Every record in the manifest, served here or not: what the tests hold to the rules. */
+export function recordedMedia(): MediaItem[] {
+  return RECORDED;
+}
 
 export const CATEGORIES = [
   { id: "product", label: "Products & ads" },
