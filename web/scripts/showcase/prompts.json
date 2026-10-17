@@ -1,5 +1,12 @@
 {
   "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+  "hero": {
+    "id": "hero",
+    "prompt": "a lighthouse at dusk, dramatic sky, long exposure, rocky coast",
+    "mode": "fast",
+    "n": 4,
+    "seed": 20261019
+  },
   "items": [
     {
       "id": "product-001",

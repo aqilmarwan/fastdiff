@@ -4,7 +4,6 @@ import { Studio } from "@/components/studio/Studio";
 import { fetchVariants } from "@/lib/api/inference";
 import { BRAND } from "@/lib/brand";
 import { allMedia } from "@/lib/media";
-import { preconnectMedia } from "@/lib/media/origin";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -28,7 +27,6 @@ export default async function StudioPage({
   const sizes = new Map(
     (await fetchVariants().catch(() => [])).map((variant) => [variant.id, variant.sizes ?? [[1024, 1024]]]),
   );
-  preconnectMedia();
   const showcase = allMedia().filter((item) => item.category === "studio" && item.kind === "resolve");
   return (
     <Studio

@@ -3,10 +3,8 @@
  *
  *   INFERENCE_URLS=https://<sdxl-app> pnpm showcase:render
  *   (add INFERENCE_TOKEN if the backend has one. DRY_RUN=1 renders 3 only, and
- *   SHOWCASE_OUT=<dir> writes the manifest there instead of into the site --
- *   for trying the pipeline against the demo plane without recording its
- *   placeholder images. Their files land in public/m either way, which git
- *   ignores and only media:upload publishes.)
+ *   SHOWCASE_OUT=<dir> writes there instead of into the site -- for trying the
+ *   pipeline against the demo plane without its placeholder images.)
  *
  * Every image on the site is a real output of a model we sell, rendered by the
  * same inference client the product uses, with a fixed seed so anyone can make
@@ -14,13 +12,12 @@
  * the price a customer would pay for its mode (lib/pricing/config.ts) and the
  * time the GPU reported, which is what the site's receipts show.
  *
- * Outputs WebP at 768px and a 384px thumbnail, placed content-addressed under
- * public/m/<id>/<sha8>/ (R2's: pnpm media:upload publishes them, 17.9), and
- * lib/media/manifest.json for the pages to read. Resumable: an id already in
- * the manifest is skipped.
+ * Outputs WebP at 768px and a 384px thumbnail into public/showcase/, and
+ * lib/media/manifest.json for the pages to read. Resumable: an id already
+ * in the manifest with its files on disk is skipped.
  */
 
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import sharp from "sharp";
@@ -28,12 +25,12 @@ import sharp from "sharp";
 import { runGeneration } from "../../lib/api/inference";
 import { modeById, type ModeId } from "../../lib/pricing/config";
 import type { MediaItem } from "../../lib/media/types";
-import { placer } from "../media/encode.mjs";
 
-type Spec = { id: string; category?: string; prompt: string; mode: ModeId; seed: number };
-type Prompts = { negativePrompt: string; items: Spec[] };
+type Spec = { id: string; category?: string; prompt: string; mode: ModeId; seed: number; n?: number };
+type Prompts = { negativePrompt: string; hero: Spec; items: Spec[] };
 
 const ROOT = process.env.SHOWCASE_OUT ?? join(import.meta.dirname, "..", "..");
+const OUT_DIR = join(ROOT, "public", "showcase");
 const MANIFEST = join(ROOT, "lib", "media", "manifest.json");
 const GUIDANCE = 6.5;
 
@@ -41,15 +38,24 @@ const prompts = JSON.parse(readFileSync(join(import.meta.dirname, "prompts.json"
 const manifest: MediaItem[] = existsSync(MANIFEST) ? JSON.parse(readFileSync(MANIFEST, "utf8")) : [];
 const done = new Set(manifest.map((image) => image.id));
 
-const jobs: (Spec & { category: string })[] = prompts.items
-  .map((item) => ({ ...item, category: item.category ?? "other" }))
-  .slice(0, process.env.DRY_RUN ? 3 : undefined);
+/** The hero is one batch of four: seeds follow the studio's batch rule (seed, seed+1, ...). */
+const jobs: (Spec & { category: string })[] = [
+  ...Array.from({ length: prompts.hero.n ?? 4 }, (_, i) => ({
+    ...prompts.hero,
+    id: `hero-${i + 1}`,
+    category: "hero",
+    seed: prompts.hero.seed + i,
+  })),
+  ...prompts.items.map((item) => ({ ...item, category: item.category ?? "other" })),
+].slice(0, process.env.DRY_RUN ? 3 : undefined);
 
+mkdirSync(OUT_DIR, { recursive: true });
 mkdirSync(join(ROOT, "lib", "media"), { recursive: true });
 let spentMicros = 0;
 
 for (const job of jobs) {
-  if (done.has(job.id)) continue;
+  const files = [`${job.id}.webp`, `${job.id}-384.webp`].map((f) => join(OUT_DIR, f));
+  if (done.has(job.id) && files.every(existsSync)) continue;
 
   const mode = modeById(job.mode);
   if (!mode) throw new Error(`${job.id}: unknown mode ${job.mode}`);
@@ -66,22 +72,16 @@ for (const job of jobs) {
     height: 1024,
   });
   const png = Buffer.from(result.imageUrl.replace(/^data:image\/png;base64,/, ""), "base64");
-  const staging = join(ROOT, ".media-work", "_encode", job.id);
-  rmSync(staging, { recursive: true, force: true });
-  mkdirSync(staging, { recursive: true });
-  const files = [join(staging, "poster-768.webp"), join(staging, "poster-384.webp")];
   await sharp(png).resize(768).webp({ quality: 84 }).toFile(files[0]);
   await sharp(png).resize(384).webp({ quality: 80 }).toFile(files[1]);
 
   const poster = (file: string, width: number) => ({
-    path: file,
+    path: `/showcase/${file.split("/").pop()}`,
     format: "webp" as const,
     width,
     height: width,
     bytes: statSync(file).size,
   });
-  const staged = [poster(files[0], 768), poster(files[1], 384)];
-  const place = placer(job.id, staged);
   const entry: MediaItem = {
     id: job.id,
     kind: "still",
@@ -102,7 +102,7 @@ for (const job of jobs) {
     // image costs, and the first image of a run would otherwise wear it.
     gpuSeconds: Math.round(result.metrics.latencyMs.total - (result.metrics.cold ? result.metrics.latencyMs.coldLoad : 0)) / 1000,
     post: [],
-    posters: staged.map(place),
+    posters: [poster(files[0], 768), poster(files[1], 384)],
     createdAt: new Date().toISOString().slice(0, 10),
   };
   const at = manifest.findIndex((image) => image.id === job.id);
