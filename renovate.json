@@ -5,22 +5,26 @@
   "schedule": ["before 9am on monday"],
   "prConcurrentLimit": 3,
   "labels": ["dependencies"],
+  "minimumReleaseAge": "7 days",
   "packageRules": [
     {
       "description": "TensorRT must match the version the .plan engines were built with. Engines are not portable across major versions, so an automatic bump silently breaks serving on the next deploy rather than failing the build.",
       "matchPackageNames": ["tensorrt"],
+      "minimumReleaseAge": "7 days",
       "enabled": false
     },
     {
       "description": "Torch and the CUDA stack are pinned to what the NGC base image ships. Bumping them here without rebuilding the image produces a mismatch that only shows up on the GPU.",
       "matchPackageNames": ["torch", "nvidia-ml-py", "onnx", "onnx_graphsurgeon"],
       "matchFileNames": ["inference/requirements-gpu.txt", "pipelines/requirements.txt"],
+      "minimumReleaseAge": "7 days",
       "enabled": false
     },
     {
       "description": "next-auth is a beta holding the entire auth surface, so its updates deserve their own PR rather than being grouped and skimmed.",
       "matchPackageNames": ["next-auth", "@auth/drizzle-adapter"],
       "groupName": null,
+      "minimumReleaseAge": "7 days",
       "addLabels": ["auth"]
     },
     {
@@ -30,15 +34,17 @@
       "groupName": "web dependencies"
     },
     {
-      "description": "Pin GitHub Actions to a tag so a moving reference cannot change what CI runs without a commit.",
+      "description": "Pin GitHub Actions to a commit SHA, its version in a comment beside it, so a repointed tag cannot change what CI runs without a commit.",
       "matchManagers": ["github-actions"],
-      "groupName": "github actions"
+      "groupName": "github actions",
+      "pinDigests": true
     }
   ],
   "vulnerabilityAlerts": {
     "labels": ["security"],
     "schedule": null,
-    "prCreation": "immediate"
+    "prCreation": "immediate",
+    "minimumReleaseAge": null
   },
   "lockFileMaintenance": {
     "enabled": true,
