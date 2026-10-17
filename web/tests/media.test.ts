@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { receiptLabel } from "@/components/media/Feed";
-import { allMedia, heroBatch } from "@/lib/media";
+import { heroBatch, recordedMedia } from "@/lib/media";
 import type { MediaItem } from "@/lib/media/types";
 import { budgetFor } from "@/lib/media/budget";
 import { modeById } from "@/lib/pricing/config";
@@ -20,7 +20,7 @@ const prompts = JSON.parse(readFileSync(join(ROOT, "scripts/showcase/prompts.jso
   hero: { id: string; prompt: string; mode: string; seed: number; n: number };
   items: { id: string; category: string; prompt: string; mode: string; seed: number }[];
 };
-const items = allMedia();
+const items = recordedMedia();
 
 // Words that put a person in frame. A prompt that uses one must say
 // "fictional": the founder's rule, and a guard against ever prompting for a
@@ -121,5 +121,15 @@ describe("a clip's receipt", () => {
 
   it("says so when it made more generations than it kept", () => {
     expect(receiptLabel({ ...morph, renders: 180 })).toEqual({ usd: 0.252, note: "96 frames from 180 generations" });
+  });
+});
+
+describe("media hosting", () => {
+  it("leaves out items made of media-origin files when nothing hosts them", async () => {
+    // The test environment sets neither NEXT_PUBLIC_MEDIA_ORIGIN nor _LOCAL.
+    const { allMedia } = await import("@/lib/media");
+    for (const item of allMedia()) {
+      for (const file of [...item.posters, ...(item.videos ?? [])]) expect(file.path).not.toMatch(/^\/m\//);
+    }
   });
 });
