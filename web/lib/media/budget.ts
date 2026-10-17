@@ -21,7 +21,12 @@ export function budgetFor(item: MediaItem, rendition: Rendition): number | null 
     const avif = rendition.width <= 640 ? 45 * KB : rendition.width <= 1080 ? 90 * KB : rendition.width <= 1920 ? 140 * KB : 300 * KB;
     return rendition.format === "avif" ? avif : Math.round(avif * WEBP_FACTOR);
   }
-  const stage = item.category === "stage";
-  if (rendition.height <= 720 || rendition.width <= 720) return stage ? 900 * KB : 350 * KB;
-  return stage ? 2.5 * MB : 700 * KB;
+  // A Resolve is one generation shown from pure noise, which barely compresses.
+  // The stage's wide cut plays on desktops (the spec's 1440p clip, 2.5 MB), its
+  // tall cut on phones (720p, 900 KB); the studio's Resolves are budgeted as the
+  // phone's, the largest size they show at.
+  if (item.kind === "resolve") return item.category === "stage" && item.aspect !== "9:16" ? 2.5 * MB : 900 * KB;
+  // Loops and morphs: 350 KB for a 4 s 720p feed loop, twice that above 720p.
+  if (rendition.height <= 720 || rendition.width <= 720) return 350 * KB;
+  return 700 * KB;
 }

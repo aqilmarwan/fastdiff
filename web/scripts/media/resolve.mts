@@ -16,15 +16,15 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import sharp from "sharp";
 
-import { modeById, type ModeId } from "../../lib/pricing/config";
-import type { MediaItem, Rendition } from "../../lib/media/types";
+import { UPSCALE_PRICE_MICROS, modeById, type ModeId } from "../../lib/pricing/config";
+import type { MediaItem, PostStep, Rendition } from "../../lib/media/types";
+import { depthRendition, encodePosters, placer, swatchOf } from "./encode.mjs";
 
 const WEB = join(import.meta.dirname, "..", "..");
 const LEAD_IN = 0.6;
@@ -43,6 +43,10 @@ const { positionals, values } = parseArgs({
     widths: { type: "string", default: "720,1024" },
     crf: { type: "string" },
     "crf-h264": { type: "string" },
+    /** The finished image Upscale 2x made of this capture (modal_media.py::upscale): posters are cut from it, and the receipt adds the step and its price. */
+    upscaled: { type: "string" },
+    /** Its depth map (pipelines/media_depth.py), for parallax. */
+    depth: { type: "string" },
   },
 });
 const capture = positionals[0];
@@ -113,9 +117,12 @@ mkdirSync(staging, { recursive: true });
 const widths = values.widths!.split(",").map(Number);
 // Static is close to incompressible, and every bit spent reproducing it exactly
 // is wasted: at AV1 CRF 50 the noise frames look the same as at 38 and the held
-// final frame still measures 42 dB PSNR against the source (2026-10-16). The
-// "forming" look is all smooth image and keeps a conservative CRF.
-const CRF = { noise: { av1: "46", h264: "28" }, forming: { av1: "34", h264: "23" } }[values.look as "noise" | "forming"];
+// final frame still measures 42 dB PSNR against the source (2026-10-16). At 46
+// the AV1 file came out larger than H.264 at 28, so the browsers that prefer it
+// paid more; 54 is smaller than H.264 and keeps the final frame at 42.7 dB
+// (A1-wide, 2026-10-17). The "forming" look is all smooth image and keeps a
+// conservative CRF.
+const CRF = { noise: { av1: "54", h264: "28" }, forming: { av1: "34", h264: "23" } }[values.look as "noise" | "forming"];
 const av1Crf = values.crf ?? CRF.av1;
 const h264Crf = values["crf-h264"] ?? CRF.h264;
 const ffmpeg = (args: string[]) =>
@@ -135,15 +142,13 @@ for (const width of widths) {
   );
 }
 
-const posters: Rendition[] = [];
-for (const width of [640, ...widths.filter((w) => w > 640)]) {
-  const height = Math.round((width * meta.height) / meta.width);
-  for (const format of ["avif", "webp"] as const) {
-    const file = join(staging, `poster-${width}.${format}`);
-    const image = sharp(join(work, "final.png")).resize(width, height);
-    await (format === "avif" ? image.avif({ quality: 55, effort: 6 }) : image.webp({ quality: 78 })).toFile(file);
-    posters.push({ path: file, format, width, height, bytes: statSync(file).size });
-  }
+const posterSource = values.upscaled ?? join(work, "final.png");
+const posters = await encodePosters(posterSource, { category: values.category!, kind: "resolve" }, staging);
+const post: PostStep[] = values.upscaled ? [{ op: "upscale-2x", priceMicros: UPSCALE_PRICE_MICROS, tool: "Real-ESRGAN x2plus" }] : [];
+let depth: Rendition | undefined;
+if (values.depth) {
+  copyFileSync(values.depth, join(staging, "depth.png"));
+  depth = await depthRendition(join(staging, "depth.png"));
 }
 
 // Filmstrip: seven real steps, noise to image, for the scroll story (8.1, chapter 2).
@@ -157,16 +162,7 @@ for (const step of [0, 5, 10, 15, 20, 25, meta.steps]) {
 }
 
 // --- content-addressed placement ---------------------------------------------
-const hash = createHash("sha256");
-for (const rendition of [...videos, ...posters, ...filmstrip]) hash.update(readFileSync(rendition.path));
-const sha8 = hash.digest("hex").slice(0, 8);
-const destination = join(WEB, "public", "m", id, sha8);
-mkdirSync(destination, { recursive: true });
-const place = (rendition: Rendition): Rendition => {
-  const name = rendition.path.split("/").pop()!;
-  renameSync(rendition.path, join(destination, name));
-  return { ...rendition, path: `/m/${id}/${sha8}/${name}` };
-};
+const place = placer(id, [...videos, ...posters, ...filmstrip, ...(depth ? [depth] : [])]);
 
 const run = Math.round((meta.denoiseMs + meta.vaeMs)) / 1000;
 const item: MediaItem = {
@@ -176,7 +172,7 @@ const item: MediaItem = {
   aspect: meta.width === meta.height ? "1:1" : meta.width > meta.height ? (meta.width / meta.height > 2 ? "21:9" : "16:9") : "9:16",
   width: meta.width,
   height: meta.height,
-  model: "sdxl",
+  model: meta.variantId.includes("schnell") ? "flux-schnell" : "sdxl",
   mode: mode.id,
   variantId: meta.variantId,
   steps: meta.steps,
@@ -189,10 +185,12 @@ const item: MediaItem = {
   fps: FPS,
   timing: "real-speed",
   timeline: { leadIn: LEAD_IN, run, hold: HOLD },
-  priceMicros: mode.priceMicros,
+  priceMicros: mode.priceMicros + post.reduce((sum, step) => sum + ("priceMicros" in step ? step.priceMicros : 0), 0),
   gpuSeconds: run,
-  post: [],
-  posters: posters.map(place).sort((a, b) => b.width - a.width),
+  post,
+  posters: posters.map(place),
+  ...(depth ? { depthMap: place(depth) } : {}),
+  swatch: await swatchOf(join(work, "final.png")),
   videos: videos.map(place),
   filmstrip: filmstrip.map((frame) => ({ ...place(frame), step: frame.step })),
   createdAt: new Date().toISOString().slice(0, 10),

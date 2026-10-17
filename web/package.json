@@ -22,7 +22,8 @@
     "media:shot-list": "tsx scripts/media/shot-list.mts",
     "media:stills": "tsx scripts/media/stills.mts",
     "media:swatches": "tsx scripts/media/swatches.mts",
-    "media:loop": "tsx scripts/media/loop.mts"
+    "media:loop": "tsx scripts/media/loop.mts",
+    "media:encode-stills": "tsx scripts/media/encode-stills.mts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "1.11.3",

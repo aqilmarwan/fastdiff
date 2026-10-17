@@ -373,3 +373,42 @@ def loop(shots: str, candidates: int = 2, out: str = "web/.media-work", steps: i
         }, indent=2))
         print(f"{shot} c{n}: {kind}, {len(result['frames'])} frames from {result['renders']} renders, "
               f"{result['gpuSeconds']}s of GPU -> {target}")
+
+
+@app.function(image=media_image, gpu="L40S", volumes={"/engines": engines}, timeout=1800)
+def upscale_images(images: list, variant: str = "int8-base") -> list:
+    """Upscale 2x as the product sells it (decision 23, gate 2): the serving
+    code's upscale at strength 0, super-resolution alone, on the live engine.
+    `images` is a list of PNG bytes; each comes back as PNG with what it ran."""
+    import base64
+
+    sys.path.insert(0, "/root/inference")
+    from pipelines import Serving, TensorRTBackend
+    from schemas import UpscaleParams, Variant
+
+    backend = TensorRTBackend(Path("/engines"), max_resident=1)
+    record = Variant.model_construct(id=variant, label=variant)
+    out = []
+    for index, png in enumerate(images):
+        params = UpscaleParams(image="data:image/png;base64," + base64.b64encode(png).decode(), prompt="upscale",
+                               variant_id=variant, strength=0)
+        if index == 0:
+            backend.upscale(record, Serving(engine=variant), params, lambda _event: None)  # warm
+        result = backend.upscale(record, Serving(engine=variant), params, lambda _event: None)
+        out.append({"png": base64.b64decode(result["image_url"].split(",", 1)[1]),
+                    **{k: v for k, v in result.items() if k != "image_url"}})
+    return out
+
+
+@app.local_entrypoint()
+def upscale(images: str) -> None:
+    """Upscale local PNGs 2x; each lands beside its source as <stem>-2x.png with
+    <stem>-2x.json recording what it ran (the post step a receipt shows)."""
+    import json
+
+    paths = [Path(p) for p in images.split(",")]
+    for path, result in zip(paths, upscale_images.remote([p.read_bytes() for p in paths])):
+        target = path.with_name(f"{path.stem}-2x.png")
+        target.write_bytes(result.pop("png"))
+        target.with_suffix(".json").write_text(json.dumps({"tool": "Real-ESRGAN x2plus", **result}, indent=2))
+        print(f"{path} -> {target} ({result['width']}x{result['height']}, {result['total_ms']} ms)")

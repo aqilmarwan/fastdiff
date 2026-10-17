@@ -21,6 +21,7 @@ import { parseArgs } from "node:util";
 import sharp from "sharp";
 
 import { modeById, type ModeId } from "../../lib/pricing/config";
+import { budgetFor } from "../../lib/media/budget";
 import type { MediaItem, Rendition } from "../../lib/media/types";
 
 const WEB = join(import.meta.dirname, "..", "..");
@@ -106,14 +107,25 @@ const videos: Rendition[] = [];
 for (const width of values.widths!.split(",").map(Number)) {
   const height = Math.round((width * meta.height) / meta.width / 2) * 2;
   const input = ["-f", "concat", "-safe", "0", "-i", list, "-vf", `fps=${FPS},scale=${width}:${height}:flags=lanczos`, "-an", "-t", seconds.toFixed(3)];
-  const av1 = join(staging, `${width}.av1.mp4`);
-  ffmpeg([...input, "-c:v", "libsvtav1", "-preset", "5", "-crf", "36", "-pix_fmt", "yuv420p", "-g", String(sequence.length), "-svtav1-params", "log-level=1", "-movflags", "+faststart", av1]);
-  const h264 = join(staging, `${width}.h264.mp4`);
-  ffmpeg([...input, "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-profile:v", "high", "-pix_fmt", "yuv420p", "-movflags", "+faststart", h264]);
-  videos.push(
-    { path: av1, format: "mp4", codec: "av1", width, height, bytes: statSync(av1).size },
-    { path: h264, format: "mp4", codec: "h264", width, height, bytes: statSync(h264).size },
-  );
+  // Each codec starts at its quality CRF and steps up until the file fits its
+  // budget (lib/media/budget.ts). Every frame of a loop is its own generation,
+  // so detail changes constantly and the right CRF differs per loop. Past the
+  // floor the picture smears, and the run fails rather than ship that.
+  const encode = (codec: "av1" | "h264", start: number, floor: number): Rendition => {
+    const file = join(staging, `${width}.${codec}.mp4`);
+    for (let crf = start; ; crf += 2) {
+      const args =
+        codec === "av1"
+          ? ["-c:v", "libsvtav1", "-preset", "5", "-crf", String(crf), "-pix_fmt", "yuv420p", "-g", String(sequence.length), "-svtav1-params", "log-level=1"]
+          : ["-c:v", "libx264", "-preset", "slow", "-crf", String(crf), "-profile:v", "high", "-pix_fmt", "yuv420p"];
+      ffmpeg([...input, ...args, "-movflags", "+faststart", file]);
+      const rendition: Rendition = { path: file, format: "mp4", codec, width, height, bytes: statSync(file).size };
+      const budget = budgetFor({ kind: meta.kind, category: values.category! } as MediaItem, rendition);
+      if (budget === null || rendition.bytes <= budget) return rendition;
+      if (crf + 2 > floor) throw new Error(`${file}: ${rendition.bytes} bytes is over its ${budget}-byte budget even at CRF ${crf}`);
+    }
+  };
+  videos.push(encode("av1", 36, 48), encode("h264", 24, 32));
 }
 const posters: Rendition[] = [];
 for (const width of [384, 640]) {
