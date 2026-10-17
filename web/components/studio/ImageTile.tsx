@@ -121,7 +121,8 @@ export function ImageTile({
 export const WAKE_AFTER_SECONDS = 5;
 
 /** What a tile with no preview yet says while it waits, given how long it has waited. */
-export function pendingLabel(job: Pick<Job, "status" | "mode">, elapsed: number): { title: string; note: string | null } {
+export function pendingLabel(job: Pick<Job, "status" | "mode" | "sourceId">, elapsed: number): { title: string; note: string | null } {
+  if (job.sourceId) return { title: job.status === "queued" ? "Waiting for a GPU" : "Upscaling", note: null };
   const mode = job.mode ? modeById(job.mode) : undefined;
   if (mode?.wakeSeconds && elapsed >= WAKE_AFTER_SECONDS) {
     const minutes = Math.ceil(mode.wakeSeconds / 60);

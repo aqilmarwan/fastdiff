@@ -27,6 +27,7 @@ import {
   real,
   text,
   timestamp,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import type { AdapterAccountType } from "next-auth/adapters";
 
@@ -160,6 +161,12 @@ export const generations = pgTable(
      * whatever the price list says by then. 0 for jobs from before credits.
      */
     priceMicros: integer("price_micros").notNull().default(0),
+    /**
+     * The image this one was made from, when it is an Upscale 2x of it (decision
+     * 23) rather than a generation from a prompt. Kept if the source is deleted,
+     * so the history and the ledger still say what was bought.
+     */
+    sourceId: text("source_id").references((): AnyPgColumn => generations.id, { onDelete: "set null" }),
 
     imageUrl: text("image_url"),
     metrics: jsonb("metrics").$type<GenerationMetrics>(),

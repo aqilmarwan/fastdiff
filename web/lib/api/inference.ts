@@ -194,7 +194,7 @@ export type GenerationEvent =
 
 type StreamFrame =
   | GenerationEvent
-  | { type: "done"; result: { imageUrl: string; metrics: GenerationMetrics } }
+  | { type: "done"; result: Record<string, unknown> }
   | { type: "error"; message: string };
 
 /** Split a Server-Sent Events body into its `data:` payloads, as they arrive. */
@@ -221,34 +221,24 @@ async function* sseFrames(body: ReadableStream<Uint8Array>): AsyncGenerator<Stre
 }
 
 /**
- * Run one generation on the backend's streaming endpoint (POST /generate).
- *
- * `onEvent` hears progress and, because passing it asks for them, live preview
- * frames. Without it the backend computes no previews, so callers that do not
- * show them -- the public API, the showcase renderer -- pay nothing for them.
+ * POST a job to one of the backend's streaming endpoints and return its result:
+ * events go to `onEvent` as they arrive, and an error frame, a timeout or a
+ * stream that closes without a result each throw an upstream error.
  */
-export async function runGeneration(
-  input: GenerateRequest,
+async function streamJob(
+  path: "/generate" | "/upscale",
+  variantId: string,
+  body: Record<string, unknown>,
   onEvent?: (event: GenerationEvent) => void,
-): Promise<GenerateResult> {
+): Promise<Record<string, unknown>> {
   let response: Response;
   try {
-    response = await fetch(`${await backendFor(input.variantId)}/generate`, {
+    response = await fetch(`${await backendFor(variantId)}${path}`, {
       method: "POST",
       headers: headers(),
       signal: AbortSignal.timeout(GENERATE_TIMEOUT_MS),
       cache: "no-store",
-      body: JSON.stringify({
-        prompt: input.prompt,
-        negativePrompt: input.negativePrompt,
-        variantId: input.variantId,
-        steps: input.steps,
-        guidance: input.guidance,
-        seed: input.seed,
-        width: input.width,
-        height: input.height,
-        preview: Boolean(onEvent),
-      }),
+      body: JSON.stringify(body),
     });
   } catch (error) {
     const timedOut = error instanceof Error && error.name === "TimeoutError";
@@ -263,8 +253,8 @@ export async function runGeneration(
     // Surface the backend's own message when it sent one; it is usually precise.
     let detail = `status ${response.status}`;
     try {
-      const body = (await response.json()) as { detail?: unknown };
-      if (typeof body.detail === "string") detail = body.detail;
+      const json = (await response.json()) as { detail?: unknown };
+      if (typeof json.detail === "string") detail = json.detail;
     } catch {
       /* non-JSON error body; keep the status */
     }
@@ -273,12 +263,7 @@ export async function runGeneration(
 
   try {
     for await (const frame of sseFrames(response.body)) {
-      if (frame.type === "done") {
-        const { imageUrl, metrics } = frame.result;
-        if (!imageUrl) throw upstreamError("Inference backend returned no image.");
-        if (!metrics) throw upstreamError("Inference backend returned no metrics.");
-        return { imageUrl, metrics };
-      }
+      if (frame.type === "done") return frame.result;
       if (frame.type === "error") throw upstreamError(`Inference backend failed: ${frame.message}`);
       onEvent?.(frame);
     }
@@ -289,4 +274,63 @@ export async function runGeneration(
     throw error;
   }
   throw upstreamError("Inference backend closed the stream without a result.");
+}
+
+/**
+ * Run one generation on the backend's streaming endpoint (POST /generate).
+ *
+ * `onEvent` hears progress and, because passing it asks for them, live preview
+ * frames. Without it the backend computes no previews, so callers that do not
+ * show them -- the public API, the showcase renderer -- pay nothing for them.
+ */
+export async function runGeneration(
+  input: GenerateRequest,
+  onEvent?: (event: GenerationEvent) => void,
+): Promise<GenerateResult> {
+  const result = await streamJob(
+    "/generate",
+    input.variantId,
+    {
+      prompt: input.prompt,
+      negativePrompt: input.negativePrompt,
+      variantId: input.variantId,
+      steps: input.steps,
+      guidance: input.guidance,
+      seed: input.seed,
+      width: input.width,
+      height: input.height,
+      preview: Boolean(onEvent),
+    },
+    onEvent,
+  );
+  const { imageUrl, metrics } = result as { imageUrl?: string; metrics?: GenerationMetrics };
+  if (!imageUrl) throw upstreamError("Inference backend returned no image.");
+  if (!metrics) throw upstreamError("Inference backend returned no metrics.");
+  return { imageUrl, metrics };
+}
+
+/**
+ * Upscale 2x an image on the backend (POST /upscale, decision 23): super-
+ * resolution alone, strength 0, as gate 2 settled. The result is recorded like
+ * a generation's, its GPU time as the denoise figure and nothing for VRAM or
+ * steps, which it does not measure.
+ */
+export async function runUpscale(input: { image: string; variantId: string }): Promise<GenerateResult> {
+  const result = (await streamJob("/upscale", input.variantId, {
+    image: input.image,
+    prompt: "upscale",
+    variantId: input.variantId,
+    strength: 0,
+  })) as { imageUrl?: string; superResolutionMs?: number; totalMs?: number };
+  if (!result.imageUrl) throw upstreamError("Inference backend returned no image.");
+  const total = result.totalMs ?? 0;
+  return {
+    imageUrl: result.imageUrl,
+    metrics: {
+      cold: false,
+      latencyMs: { coldLoad: 0, denoise: result.superResolutionMs ?? total, vaeDecode: 0, total },
+      throughputStepsPerSec: 0,
+      vramPeakGB: 0,
+    },
+  };
 }

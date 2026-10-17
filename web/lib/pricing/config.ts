@@ -109,6 +109,13 @@ export const DEFAULT_MODE: ModeId = "fast";
  */
 export const UPSCALE_PRICE_MICROS = 900;
 
+/**
+ * Where an upscale is sent: the SDXL service, which serves the super-resolution
+ * engine (inference/esrgan.py) whatever model made the source image. Its own
+ * id addresses the service; no SDXL model runs.
+ */
+export const UPSCALE_VARIANT_ID = "int8-base";
+
 export function modeById(id: string): Mode | undefined {
   return MODES.find((mode) => mode.id === id);
 }

@@ -15,7 +15,7 @@ import { and, asc, count, desc, eq, gte, inArray, sql, type SQL } from "drizzle-
 
 import { db } from "@/lib/db";
 import { generations, type Generation, type GenerationMetrics } from "@/lib/db/schema";
-import { modeById } from "@/lib/pricing/config";
+import { UPSCALE_PRICE_MICROS, UPSCALE_VARIANT_ID, modeById } from "@/lib/pricing/config";
 
 import type { Actor } from "./actor";
 import { rowsOf } from "./credits";
@@ -140,6 +140,55 @@ export async function createGenerations(
   const ids = rowsOf<{ id: string }>(result).map((row) => row.id);
   if (ids.length === 0) return null;
   return getGenerationsByIds(actor, ids);
+}
+
+/**
+ * Queue an Upscale 2x of one of the owner's finished images, paying for it.
+ * Null when the balance does not cover it.
+ *
+ * The same one statement as a generation -- spend, job and ledger row land
+ * together or not at all -- so an upscale is refunded by the same path if the
+ * GPU fails it. The job keeps the source's prompt and seed, so its receipt and
+ * "make it again" still say what the image is; steps and guidance are 0 because
+ * no diffusion runs.
+ */
+export async function createUpscale(actor: Actor, source: Generation): Promise<Generation | null> {
+  const result = await db.execute(sql`
+    WITH spend AS (
+      UPDATE credit_balances
+        SET micros = micros - ${UPSCALE_PRICE_MICROS}, updated_at = now()
+        WHERE owner_id = ${actor.userId} AND micros >= ${UPSCALE_PRICE_MICROS}
+        RETURNING owner_id
+    ), job AS (
+      INSERT INTO generations (
+        id, owner_id, api_key_id, status, variant_id, prompt, negative_prompt,
+        steps, guidance, seed, width, height, mode, price_micros, source_id
+      )
+      SELECT gen_random_uuid()::text, owner_id, ${actor.apiKeyId}, 'queued', ${UPSCALE_VARIANT_ID}, ${source.prompt},
+             ${source.negativePrompt}, 0, 0, ${source.seed}, ${source.width * 2}, ${source.height * 2}, NULL,
+             ${UPSCALE_PRICE_MICROS}, ${source.id}
+      FROM spend
+      RETURNING id, owner_id
+    ), entry AS (
+      INSERT INTO credit_ledger (id, owner_id, kind, amount_micros, reason, generation_id, idempotency_key)
+      SELECT gen_random_uuid()::text, owner_id, 'debit', ${-UPSCALE_PRICE_MICROS}, 'Upscale 2x', id, 'debit:' || id
+      FROM job
+      RETURNING id
+    )
+    SELECT id FROM job
+  `);
+  const [row] = rowsOf<{ id: string }>(result);
+  if (!row) return null;
+  return getGeneration(actor, row.id);
+}
+
+/** The finished image an upscale job was made from, or null if it is gone. */
+export async function sourceImage(sourceId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ imageUrl: generations.imageUrl })
+    .from(generations)
+    .where(and(eq(generations.id, sourceId), eq(generations.status, "succeeded")));
+  return row?.imageUrl ?? null;
 }
 
 /** Queue one job, paying for it. Null when the balance does not cover it. */

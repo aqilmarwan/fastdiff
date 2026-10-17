@@ -12,10 +12,32 @@
 
 import { after } from "next/server";
 
-import { runGeneration, type GenerationEvent } from "@/lib/api/inference";
+import { runGeneration, runUpscale, type GenerationEvent } from "@/lib/api/inference";
 import type { Logger } from "@/lib/api/logger";
 import type { Generation } from "@/lib/db/schema";
-import { markFailed, markRunning, markSucceeded } from "@/lib/repo/generations";
+import { markFailed, markRunning, markSucceeded, sourceImage } from "@/lib/repo/generations";
+
+/** Run one job on the GPU: an Upscale 2x of its source image, or a generation from its prompt. */
+async function run(job: Generation, onEvent?: (event: GenerationEvent) => void) {
+  if (job.sourceId) {
+    const image = await sourceImage(job.sourceId);
+    if (!image) throw new Error("The image to upscale is no longer available.");
+    return runUpscale({ image, variantId: job.variantId });
+  }
+  return runGeneration(
+    {
+      prompt: job.prompt,
+      negativePrompt: job.negativePrompt,
+      variantId: job.variantId,
+      steps: job.steps,
+      guidance: job.guidance,
+      seed: job.seed,
+      width: job.width,
+      height: job.height,
+    },
+    onEvent,
+  );
+}
 
 /** What a caller watching a batch hears: each job's live events, then that it settled. */
 export type DispatchEvent = { id: string } & (GenerationEvent | { type: "settled"; ok: boolean });
@@ -35,26 +57,14 @@ export function dispatch(
   log: Logger,
   watch?: (event: DispatchEvent) => void | Promise<void>,
 ): Promise<void> {
-  const run = async () => {
+  const work = async () => {
     // Concurrently: the backend serializes on its GPU anyway, and queueing
     // there keeps a batch moving without this function waiting job by job.
     await Promise.all(
       jobs.map(async (job) => {
         try {
           await markRunning(job.id);
-          const result = await runGeneration(
-            {
-              prompt: job.prompt,
-              negativePrompt: job.negativePrompt,
-              variantId: job.variantId,
-              steps: job.steps,
-              guidance: job.guidance,
-              seed: job.seed,
-              width: job.width,
-              height: job.height,
-            },
-            watch ? (event) => void watch({ ...event, id: job.id }) : undefined,
-          );
+          const result = await run(job, watch ? (event) => void watch({ ...event, id: job.id }) : undefined);
           await markSucceeded(job.id, result);
           log.info("generation succeeded", { generationId: job.id });
           await watch?.({ id: job.id, type: "settled", ok: true });
@@ -69,10 +79,10 @@ export function dispatch(
   };
 
   if (!watch) {
-    after(run);
+    after(work);
     return Promise.resolve();
   }
-  const running = run();
+  const running = work();
   after(running);
   return running;
 }

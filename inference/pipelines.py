@@ -181,6 +181,28 @@ class DemoBackend:
             throughput=variant.steps_per_sec,
         )
 
+    def upscale(self, variant: Variant, serving: Serving, params, emit: Emit) -> dict:
+        """Upscale 2x without a GPU: a Lanczos resize standing in for the
+        super-resolution engine, with the timing the real one measured (gate 2:
+        about 185 ms of GPU, 1.47 s with image coding), so the studio's upscale
+        is exercisable in local dev. Simulated, like every demo-plane figure."""
+        from PIL import Image
+
+        emit({"type": "status", "stage": "upscale", "message": "Upscaling 2x (simulated)...", "cold": False})
+        time.sleep(0.4)
+        image = Image.open(io.BytesIO(base64.b64decode(params.image.split(",", 1)[1]))).convert("RGB")
+        result = image.resize((image.width * 2, image.height * 2), Image.LANCZOS)
+        return {
+            "image_url": _img_to_data_url(result),
+            "width": result.width,
+            "height": result.height,
+            "tiles": 0,
+            "unet_calls": 0,
+            "super_resolution_ms": 185,
+            "denoise_ms": 0,
+            "total_ms": 1470,
+        }
+
 
 def _demo_image(prompt: str, seed: int, quality: int, width: int, height: int):
     """Deterministic abstract artwork. Lower quality -> visibly grainier, so the

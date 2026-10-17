@@ -15,6 +15,8 @@ export type Job = {
   negativePrompt: string;
   mode: ModeId | null;
   priceMicros: number;
+  /** The image this one is an Upscale 2x of; null for an image made from a prompt. */
+  sourceId: string | null;
   seed: number;
   steps: number;
   guidance: number;
@@ -35,7 +37,8 @@ export type Job = {
 export type Batch = {
   key: string;
   prompt: string;
-  mode: ModeId;
+  /** The mode it was made in; null for an Upscale 2x, which runs no mode. */
+  mode: ModeId | null;
   jobs: Job[];
   /** Client clock when the request went out, for the elapsed-time readout. */
   startedAt: number;
@@ -237,5 +240,29 @@ export function useStudio() {
     [follow, poll, setWallet],
   );
 
-  return { batches, generate, submitting, blocker, dismissBlocker: () => setBlocker(null) };
+  /** Upscale 2x one finished image: paid from credit, followed like a batch of one. */
+  const upscale = useCallback(
+    async (job: Job) => {
+      setBlocker(null);
+      try {
+        const response = await fetch(`/api/studio/generations/${job.id}/upscale`, { method: "POST" });
+        const body = await response.json();
+        if (response.status === 202) {
+          const key = crypto.randomUUID();
+          const jobs = body.data as Job[];
+          setBatches((current) => [{ key, prompt: job.prompt, mode: null, jobs, startedAt: Date.now() }, ...current]);
+          setWallet(body.wallet);
+          poll(key, jobs.map((created) => created.id));
+          return;
+        }
+        const message: string = body.error?.message ?? "That did not work. Try again in a moment.";
+        setBlocker(body.error?.code === "insufficient_credit" ? { kind: "topup", message } : { kind: "error", message });
+      } catch {
+        setBlocker({ kind: "error", message: "Could not reach the studio. Check your connection and try again." });
+      }
+    },
+    [poll, setWallet],
+  );
+
+  return { batches, generate, upscale, submitting, blocker, dismissBlocker: () => setBlocker(null) };
 }
