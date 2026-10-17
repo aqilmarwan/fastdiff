@@ -16,8 +16,9 @@ import type { GenerationMetrics } from "@/lib/db/schema";
 
 /** Generous: one warm L40S serializes generations, so a queued job waits. */
 // Long enough for a GPU app that scales to zero to wake and then generate: a
-// cold Sharp request measured 102.5 s end to end (2026-10-17).
-const GENERATE_TIMEOUT_MS = 180_000;
+// cold Sharp request measured 102.5 s end to end, a cold SDXL one 126 s
+// (2026-10-17). Inside the 300 s the generation routes may run (vercel.json).
+const GENERATE_TIMEOUT_MS = 240_000;
 const CATALOG_TIMEOUT_MS = 10_000;
 
 /**

@@ -16,6 +16,14 @@ import type { ComparableModel } from "./market";
 
 export const MICROS_PER_USD = 1_000_000;
 
+/**
+ * How long the SDXL service takes to wake from zero: 126 s from a cold request
+ * to its image through the inference client (2026-10-17) -- container, the
+ * engine read from its volume, warm-up. It scales to zero while traffic is low,
+ * as Sharp's does; Draft, Fast, Max and Upscale all run on it.
+ */
+export const SDXL_WAKE_SECONDS = 130;
+
 export const usdToMicros = (usd: number): number => Math.round(usd * MICROS_PER_USD);
 export const microsToUsd = (micros: number): number => micros / MICROS_PER_USD;
 
@@ -64,6 +72,7 @@ export const MODES: Mode[] = [
     steps: 20,
     comparable: "sdxl",
     priceMicros: 900,
+    wakeSeconds: SDXL_WAKE_SECONDS,
   },
   {
     id: "fast",
@@ -73,6 +82,7 @@ export const MODES: Mode[] = [
     steps: 30,
     comparable: "sdxl",
     priceMicros: 1_400,
+    wakeSeconds: SDXL_WAKE_SECONDS,
   },
   {
     id: "max",
@@ -82,6 +92,7 @@ export const MODES: Mode[] = [
     steps: 30,
     comparable: "sdxl",
     priceMicros: 1_900,
+    wakeSeconds: SDXL_WAKE_SECONDS,
   },
   {
     id: "sharp",

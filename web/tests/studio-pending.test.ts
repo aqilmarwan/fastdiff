@@ -19,13 +19,17 @@ describe("a tile waiting for its image", () => {
     expect(pendingLabel({ status: "queued", mode: "sharp", sourceId: null }, 1)).toEqual({ title: "Waiting for a GPU", note: null });
   });
 
-  it("never says it for a mode whose GPU stays warm", () => {
-    expect(pendingLabel({ status: "running", mode: "fast", sourceId: null }, 30)).toEqual({ title: "Rendering", note: null });
+  it("says the same of Fast, whose service also sleeps, once it has waited", () => {
+    expect(pendingLabel({ status: "running", mode: "fast", sourceId: null }, 30)).toEqual({
+      title: "Fast is starting up",
+      note: "Up to 3 minutes the first time",
+    });
   });
 });
 
 describe("a tile waiting for an upscale", () => {
   it("says it is upscaling, not rendering", () => {
     expect(pendingLabel({ status: "running", mode: null, sourceId: "source" }, 1)).toEqual({ title: "Upscaling", note: null });
+    expect(pendingLabel({ status: "running", mode: null, sourceId: "source" }, 30).title).toBe("The upscaler is starting up");
   });
 });
