@@ -79,6 +79,7 @@ class Previewer:
 
         self.device = device
         self.decoder = _decoder().to(device)
+        # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- sha256-pinned at image build (modal_app.py); weights_only=True loads tensors only, never pickled code
         state = torch.load(weights, map_location=device, weights_only=True)
         self.decoder.load_state_dict(state, strict=True)
         self.decoder.eval().half()

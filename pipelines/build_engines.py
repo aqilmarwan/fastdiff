@@ -200,7 +200,8 @@ def _quantize_unet_modelopt(unet, precision: str, calib_dir: Path, calib_size: O
 
     def forward_loop(model):
         for i, f in enumerate(files):
-            b = torch.load(f, map_location=unet.device, weights_only=True)  # trusted tensor dicts
+            # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own calibration batches; weights_only=True loads tensors only, never pickled code
+            b = torch.load(f, map_location=unet.device, weights_only=True)
             with torch.no_grad():
                 model(
                     b["sample"].to(torch.float16),
@@ -611,7 +612,8 @@ def _UNetCalibrator(cache_path: Path, calib_dir: Optional[Path] = None, num_batc
             if files:
                 if self.idx >= len(files):
                     return None
-                data = torch.load(files[self.idx], map_location="cpu")
+                # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own calibration batches; weights_only=True loads tensors only, never pickled code
+                data = torch.load(files[self.idx], map_location="cpu", weights_only=True)
                 self._buffers = {
                     n: data[n].to("cuda", torch.float16).contiguous() for n in names if n in data
                 }

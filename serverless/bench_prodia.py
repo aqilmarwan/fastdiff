@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # import sibling
 # bench_compare.py is the canonical benchmark client and owns the percentile
 # maths, so its numbers and this script's are the same numbers by construction.
 # (It stays stdlib-only and standalone; the dependency runs one way, this way.)
-from bench_compare import summarize  # noqa: E402 - needs the sys.path insert above
+from bench_compare import http_url, summarize  # noqa: E402 - needs the sys.path insert above
 
 ENDPOINT = "https://inference.prodia.com/v2/job"
 RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
@@ -66,6 +66,7 @@ def _call(key: str, steps: int, seed: int, timeout: float) -> tuple[bool, bool, 
         "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "image/jpeg"})
     t0 = time.time()
     try:
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- ENDPOINT is a constant https URL
         with urllib.request.urlopen(req, timeout=timeout) as r:  # lever 4: bounded timeout
             data = r.read()
             ok = r.headers.get_content_type().startswith("image/") and len(data) > 2000
@@ -103,7 +104,7 @@ def main() -> None:
     ap.add_argument("--timeout", type=float, default=45.0, help="lever 4: per-call timeout seconds")
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--price-per-image", type=float, default=0.001)
-    ap.add_argument("--fallback-url", help="lever 5: self-hosted SSE endpoint to fall back to on final failure")
+    ap.add_argument("--fallback-url", type=http_url, help="lever 5: self-hosted SSE endpoint to fall back to on final failure")
     ap.add_argument("--fallback-variant", default="fp16-base")
     ap.add_argument("--out", default="serverless/prodia.json")
     args = ap.parse_args()

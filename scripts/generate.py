@@ -13,6 +13,7 @@ from S3 on startup (the init container) and isn't ready until that finishes --
 polling health sidesteps a hang on the first request during that window.
 """
 
+import argparse
 import base64
 import json
 import os
@@ -24,9 +25,14 @@ import urllib.request
 # Shared with bench_compare.py so all three /generate readers parse frames the
 # same way. Still stdlib only: a sibling module, not a dependency.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "serverless"))
-from bench_compare import iter_sse_events  # noqa: E402 - needs the sys.path insert above
+from bench_compare import http_url, iter_sse_events  # noqa: E402 - needs the sys.path insert above
 
-base = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else sys.exit("usage: generate.py <base-url> [prompt] [variant]")
+if len(sys.argv) < 2:
+    sys.exit("usage: generate.py <base-url> [prompt] [variant]")
+try:
+    base = http_url(sys.argv[1])
+except argparse.ArgumentTypeError as exc:
+    sys.exit(str(exc))
 prompt = sys.argv[2] if len(sys.argv) > 2 else "spongebob with friends"
 variant = sys.argv[3] if len(sys.argv) > 3 else "fp16-base"
 
@@ -37,6 +43,7 @@ def wait_for_ready(timeout_s: int = 900) -> None:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         try:
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- base passed http_url: http(s) only
             with urllib.request.urlopen(base + "/healthz", timeout=15) as r:
                 body = json.loads(r.read())
                 print(f"ready · plane={body.get('plane')} · variants={body.get('variants')}")
@@ -57,6 +64,7 @@ req = urllib.request.Request(base + "/generate", data=body, headers={"Content-Ty
 
 result = None
 print(f"POST /generate  variant={variant!r}  prompt={prompt!r}")
+# nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- base passed http_url: http(s) only
 with urllib.request.urlopen(req, timeout=300) as resp:      # first gen deserializes the engine (slow)
     for evt in iter_sse_events(resp):
         kind = evt.get("type")

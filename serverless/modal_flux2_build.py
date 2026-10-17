@@ -672,7 +672,8 @@ def export_flux2_onnx(precision: str = "bf16", height: int = 512, width: int = 5
         if not calib_path.exists():
             raise RuntimeError(f"no calibration at {calib_path}; run "
                                "capture_flux2_calibration first")
-        contexts = torch.load(calib_path, map_location="cpu")
+        # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own calibration tensor; weights_only=True loads tensors only, never pickled code
+        contexts = torch.load(calib_path, map_location="cpu", weights_only=True)
         print(f"[flux2] calibrating on {tuple(contexts.shape)} real conditioning "
               f"vectors", flush=True)
 
@@ -1502,6 +1503,7 @@ def capture_flux2_calibration(n: int = 8) -> str:
               f"{tuple(contexts[-1].shape)}", flush=True)
 
     out = pathlib.Path("/onnx") / "flux2-calibration.pt"
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- a plain tensor, read back with weights_only=True
     torch.save(torch.cat(contexts, dim=0), out)
     onnx_cache.commit()
     total = torch.cat(contexts, dim=0)

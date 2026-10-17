@@ -93,5 +93,6 @@ def load_weights(model, path) -> None:
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
     if digest != WEIGHTS_SHA256:
         raise ValueError(f"{path} is not the pinned RealESRGAN_x2plus.pth (sha256 {digest})")
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- sha256-pinned weights; weights_only=True loads tensors only, never pickled code
     state = torch.load(path, map_location="cpu", weights_only=True)["params_ema"]
     model.load_state_dict(state, strict=True)

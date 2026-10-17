@@ -103,6 +103,7 @@ def main() -> None:
             "text_embeds": text_embeds.detach().to("cpu", torch.float16),
             "time_ids": time_ids.detach().to("cpu", torch.float16),
         }
+        # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- plain tensors, read back with weights_only=True
         torch.save(batch, out / f"batch_{state['saved']:05d}.pt")
         state["saved"] += 1
 

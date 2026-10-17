@@ -29,7 +29,20 @@ import os
 import statistics
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+
+
+def http_url(value: str) -> str:
+    """An endpoint base URL from the command line, without its trailing slash.
+
+    http(s) only, so urllib is never handed a file:// or ftp:// URL by a typo or
+    a pasted value. Usable as an argparse ``type``.
+    """
+    parts = urllib.parse.urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an http(s) URL")
+    return value.rstrip("/")
 
 
 def _open(req: urllib.request.Request, timeout: int = 60, retries: int = 5):
@@ -41,6 +54,7 @@ def _open(req: urllib.request.Request, timeout: int = 60, retries: int = 5):
     """
     for attempt in range(retries + 1):
         try:
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- http(s) only: --url passes http_url, the rest are constants
             return urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", "replace")[:500]
@@ -179,7 +193,7 @@ def summarize(values: list[float]) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--url", help="SSE endpoint base URL (Modal). Omit if using --runpod-endpoint-id")
+    ap.add_argument("--url", type=http_url, help="SSE endpoint base URL (Modal). Omit if using --runpod-endpoint-id")
     ap.add_argument("--runpod-endpoint-id", help="RunPod serverless endpoint id (uses the RunPod API)")
     ap.add_argument("--runpod-key", default=os.environ.get("RUNPOD_API_KEY"), help="RunPod API key (or RUNPOD_API_KEY env)")
     ap.add_argument("--variant", default="fp16-base")
