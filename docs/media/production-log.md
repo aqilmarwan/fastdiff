@@ -36,6 +36,7 @@ record.
 | 2026-10-17 | gate 2 approved. Resolve captures: 8 stage picks and 3 studio empty states, in parallel | ~11 x 4 min | | |
 | 2026-10-17 | FLUX app redeployed to scale to zero, with a CPU catalog; E10 re-rendered (11 seeds, one cold start of 102.5 s) | ~15 min | | |
 | 2026-10-17 | Upscale 2x on the four stage wides (Real-ESRGAN, 185 ms of GPU each) | ~4 min | | |
+| 2026-10-17 | D1's Resolve on Sharp: FLUX.1-schnell's four real steps, for the typography reveal | ~6 min | | |
 
 Rows from gate 1 on carry no per-row estimate: Modal's hourly billing below is
 the record, and it replaced the estimates, which ran high.
@@ -49,13 +50,14 @@ the record, and it replaced the estimates, which ran high.
 | 2026-10-16 09:00-12:00 | previews, the wide-engine builds and gates | $4.68 |
 | 2026-10-16 17:00-18:00 | deploys, prompt lab, Sharp and VRAM measurements, Upscale v1 tests, VAE check | $0.72 |
 | 2026-10-16 19:00-21:00 | round 1: cold start, loops, stills, the wedged-app redeploy, Upscale v2 build and gate, stage re-renders, radius tests, seed loops at 0.12 | $9.99 |
-| **Billed, phase M** | | **$15.41** |
-| 2026-10-17 09:00 on | F9 twice, the morph re-render (not billed yet; estimated from GPU time) | ~$2.30 |
-| **Phase M, with the estimate** | | **~$17.70** |
+| 2026-10-17 09:00-11:00 | F9 twice, the morph re-render, gate-2 Resolve captures, the FLUX redeploy and E10, Upscale on the stage wides, D1's Resolve | $3.97 |
+| **Phase M, billed** | | **$19.37** |
 
-The cap is $50 and the stop-and-report line is $40. Nothing is left running:
-the serving apps were stopped after the stills, and every media job is an
-ephemeral app that stops when its entrypoint returns.
+The cap is $50 and the stop-and-report line is $40; phase M closed at $19.37
+billed. Nothing is left running: the SDXL serving app is stopped, the FLUX
+app is deployed but scales to zero (gate 2), its catalog is a quarter-CPU
+function that also scales to zero, and every media job is an ephemeral app
+that stops when its entrypoint returns.
 
 ## Tools and licences (18.7)
 
