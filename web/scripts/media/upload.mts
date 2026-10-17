@@ -1,7 +1,7 @@
 /**
  * Upload the site's media to R2 (docs/frontend-rebuild-prompt.md, 17.9).
  *
- *   pnpm media:upload [--dry-run] [--verify-only]
+ *   pnpm media:upload [--dry-run] [--verify-only] [--no-verify]
  *
  * Uploads every file lib/media/manifest.json lists, from public/ on the
  * machine that rendered it, to the same path in the bucket. Paths are
@@ -13,7 +13,8 @@
  * fetches it -- with an Origin, so the WebGL path is exercised -- for its
  * status, size, type, cache lifetime and CORS header. Exits non-zero on any
  * miss, so the manifest is never published pointing at a file that is not
- * served.
+ * served. --no-verify skips that, for an upload before the domain is live;
+ * run --verify-only once it is.
  */
 
 import { readFileSync, statSync } from "node:fs";
@@ -23,7 +24,9 @@ import { parseArgs } from "node:util";
 import { WEB } from "./encode.mjs";
 import { CACHE_CONTROL, ORIGIN, bucket, contentType, keyOf, manifestFiles, pool } from "./r2.mjs";
 
-const { values } = parseArgs({ options: { "dry-run": { type: "boolean" }, "verify-only": { type: "boolean" } } });
+const { values } = parseArgs({
+  options: { "dry-run": { type: "boolean" }, "verify-only": { type: "boolean" }, "no-verify": { type: "boolean" } },
+});
 const files = manifestFiles();
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 
@@ -67,7 +70,7 @@ if (!values["verify-only"]) {
   });
   const total = sent.reduce((sum, bytes) => sum + bytes, 0);
   console.log(`${values["dry-run"] ? "would upload" : "uploaded"} ${sent.length} files (${mb(total)}); ${skipped} already there`);
-  if (values["dry-run"]) process.exit(0);
+  if (values["dry-run"] || values["no-verify"]) process.exit(0);
 }
 
 // What a visitor gets, file by file.
