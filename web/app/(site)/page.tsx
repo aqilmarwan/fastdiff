@@ -62,7 +62,7 @@ export default function HomePage() {
   const stageResolve = allMedia().find((item) => item.kind === "resolve" && item.filmstrip?.length) ?? null;
   const fastPair = allMedia().filter((item) => item.category === "compare");
   const comparePair = fastPair.length >= 2 ? ([fastPair[0], fastPair[1]] as [MediaItem, MediaItem]) : null;
-  const storyStill = mediaById("photoreal-003") ?? byCategory("photoreal", 1)[0];
+  const storyStill = mediaById("photoreal-003") ?? byCategory("photoreal", 1)[0] ?? null;
 
   const stage = stageShots();
   const stageSaving = stage.length
@@ -243,24 +243,28 @@ export default function HomePage() {
         </section>
 
         {/* -------------------------------------------- how it's this cheap */}
-        <section className="pt-section">
-          <SectionHead kicker="How it is this cheap" title="No magic. Better engineering." />
-          <HowItsCheaper
-            resolve={stageResolve}
-            pair={comparePair}
-            still={storyStill}
-            models={[{ name: "SDXL 1.0", licence: "CreativeML OpenRAIL++-M" }]}
-            costs={[
-              { label: `${BRAND.name} ${fast.label}`, usd: microsToUsd(fast.priceMicros) * 1000, ours: true },
-              ...fastComparison.market.map((row) => ({
-                label: row.price.competitor,
-                usd: row.usd * 1000,
-                ours: false,
-                source: row.price.source,
-              })),
-            ]}
-          />
-        </section>
+        {/* Its chapters show media, so it waits for a still: where nothing is
+            hosted (lib/media/origin.ts), there is none. */}
+        {storyStill ? (
+          <section className="pt-section">
+            <SectionHead kicker="How it is this cheap" title="No magic. Better engineering." />
+            <HowItsCheaper
+              resolve={stageResolve}
+              pair={comparePair}
+              still={storyStill}
+              models={[{ name: "SDXL 1.0", licence: "CreativeML OpenRAIL++-M" }]}
+              costs={[
+                { label: `${BRAND.name} ${fast.label}`, usd: microsToUsd(fast.priceMicros) * 1000, ours: true },
+                ...fastComparison.market.map((row) => ({
+                  label: row.price.competitor,
+                  usd: row.usd * 1000,
+                  ours: false,
+                  source: row.price.source,
+                })),
+              ]}
+            />
+          </section>
+        ) : null}
 
         {/* ---------------------------------------------------------- plans */}
         <section className="pt-section">
