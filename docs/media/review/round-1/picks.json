@@ -131,8 +131,8 @@
     "reason": "the cobalt jug mid-pour, hands only, highest CLIP"
   },
   "E10": {
-    "pick": null,
-    "reason": "none: 968733862 reads OIPEN, 1471403404 is garbled, and 1320846388 spells OPEN DINER with an invented red second accent; re-render three seeds in round 2"
+    "pick": "1238843435",
+    "reason": "round 2, refined prompt: the only letter-perfect sign in eleven seeds; its diner wears red and white stripes, a second colour the founder may veto"
   },
   "E11": {
     "pick": "947904147",

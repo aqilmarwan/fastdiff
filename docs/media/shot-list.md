@@ -231,7 +231,9 @@ Revised: accent named early and plainly (gate 1).
 
 1:1 at 1024x1024 · sharp · 3 candidates · still · for: living feed
 
-> Cinematic square shot of a vintage roadside diner at night on an empty desert highway. Its neon sign spells "OPEN" in mint green, and a single cobalt blue pickup truck is parked outside. A starry sky above, a long-exposure light trail along the road. Cinematic grade with deep, true blacks; fine 35mm film grain.
+> Cinematic square shot of a vintage roadside diner at night on an empty desert highway. A single small mint green neon sign above the door reads "OPEN", the only lettering in the frame. A cobalt blue pickup truck is parked outside. A starry sky above, a long-exposure light trail along the road. Cinematic grade with deep, true blacks; fine 35mm film grain.
+
+Revised: the sign "reads" its one word, as the letter-perfect D shots do, and is the only lettering; "spells" drew OIPEN and invented DINER signs in six seeds (round 2).
 
 ### E11
 
