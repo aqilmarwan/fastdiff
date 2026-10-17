@@ -41,6 +41,12 @@ export function mediaById(id: string): MediaItem | undefined {
   return ITEMS.find((item) => item.id === id);
 }
 
+/** The hero's batch of four, in order, or null if it has not been rendered. */
+export function heroBatch(): MediaItem[] | null {
+  const batch = ITEMS.filter((item) => item.category === "hero").sort((a, b) => a.id.localeCompare(b.id));
+  return batch.length === 4 ? batch : null;
+}
+
 export function byCategory(category: string, limit?: number): MediaItem[] {
   const items = ITEMS.filter((item) => item.category === category);
   return limit ? items.slice(0, limit) : items;
