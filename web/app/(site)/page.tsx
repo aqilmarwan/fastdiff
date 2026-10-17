@@ -14,7 +14,7 @@ import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, allMedia, byCategory, heroBatch, mediaById, stageShots, type MediaItem } from "@/lib/media";
+import { CATEGORIES, allMedia, byCategory, generationMicros, heroBatch, mediaById, stageShots, type MediaItem } from "@/lib/media";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -66,7 +66,7 @@ export default function HomePage() {
 
   const stage = stageShots();
   const stageSaving = stage.length
-    ? savingForImage(stage[0].wide.mode, stage[0].wide.steps, stage[0].wide.priceMicros)
+    ? savingForImage(stage[0].wide.mode, stage[0].wide.steps, generationMicros(stage[0].wide))
     : null;
   const starters = (
     <>

@@ -21,7 +21,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { mediaUrl, type MediaItem } from "@/lib/media";
+import { generationMicros, mediaUrl, postMicros, type MediaItem } from "@/lib/media";
 import { formatSeconds, formatUsd } from "@/lib/pricing/format";
 import { microsToUsd } from "@/lib/pricing/config";
 
@@ -57,7 +57,10 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
   const [announce, setAnnounce] = useState("");
 
   const timeline = item.timeline;
-  const usd = microsToUsd(item.priceMicros);
+  // The clip is the generation: its ticker and receipt show what that cost. A
+  // post step (Upscale 2x, for the large posters) is its own receipt line.
+  const usd = microsToUsd(generationMicros(item));
+  const upscaled = item.post.some((step) => step.op === "upscale-2x");
   const playable = Boolean(timeline && item.videos?.length) && prefs.play;
   const playing = playable && inView;
 
@@ -144,6 +147,7 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
             </span>
             {" · "}
             <span className="tabular-nums">{formatSeconds(run)}</span>
+            {upscaled ? <span className="block text-xs">Upscaled 2x · {formatUsd(microsToUsd(postMicros(item)))}</span> : null}
             {saving ? <span className="block text-xs opacity-80">{saving}</span> : null}
           </p>
         ) : null}

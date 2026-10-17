@@ -52,6 +52,16 @@ export function byCategory(category: string, limit?: number): MediaItem[] {
   return limit ? items.slice(0, limit) : items;
 }
 
+/** What an item's post steps cost (Upscale 2x): its own line on the receipt (18.8). */
+export function postMicros(item: MediaItem): number {
+  return item.post.reduce((sum, step) => sum + ("priceMicros" in step ? step.priceMicros : 0), 0);
+}
+
+/** What the generation itself cost: the item's price less its post steps. */
+export function generationMicros(item: MediaItem): number {
+  return item.priceMicros - postMicros(item);
+}
+
 /** The smallest poster at least `width` pixels wide, else the largest there is. */
 export function posterFor(item: MediaItem, width: number): Rendition {
   const sorted = [...item.posters].sort((a, b) => a.width - b.width);
