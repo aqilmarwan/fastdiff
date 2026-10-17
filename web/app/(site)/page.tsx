@@ -3,7 +3,6 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
-import { HeroDemo } from "@/components/marketing/HeroDemo";
 import { DollarRiver } from "@/components/marketing/DollarRiver";
 import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
 import { Stage } from "@/components/marketing/Stage";
@@ -14,7 +13,7 @@ import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, allMedia, byCategory, generationMicros, heroBatch, mediaById, stageShots, type MediaItem } from "@/lib/media";
+import { CATEGORIES, allMedia, byCategory, generationMicros, mediaById, stageShots, type MediaItem } from "@/lib/media";
 import { modeCards } from "@/lib/studio/modes";
 
 export const metadata: Metadata = {
@@ -52,8 +51,6 @@ export default function HomePage() {
   const fastComparison = comparisons.find((c) => c.mode.id === fast.id)!;
   const cards = modeCards();
   const cheapestPlan = PLANS[0];
-  const hero = heroBatch();
-  const heroSaving = hero ? savingForImage(hero[0].mode, hero[0].steps, hero[0].priceMicros) : null;
   // The living feed: every rendered item of each kind, motion first where there is any.
   const motion = allMedia().filter((item) => item.kind === "seed-loop" || item.kind === "concept-morph");
   const feed = [
@@ -144,30 +141,18 @@ export default function HomePage() {
                   <p className="mt-4 text-sm text-muted">{starters}</p>
                 </div>
 
-                {hero ? (
-                  // The product in one loop, with real outputs and their receipt.
-                  <HeroDemo
-                    images={hero}
-                    saving={
-                      heroSaving
-                        ? `${formatPercent(heroSaving.fraction)} under the cheapest price we found elsewhere (${heroSaving.reference.price.competitor}, ${formatUsd(heroSaving.reference.usd)} an image).`
-                        : null
-                    }
-                  />
-                ) : (
-                  // Until the showcase is rendered: the price, as big as the promise.
-                  <div className="bg-price p-8 text-on-price">
-                    <p className="text-xs font-semibold uppercase tracking-[0.14em]">One {fast.label} image</p>
-                    <p className="display mt-3 text-6xl tabular-nums sm:text-8xl">{formatUsd(microsToUsd(fast.priceMicros))}</p>
-                    {fastComparison.saving ? (
-                      <p className="mt-5 text-sm leading-relaxed">
-                        {formatPercent(fastComparison.saving.fraction)} under the cheapest price we found elsewhere (
-                        {fastComparison.saving.reference.price.competitor},{" "}
-                        {formatUsd(fastComparison.saving.reference.usd)}).
-                      </p>
-                    ) : null}
-                  </div>
-                )}
+                {/* Where the media is not hosted: the price, as big as the promise. */}
+                <div className="bg-price p-8 text-on-price">
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em]">One {fast.label} image</p>
+                  <p className="display mt-3 text-6xl tabular-nums sm:text-8xl">{formatUsd(microsToUsd(fast.priceMicros))}</p>
+                  {fastComparison.saving ? (
+                    <p className="mt-5 text-sm leading-relaxed">
+                      {formatPercent(fastComparison.saving.fraction)} under the cheapest price we found elsewhere (
+                      {fastComparison.saving.reference.price.competitor},{" "}
+                      {formatUsd(fastComparison.saving.reference.usd)}).
+                    </p>
+                  ) : null}
+                </div>
               </div>
             </div>
           </Container>

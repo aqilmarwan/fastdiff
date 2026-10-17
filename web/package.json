@@ -24,7 +24,10 @@
     "media:swatches": "tsx scripts/media/swatches.mts",
     "media:loop": "tsx scripts/media/loop.mts",
     "media:encode-stills": "tsx scripts/media/encode-stills.mts",
-    "media:social": "tsx scripts/media/social.mts"
+    "media:social": "tsx scripts/media/social.mts",
+    "media:r2-setup": "tsx scripts/media/r2-setup.mts",
+    "media:upload": "tsx scripts/media/upload.mts",
+    "media:remove": "tsx scripts/media/remove.mts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "1.11.3",
@@ -52,6 +55,7 @@
     "@types/pg": "^8.21.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "aws4fetch": "1.0.20",
     "dotenv": "17.2.4",
     "drizzle-kit": "0.31.10",
     "eslint": "^9",

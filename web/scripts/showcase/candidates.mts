@@ -22,7 +22,7 @@ import { runGeneration } from "../../lib/api/inference";
 import { modeById, type ModeId } from "../../lib/pricing/config";
 
 type Spec = { id: string; prompt: string; mode: ModeId; seed: number };
-type Prompts = { negativePrompt: string; hero: Spec; items: Spec[] };
+type Prompts = { negativePrompt: string; items: Spec[] };
 
 const GUIDANCE = 6.5;
 const TILE = 320;
