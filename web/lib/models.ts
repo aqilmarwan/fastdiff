@@ -1,4 +1,5 @@
 import { isSellable } from "@/lib/licensing";
+import { MODES } from "@/lib/pricing/config";
 
 /**
  * Which engines can actually serve a request right now.
@@ -150,25 +151,21 @@ export const ANNOUNCED: GalleryModel[] = [
 /**
  * The lineup, as a catalogue of products rather than a list of engines.
  *
- * Two rules, both about the difference between what we build and what we sell.
+ * An engine is in the shop when a mode sells it (lib/pricing/config.ts): INT8
+ * runs Draft and Fast, the FP16 reference runs Max, and BF16 FLUX.1-schnell
+ * runs Sharp (gate 1). What a mode sells is exactly what a customer, or the API,
+ * can buy; an engine nothing sells -- an FP8 build that was never shipped, a
+ * non-commercial model kept for benchmarks -- is not shown as if it were.
  *
- * Base-precision engines are archived. FP16 for SDXL and BF16 for FLUX are the
- * references every quantised engine is measured *against* -- they exist so the
- * numbers on the other cards mean something. Advertising them alongside is like
- * shelving the control group: they are slower and heavier by construction, and
- * a visitor comparing cards has no way to know that is the point.
- *
- * Names drop the precision prefix, so an engine called fp8-flux2-dev is sold as
- * flux2-dev -- unless its family ships more than one quantisation, in which case
- * the precision comes back as a suffix because it is the only thing separating
- * two otherwise identical products. SDXL currently ships int8 and fp8 of its
- * base, so those read sdxl-base-int8 and sdxl-base-fp8; FLUX ships one each, so
- * they are simply schnell and flux2-dev.
+ * Names drop the precision prefix, so an engine called bf16-schnell is sold as
+ * schnell -- unless its family ships more than one, in which case the precision
+ * comes back as a suffix because it is the only thing separating two otherwise
+ * identical products: SDXL's read sdxl-base-int8 and sdxl-base-fp16.
  *
  * The engine id is untouched underneath: links, plates and the API all still use
  * it, because it is what the GPU actually answers to.
  */
-const REFERENCE_PRECISIONS = new Set(["FP16", "BF16"]);
+const SOLD = new Set(MODES.map((mode) => mode.variantId));
 
 /**
  * "SDXL 1.0" -> "sdxl". A release version is not part of a product name.
@@ -200,9 +197,7 @@ function productName(variant: { id: string; base: string; style: string }): stri
 export function galleryModels(variants: InferenceVariantLike[]): GalleryModel[] {
   // Not for sale is not in the shop, whatever the caller passed in: the landing
   // page merges in a static snapshot that still lists non-commercial engines.
-  const advertised = variants.filter(
-    (v) => isSellable(v) && !REFERENCE_PRECISIONS.has(v.precision),
-  );
+  const advertised = variants.filter((v) => isSellable(v) && SOLD.has(v.id));
 
   // A family shipping more than one quantisation needs the precision back, or
   // two different products would carry the same name.

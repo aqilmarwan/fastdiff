@@ -8,7 +8,7 @@ import { fetchSellableVariants } from "@/lib/api/sellable";
 import type { InferenceVariant } from "@/lib/api/inference";
 import { BRAND } from "@/lib/brand";
 import { FALLBACK_VARIANTS } from "@/lib/catalog";
-import { allMedia, type MediaItem } from "@/lib/media";
+import { CATEGORIES, allMedia, type MediaItem } from "@/lib/media";
 import { ANNOUNCED, galleryModels, isBenchmarked, typicalSeconds, type GalleryModel } from "@/lib/models";
 import { MODES } from "@/lib/pricing/config";
 
@@ -36,6 +36,9 @@ async function variants(): Promise<InferenceVariant[]> {
   for (const variant of live) byId.set(variant.id, variant);
   return [...byId.values()];
 }
+
+/** The feed's own tabs: a model's reel shows what it makes, not the comparison pairs or the per-mode set. */
+const FEED = new Set<string>(CATEGORIES.map((category) => category.id));
 
 /** Which manifest model a catalog family's outputs are filed under. */
 function mediaModel(family: string): MediaItem["model"] | null {
@@ -70,7 +73,7 @@ export default async function ModelsPage() {
         const engines = products.filter((model) => model.family === family);
         const model = mediaModel(family);
         const reel = model
-          ? media.filter((item) => item.model === model && item.kind === "still" && item.category !== "hero").slice(0, 8)
+          ? media.filter((item) => item.model === model && item.kind === "still" && FEED.has(item.category)).slice(0, 8)
           : [];
         const engineIds = new Set(catalog.filter((variant) => variant.base === family).map((variant) => variant.id));
         const modes = MODES.filter((mode) => engineIds.has(mode.variantId));
