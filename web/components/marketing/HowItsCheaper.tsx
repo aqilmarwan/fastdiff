@@ -48,8 +48,8 @@ function Filmstrip({ item }: { item: MediaItem }) {
   return (
     <figure>
       <div className="relative overflow-hidden bg-panel" style={{ aspectRatio: `${item.width} / ${item.height}` }}>
-        {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized frames from the media origin */}
         {/* Lazy: several screens down the page, it must not compete with the stage's poster. */}
+        {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized frames from the media origin */}
         <img src={mediaUrl(frame.path)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
         <span className="absolute bottom-3 left-3 bg-ink/80 px-2 py-1 font-mono text-xs tabular-nums text-fg">
           step {frame.step}/{item.steps}
