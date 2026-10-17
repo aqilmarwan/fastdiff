@@ -1,0 +1,181 @@
+{
+  "A1-wide": {
+    "pick": "717879009",
+    "reason": "lighthouse on the right third over a vast calm sea, the quietest safe zone; no candidate drew the beam"
+  },
+  "A1-vert": {
+    "pick": "1016724944",
+    "reason": "the only one carrying the cobalt accent, a blue glow along the shore"
+  },
+  "A2-wide": {
+    "pick": null,
+    "reason": "none: every candidate is a blue bottle in a light grey studio (lifted blacks); leave A2 off the stage"
+  },
+  "A2-vert": {
+    "pick": "1115426470",
+    "reason": "dark studio and a clean rim light; for the feed if A2 leaves the stage"
+  },
+  "A3-wide": {
+    "pick": "1760358814",
+    "reason": "figure on the right third walking into depth, reflections carry the frame"
+  },
+  "A3-vert": {
+    "pick": "2043756204",
+    "reason": "cobalt umbrella and coat read at phone size"
+  },
+  "A4-wide": {
+    "pick": "306383884",
+    "reason": "one small car on the right third against a vast horizon, as asked; 1646917765 drew two cars"
+  },
+  "A4-vert": {
+    "pick": "68355877",
+    "reason": "car in the lower third under a deep sky, highest CLIP"
+  },
+  "A5-wide": {
+    "pick": "703478790",
+    "reason": "bowl right of centre with rising steam; the best of a weak set (1592331416 is a split frame)"
+  },
+  "A5-vert": {
+    "pick": "649553559",
+    "reason": "dark, steam rising into black, bowl in the lower third"
+  },
+  "B1": {
+    "pick": [
+      "fast-1485721591",
+      "max-1485721591"
+    ],
+    "reason": "the median-difference pair of four (rule 18.5 B), not the closest"
+  },
+  "B2": {
+    "pick": [
+      "fast-1523118512",
+      "max-1523118512"
+    ],
+    "reason": "the median-difference pair of four (rule 18.5 B)"
+  },
+  "B3": {
+    "pick": [
+      "fast-889518775",
+      "max-889518775"
+    ],
+    "reason": "the median-difference pair of four (rule 18.5 B)"
+  },
+  "C1": {
+    "pick": [
+      "draft-238832064",
+      "fast-238832064",
+      "max-238832064",
+      "sharp-2033940782"
+    ],
+    "reason": "the best Fast seed (highest CLIP), then Draft and Max at it; Sharp's darkest, best-graded candidate"
+  },
+  "C2": {
+    "pick": [
+      "draft-2071840629",
+      "fast-2071840629",
+      "max-2071840629",
+      "sharp-209385447"
+    ],
+    "reason": "tweezers placing the mint leaf on the cobalt plate, as written; Sharp's highest CLIP"
+  },
+  "D1": {
+    "pick": "2112163883",
+    "reason": "letter-perfect, clean grid; 334196997 reads LATE LATE SHOW / 1PM (rejected)"
+  },
+  "D2": {
+    "pick": "296603486",
+    "reason": "letter-perfect sign and the cobalt bicycle; 2141433460 has garbled small text"
+  },
+  "D3": {
+    "pick": "275752299",
+    "reason": "letter-perfect, mint stripe the right width, highest CLIP"
+  },
+  "D4": {
+    "pick": "354464752",
+    "reason": "the only letter-perfect one (the others read IT WORKIIED and a mirrored mess)"
+  },
+  "E1": {
+    "pick": "1163491150",
+    "reason": "cobalt wall, hard shadow, highest CLIP"
+  },
+  "E2": {
+    "pick": "1578539185",
+    "reason": "dark bar, single mint garnish, backlit bubbles"
+  },
+  "E3": {
+    "pick": "836408246",
+    "reason": "the leap, a single shaft of cool light, deep shadows"
+  },
+  "E4": {
+    "pick": "1520165919",
+    "reason": "still figure centred, the crowd blurred around her"
+  },
+  "E5": {
+    "pick": "744406720",
+    "reason": "one cobalt vase, no invented second accent (1112596370 dyed the grass blue)"
+  },
+  "E6": {
+    "pick": "923881823",
+    "reason": "fox under the lamp, snow caught in the light, highest CLIP"
+  },
+  "E7": {
+    "pick": "1104415744",
+    "reason": "the winding road with the camper van visible on it"
+  },
+  "E8": {
+    "pick": "1032813653",
+    "reason": "the monitor's cobalt glow against warm lamp light"
+  },
+  "E9": {
+    "pick": "625231836",
+    "reason": "the cobalt jug mid-pour, hands only, highest CLIP"
+  },
+  "E10": {
+    "pick": null,
+    "reason": "none: 968733862 reads OIPEN, 1471403404 is garbled, and 1320846388 spells OPEN DINER with an invented red second accent; re-render three seeds in round 2"
+  },
+  "E11": {
+    "pick": "947904147",
+    "reason": "a clean breach and spray; 1450295233's whale is malformed"
+  },
+  "E12": {
+    "pick": "590360948",
+    "reason": "the cobalt soy dish and a minimal composition, as written"
+  },
+  "F1": {
+    "pick": "c0",
+    "reason": "ink billows in place, cobalt and white balanced, the smoothest loop (largest jump 1.3x a typical step)"
+  },
+  "F2": {
+    "pick": "c0",
+    "reason": "fireflies glowing in the grass under a deep indigo sky"
+  },
+  "F3": {
+    "pick": "c1",
+    "reason": "one cobalt sculpture on its pedestal; c0 draws two"
+  },
+  "F4": {
+    "pick": "c1",
+    "reason": "fog drifting along the cliffs, the steadiest loop of all (1.2x)"
+  },
+  "F9": {
+    "pick": "c0",
+    "reason": "cobalt and white powder drifting, as written; c1 moves more but is nearly all white"
+  },
+  "F5": {
+    "pick": "c0",
+    "reason": "dark, coffee in every mug, the glass and the matte cobalt keys both read"
+  },
+  "F6": {
+    "pick": "c1",
+    "reason": "one tree through all four seasons; c0 doubles the tree in winter"
+  },
+  "F7": {
+    "pick": "c0",
+    "reason": "noon to dusk to night with cobalt reflections, the gentler transitions (2.8x against 3.9x)"
+  },
+  "F8": {
+    "pick": "c0",
+    "reason": "the only one whose cobalt colourway reads as cobalt"
+  }
+}

@@ -25,25 +25,25 @@ time in docs/media/production-log.md, against the pass's $50 cap.
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> a lone lighthouse on a black basalt sea stack at blue hour, a single bright cobalt-blue light beam cutting through drifting sea mist, silky long exposure water, lighthouse on the right third, vast empty dark sky on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
+> a lone lighthouse shining one long bright cobalt-blue light beam across the sky, on a black basalt sea stack at blue hour, drifting sea mist, silky long exposure water, lighthouse on the right third, vast empty dark sky on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
 
-Revised: the cobalt beam named plainly; the prompt lab's candidates dropped it (gate 1).
+Revised: the beam leads the prompt as what the lighthouse does; round 1 drew no beam in any of 8 candidates, even named plainly (gate 2 prep).
 
 ### A1-vert Lighthouse
 
 9:16 at 768x1344 · fast · 4 candidates · resolve + depth · for: home stage (phones)
 
-> a lone lighthouse on a black basalt sea stack at blue hour, a single bright cobalt-blue light beam cutting through drifting sea mist, silky long exposure water, lighthouse in the lower third, vast empty dark sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
+> a lone lighthouse shining one long bright cobalt-blue light beam across the sky, on a black basalt sea stack at blue hour, drifting sea mist, silky long exposure water, lighthouse in the lower third, vast empty dark sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
 
-Revised: the cobalt beam named plainly; the prompt lab's candidates dropped it (gate 1).
+Revised: the beam leads the prompt as what the lighthouse does; round 1 drew no beam in any of 8 candidates, even named plainly (gate 2 prep).
 
 ### A2-wide Perfume
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> a matte black glass perfume bottle on wet black slate, a thin bright cobalt-blue rim light tracing its edges, fine mist and water droplets, bottle on the right third, empty black space on the left, luxury product photography, anamorphic wide shot, deep black shadows, crisp reflections
+> a matte black glass perfume bottle against a pitch-black background, on wet black slate, a thin bright cobalt-blue rim light tracing its edges, fine mist and water droplets, bottle on the right third, empty black space on the left, luxury product photography, anamorphic wide shot, deep black shadows, crisp reflections
 
-Revised: accent named early and plainly (gate 1).
+Revised: the black background named early; round 1 put the bottle in a light grey studio, lifting the blacks (gate 2 prep).
 
 ### A2-vert Perfume
 
@@ -73,7 +73,9 @@ Revised: accent named early and plainly (gate 1).
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> a mint green vintage convertible parked on a white salt flat at dusk, thin water mirroring a deep indigo sky, car on the right third, vast empty horizon on the left, anamorphic wide shot, minimal, cinematic, deep black shadows, 35mm film grain
+> one small mint green vintage convertible parked on the right third of a white salt flat at deep dusk, thin water mirroring a dark indigo sky, vast empty horizon on the left, anamorphic wide shot, minimal, cinematic, deep black shadows, 35mm film grain
+
+Revised: one small car placed on the right third first, deeper dusk; round 1 centred it, drew two cars once, and ran bright (gate 2 prep).
 
 ### A4-vert Salt flat
 
@@ -85,7 +87,9 @@ Revised: accent named early and plainly (gate 1).
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> a steaming bowl of black sesame ramen on a dark walnut counter, a single shaft of cool blue window light, steam curling upward, bowl on the right third, empty dark space on the left, anamorphic wide shot, cinematic food photography, deep black shadows, 35mm film grain
+> the left half of the frame in deep shadow, a steaming bowl of black sesame ramen on the right third of a dark walnut counter, a single shaft of cool blue window light, steam curling upward, anamorphic wide shot, cinematic food photography, deep black shadows, 35mm film grain
+
+Revised: the dark safe zone leads the prompt; round 1 centred the bowl and lit the room (gate 2 prep).
 
 ### A5-vert Ramen
 

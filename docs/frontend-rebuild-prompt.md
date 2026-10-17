@@ -871,7 +871,8 @@ All of these run in `serverless/modal_media.py` (M2), using the **serving engine
 
 #### 18.4.2 Seed loops (variation breathing)
 
-- Fixed prompt, fixed mode. Initial noise travels a **great circle** between two seeds' noises: `z(θ) = cos(θ)·z_a + sin(θ)·z_b` for θ from 0 to 2π. The loop is seamless by construction.
+- Fixed prompt, fixed mode. Initial noise travels a small circle around one seed's noise: `z(θ) = √(1−r²)·z_a + r·(cos θ·z_b + sin θ·z_c)` for θ from 0 to 2π. The loop is seamless by construction and every frame's noise stays unit variance.
+- **Radius 0.12 on SDXL, 0.35 on FLUX** (round 1, 2026-10-17). The full great circle between two seeds (r = 1) visits unrelated images, and even 0.35 reshapes an SDXL scene; FLUX's four steps follow the noise far less, so it needs the wider orbit to move at all.
 - 96 frames at 24fps (4s), one full generation per frame.
 - Pick subjects that morph gracefully: liquids, smoke, fog, fabric, grass, chrome, macro textures. Avoid faces and text, which flicker.
 - Reject loops with visible popping. The flash check (17.6) also applies.
@@ -879,6 +880,7 @@ All of these run in `serverless/modal_media.py` (M2), using the **serving engine
 #### 18.4.3 Concept morphs (prompt interpolation)
 
 - Fixed initial noise. Interpolate the text conditioning (sequence embeddings and the pooled vector) linearly between 2 to 4 keyframe prompts that differ in one slot only (material, season, colourway, time of day).
+- **Evenly paced** (round 1): SDXL swings between prompts over a few percent of the blend, so evenly spaced weights make jump cuts. Render up to twice the frames kept, the extra ones where consecutive frames differ most, and keep frames at equal visual distance (`inference/morph.py`). Every render is charged and shown on the receipt.
 - 24 frames per transition and a 12-frame hold on each key, then back to the first key, giving a seamless loop.
 - The keyframe prompts are shot-list entries, so each key image is also a reproducible still.
 

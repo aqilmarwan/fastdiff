@@ -282,9 +282,11 @@ def loop_frames(kind: str, prompts: list, seeds: list, variant: str = "int8-base
 
 @app.function(image=flux_media_image, gpu="L40S", volumes={"/engines": engines}, timeout=3600)
 def flux_loop_frames(prompt: str, seeds: list, width: int = 1024, height: int = 1024, frames: int = 96,
-                     steps: int = 4, radius: float = 0.12) -> dict:
+                     steps: int = 4, radius: float = 0.35) -> dict:
     """A FLUX.1-schnell seed loop (Sharp), the same orbit as SDXL's on FLUX's
-    16-channel noise. FLUX has no negative prompt and no guidance, so
+    16-channel noise. FLUX's four steps follow its noise far less than SDXL's
+    thirty: at SDXL's 0.12 it barely moved (median frame-to-frame change 0.25 of
+    255, round 1), so it orbits wider. FLUX has no negative prompt and no guidance, so
     there is no concept-morph path here: no shot asks for one."""
     import torch
 
@@ -321,13 +323,14 @@ def _seed(shot: str, n: int) -> int:
 
 @app.local_entrypoint()
 def loop(shots: str, candidates: int = 2, out: str = "web/.media-work", steps: int = 30, frames: int = 96,
-         radius: float = 0.12) -> None:
+         radius: float = 0.0) -> None:
     """Render loop shots from web/scripts/media/shots.json into
     <out>/<shot>/c<n>/ for web/scripts/media/loop.mts to encode: every candidate
     of every shot in its own container, all at once.
 
-    Candidate n of a seed loop orbits seed 3n through seeds 3n+1 and 3n+2;
-    candidate n of a concept morph holds seed n.
+    Candidate n of a seed loop orbits seed 3n through seeds 3n+1 and 3n+2, at
+    each model's own radius unless `--radius` sets one; candidate n of a concept
+    morph holds seed n.
     """
     import json
 
@@ -343,14 +346,15 @@ def loop(shots: str, candidates: int = 2, out: str = "web/.media-work", steps: i
             seeds = [_seed(shot, 3 * n + i) for i in range(3)] if kind == "seed-loop" else [_seed(shot, n)]
             if sharp:
                 call = flux_loop_frames.spawn(prompt=prompts[0], seeds=seeds, width=spec["width"],
-                                              height=spec["height"], frames=frames, radius=radius)
+                                              height=spec["height"], frames=frames, **({"radius": radius} if radius else {}))
             else:
                 call = loop_frames.spawn(kind=kind, prompts=prompts, seeds=seeds, steps=steps, width=spec["width"],
                                          height=spec["height"], frames=frames, negative_prompt=negative,
-                                         radius=radius)
-            jobs.append((shot, n, spec, kind, prompts, seeds, sharp, call))
+                                         **({"radius": radius} if radius else {}))
+            jobs.append((shot, n, spec, kind, prompts, seeds, sharp, call,
+                         radius or (0.35 if sharp else 0.12)))
 
-    for shot, n, spec, kind, prompts, seeds, sharp, call in jobs:
+    for shot, n, spec, kind, prompts, seeds, sharp, call, orbit in jobs:
         result = call.get()
         target = Path(out) / shot / f"c{n}"
         (target / "frames").mkdir(parents=True, exist_ok=True)
@@ -364,7 +368,7 @@ def loop(shots: str, candidates: int = 2, out: str = "web/.media-work", steps: i
             "width": spec["width"], "height": spec["height"], "frames": len(result["frames"]), "keys": result["keys"],
             # Every generation it took, kept or not: what a receipt charges for.
             "renders": result["renders"],
-            **({"radius": radius} if kind == "seed-loop" else {}),
+            **({"radius": orbit} if kind == "seed-loop" else {}),
             "gpuSeconds": result["gpuSeconds"],
         }, indent=2))
         print(f"{shot} c{n}: {kind}, {len(result['frames'])} frames from {result['renders']} renders, "
