@@ -722,9 +722,11 @@ class Registry:
         built for, or 1024x1024 for a bundle that says nothing. Planes without
         engines can draw anything, and offer what the engines will serve."""
         serving = self._serving[variant_id]
-        if not isinstance(self.backend, TensorRTBackend):
-            return [list(size) for size in config.SDXL_SIZES] if serving.architecture == "sdxl" else [[1024, 1024]]
         meta = config.ENGINE_DIR / serving.engine / "metadata.json"
+        if not isinstance(self.backend, TensorRTBackend) and not meta.is_file():
+            return [list(size) for size in config.SDXL_SIZES] if serving.architecture == "sdxl" else [[1024, 1024]]
+        # The bundle's own word wherever it can be read, GPU or not: the catalog
+        # function (catalog_app.py) serves a GPU app's catalog from a CPU.
         try:
             return [list(size) for size in json.loads(meta.read_text()).get("sizes", [[1024, 1024]])]
         except (OSError, ValueError):

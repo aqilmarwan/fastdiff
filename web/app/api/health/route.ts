@@ -28,12 +28,13 @@ export const GET = publicRoute("/health", async () => {
     // routes on rather than one env var: it used to probe INFERENCE_URL
     // directly, so the moment the backends moved to a list it reported "down"
     // against a GPU that was serving traffic perfectly well.
+    // Each on its catalog address, which never wakes a GPU that scales to zero.
     reachable(async () => {
-      const urls = backends();
-      if (urls.length === 0) throw new Error("unconfigured");
+      const list = backends();
+      if (list.length === 0) throw new Error("unconfigured");
       const probes = await Promise.allSettled(
-        urls.map(async (url) => {
-          const response = await fetch(`${url}/healthz`, {
+        list.map(async ({ catalog }) => {
+          const response = await fetch(`${catalog}/healthz`, {
             signal: AbortSignal.timeout(3000),
             cache: "no-store",
           });

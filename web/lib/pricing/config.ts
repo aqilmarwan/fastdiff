@@ -93,8 +93,9 @@ export const MODES: Mode[] = [
     priceMicros: 1_900,
     promptOnly: true,
     // Scales to zero while traffic is low (gate 2, 2026-10-17): a warm Sharp is
-    // a second L40S at about $47 a day. Its cold start measured at least 48 s.
-    wakeSeconds: 60,
+    // a second L40S at about $47 a day. A cold request measured 102.5 s end to
+    // end through the inference client (container, engine load, warm-up, image).
+    wakeSeconds: 105,
   },
 ];
 

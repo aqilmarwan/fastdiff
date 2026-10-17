@@ -11,7 +11,7 @@ describe("a tile waiting for its image", () => {
   it("says Sharp is starting up once it has waited longer than a warm render", () => {
     expect(pendingLabel({ status: "queued", mode: "sharp" }, WAKE_AFTER_SECONDS + 1)).toEqual({
       title: "Sharp is starting up",
-      note: "About a minute the first time",
+      note: "Up to 2 minutes the first time",
     });
   });
 

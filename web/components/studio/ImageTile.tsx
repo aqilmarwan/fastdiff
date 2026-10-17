@@ -124,7 +124,9 @@ export const WAKE_AFTER_SECONDS = 5;
 export function pendingLabel(job: Pick<Job, "status" | "mode">, elapsed: number): { title: string; note: string | null } {
   const mode = job.mode ? modeById(job.mode) : undefined;
   if (mode?.wakeSeconds && elapsed >= WAKE_AFTER_SECONDS) {
-    return { title: `${mode.label} is starting up`, note: `About ${mode.wakeSeconds >= 60 ? "a minute" : `${mode.wakeSeconds}s`} the first time` };
+    const minutes = Math.ceil(mode.wakeSeconds / 60);
+    const wait = mode.wakeSeconds < 60 ? `Up to ${mode.wakeSeconds}s` : `Up to ${minutes === 1 ? "a minute" : `${minutes} minutes`}`;
+    return { title: `${mode.label} is starting up`, note: `${wait} the first time` };
   }
   return { title: job.status === "queued" ? "Waiting for a GPU" : "Rendering", note: null };
 }

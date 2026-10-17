@@ -104,3 +104,46 @@ describe("runGeneration over SSE", () => {
     await expect(runGeneration(REQUEST, () => {})).rejects.toThrow(/without a result/);
   });
 });
+
+describe("routing to a backend that is asleep", () => {
+  it("waits for it to wake instead of sending the request to the wrong one", async () => {
+    // Sharp's app scales to zero (gate 2): its first /variants answer takes as
+    // long as a cold start, far past the quick catalog probe.
+    vi.stubEnv("INFERENCE_URLS", "https://sdxl.test,https://flux.test");
+    let fluxCalls = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "https://sdxl.test/variants") return Response.json([{ id: "int8-base" }]);
+      if (url === "https://flux.test/variants") {
+        fluxCalls += 1;
+        // Asleep on the quick probe; answers once given time to wake.
+        if (fluxCalls === 1) throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+        return Response.json([{ id: "bf16-schnell" }]);
+      }
+      void init;
+      return streamed([frame({ type: "done", result: { imageUrl: "data:image/png;base64,iVBORw0KGgo=", metrics: METRICS } })]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await runGeneration({ ...REQUEST, variantId: "bf16-schnell", steps: 4, guidance: 0 });
+    const generate = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/generate"));
+    expect(generate?.[0]).toBe("https://flux.test/generate");
+  });
+});
+
+describe("a backend with its own catalog address", () => {
+  it("is asked for its catalog there, and only generates on its GPU address", async () => {
+    vi.stubEnv("INFERENCE_URLS", "https://sdxl.test,https://flux-gpu.test|https://flux-catalog.test");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "https://sdxl.test/variants") return Response.json([{ id: "int8-base" }]);
+      if (url === "https://flux-catalog.test/variants") return Response.json([{ id: "bf16-schnell" }]);
+      if (url === "https://flux-gpu.test/variants") throw new Error("the GPU address must never be asked for its catalog");
+      return streamed([frame({ type: "done", result: { imageUrl: "data:image/png;base64,iVBORw0KGgo=", metrics: METRICS } })]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await runGeneration({ ...REQUEST, variantId: "bf16-schnell", steps: 4, guidance: 0 });
+    const called = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(called).toContain("https://flux-gpu.test/generate");
+    expect(called).not.toContain("https://flux-gpu.test/variants");
+  });
+});
