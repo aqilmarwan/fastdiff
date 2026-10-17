@@ -10324,5 +10324,545 @@
       }
     ],
     "createdAt": "2026-10-17"
+  },
+  {
+    "id": "social-a1",
+    "kind": "social-cut",
+    "category": "social-cuts",
+    "aspect": "9:16",
+    "width": 1080,
+    "height": 1920,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1016724944
+    ],
+    "prompts": [
+      "a lone lighthouse shining one long bright cobalt-blue light beam across the sky, on a black basalt sea stack at blue hour, drifting sea mist, silky long exposure water, lighthouse in the lower third, vast empty dark sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "frames": 1,
+    "fps": 30,
+    "timing": "real-speed",
+    "timeline": {
+      "leadIn": 0.6,
+      "run": 1.813,
+      "hold": 3
+    },
+    "priceMicros": 1400,
+    "gpuSeconds": 1.813,
+    "post": [
+      {
+        "op": "overlay",
+        "tool": "ffmpeg drawtext: ticker, wordmark and receipt, in Archivo and Geist Mono"
+      }
+    ],
+    "posters": [
+      {
+        "path": "/m/social-a1/31c75534/poster-1080.avif",
+        "format": "avif",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 36201
+      },
+      {
+        "path": "/m/social-a1/31c75534/poster-1080.webp",
+        "format": "webp",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 58082
+      },
+      {
+        "path": "/m/social-a1/31c75534/poster-640.avif",
+        "format": "avif",
+        "width": 640,
+        "height": 1138,
+        "bytes": 15055
+      },
+      {
+        "path": "/m/social-a1/31c75534/poster-640.webp",
+        "format": "webp",
+        "width": 640,
+        "height": 1138,
+        "bytes": 24424
+      }
+    ],
+    "swatch": "#145b94",
+    "videos": [
+      {
+        "path": "/m/social-a1/31c75534/1080x1920.h264.mp4",
+        "format": "mp4",
+        "codec": "h264",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 3019160
+      }
+    ],
+    "createdAt": "2026-10-17"
+  },
+  {
+    "id": "social-a3",
+    "kind": "social-cut",
+    "category": "social-cuts",
+    "aspect": "9:16",
+    "width": 1080,
+    "height": 1920,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      2043756204
+    ],
+    "prompts": [
+      "a fictional young woman in a bright cobalt-blue raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman in the lower third, dark rainy alley above, vertical cinematic shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "frames": 1,
+    "fps": 30,
+    "timing": "real-speed",
+    "timeline": {
+      "leadIn": 0.6,
+      "run": 1.817,
+      "hold": 3
+    },
+    "priceMicros": 1400,
+    "gpuSeconds": 1.817,
+    "post": [
+      {
+        "op": "overlay",
+        "tool": "ffmpeg drawtext: ticker, wordmark and receipt, in Archivo and Geist Mono"
+      }
+    ],
+    "posters": [
+      {
+        "path": "/m/social-a3/12a2c054/poster-1080.avif",
+        "format": "avif",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 105031
+      },
+      {
+        "path": "/m/social-a3/12a2c054/poster-1080.webp",
+        "format": "webp",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 140804
+      },
+      {
+        "path": "/m/social-a3/12a2c054/poster-640.avif",
+        "format": "avif",
+        "width": 640,
+        "height": 1138,
+        "bytes": 55896
+      },
+      {
+        "path": "/m/social-a3/12a2c054/poster-640.webp",
+        "format": "webp",
+        "width": 640,
+        "height": 1138,
+        "bytes": 68232
+      }
+    ],
+    "swatch": "#1e4487",
+    "videos": [
+      {
+        "path": "/m/social-a3/12a2c054/1080x1920.h264.mp4",
+        "format": "mp4",
+        "codec": "h264",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 3463723
+      }
+    ],
+    "createdAt": "2026-10-17"
+  },
+  {
+    "id": "social-a4",
+    "kind": "social-cut",
+    "category": "social-cuts",
+    "aspect": "9:16",
+    "width": 1080,
+    "height": 1920,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      68355877
+    ],
+    "prompts": [
+      "a mint green vintage convertible parked on a white salt flat at dusk, thin water mirroring a deep indigo sky, car in the lower third, deep indigo sky above, vertical cinematic shot, minimal, cinematic, deep black shadows, 35mm film grain"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "frames": 1,
+    "fps": 30,
+    "timing": "real-speed",
+    "timeline": {
+      "leadIn": 0.6,
+      "run": 1.824,
+      "hold": 3
+    },
+    "priceMicros": 1400,
+    "gpuSeconds": 1.824,
+    "post": [
+      {
+        "op": "overlay",
+        "tool": "ffmpeg drawtext: ticker, wordmark and receipt, in Archivo and Geist Mono"
+      }
+    ],
+    "posters": [
+      {
+        "path": "/m/social-a4/8323f0fc/poster-1080.avif",
+        "format": "avif",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 37493
+      },
+      {
+        "path": "/m/social-a4/8323f0fc/poster-1080.webp",
+        "format": "webp",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 65400
+      },
+      {
+        "path": "/m/social-a4/8323f0fc/poster-640.avif",
+        "format": "avif",
+        "width": 640,
+        "height": 1138,
+        "bytes": 14792
+      },
+      {
+        "path": "/m/social-a4/8323f0fc/poster-640.webp",
+        "format": "webp",
+        "width": 640,
+        "height": 1138,
+        "bytes": 26264
+      }
+    ],
+    "swatch": "#356b7a",
+    "videos": [
+      {
+        "path": "/m/social-a4/8323f0fc/1080x1920.h264.mp4",
+        "format": "mp4",
+        "codec": "h264",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 2827861
+      }
+    ],
+    "createdAt": "2026-10-17"
+  },
+  {
+    "id": "social-f5",
+    "kind": "social-cut",
+    "category": "social-cuts",
+    "aspect": "1:1",
+    "width": 1080,
+    "height": 1080,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1055592790
+    ],
+    "prompts": [
+      "a ceramic coffee mug on a black table, soft studio light, product photography, deep black shadows",
+      "a clear glass coffee mug on a black table, soft studio light, product photography, deep black shadows",
+      "a polished chrome coffee mug on a black table, soft studio light, product photography, deep black shadows",
+      "a matte cobalt-blue coffee mug on a black table, soft studio light, product photography, deep black shadows"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "frames": 96,
+    "renders": 192,
+    "fps": 30,
+    "timing": "frame-sequence",
+    "priceMicros": 268800,
+    "gpuSeconds": 351.746,
+    "post": [
+      {
+        "op": "overlay",
+        "tool": "ffmpeg drawtext: ticker, wordmark and receipt, in Archivo and Geist Mono"
+      }
+    ],
+    "posters": [
+      {
+        "path": "/m/social-f5/4f855276/poster-1080.avif",
+        "format": "avif",
+        "width": 1080,
+        "height": 1080,
+        "bytes": 14834
+      },
+      {
+        "path": "/m/social-f5/4f855276/poster-1080.webp",
+        "format": "webp",
+        "width": 1080,
+        "height": 1080,
+        "bytes": 31916
+      },
+      {
+        "path": "/m/social-f5/4f855276/poster-640.avif",
+        "format": "avif",
+        "width": 640,
+        "height": 640,
+        "bytes": 6345
+      },
+      {
+        "path": "/m/social-f5/4f855276/poster-640.webp",
+        "format": "webp",
+        "width": 640,
+        "height": 640,
+        "bytes": 11072
+      }
+    ],
+    "videos": [
+      {
+        "path": "/m/social-f5/4f855276/1080x1080.h264.mp4",
+        "format": "mp4",
+        "codec": "h264",
+        "width": 1080,
+        "height": 1080,
+        "bytes": 4204629
+      }
+    ],
+    "createdAt": "2026-10-17"
+  },
+  {
+    "id": "social-f6",
+    "kind": "social-cut",
+    "category": "social-cuts",
+    "aspect": "9:16",
+    "width": 1080,
+    "height": 1920,
+    "model": "sdxl",
+    "mode": "fast",
+    "variantId": "int8-base",
+    "steps": 30,
+    "guidance": 6.5,
+    "seeds": [
+      1269473183
+    ],
+    "prompts": [
+      "a lone tree on a gentle hill under a wide sky, spring cherry blossom, cinematic wide shot, 35mm film grain",
+      "a lone tree on a gentle hill under a wide sky, lush summer leaves, cinematic wide shot, 35mm film grain",
+      "a lone tree on a gentle hill under a wide sky, golden autumn leaves, cinematic wide shot, 35mm film grain",
+      "a lone tree on a gentle hill under a wide sky, bare branches in fresh snow, cinematic wide shot, 35mm film grain"
+    ],
+    "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+    "frames": 96,
+    "renders": 172,
+    "fps": 30,
+    "timing": "frame-sequence",
+    "priceMicros": 240800,
+    "gpuSeconds": 325.948,
+    "post": [
+      {
+        "op": "overlay",
+        "tool": "ffmpeg drawtext: ticker, wordmark and receipt, in Archivo and Geist Mono"
+      }
+    ],
+    "posters": [
+      {
+        "path": "/m/social-f6/9521eae7/poster-1080.avif",
+        "format": "avif",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 50447
+      },
+      {
+        "path": "/m/social-f6/9521eae7/poster-1080.webp",
+        "format": "webp",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 66952
+      },
+      {
+        "path": "/m/social-f6/9521eae7/poster-640.avif",
+        "format": "avif",
+        "width": 640,
+        "height": 1138,
+        "bytes": 19622
+      },
+      {
+        "path": "/m/social-f6/9521eae7/poster-640.webp",
+        "format": "webp",
+        "width": 640,
+        "height": 1138,
+        "bytes": 25004
+      }
+    ],
+    "videos": [
+      {
+        "path": "/m/social-f6/9521eae7/1080x1920.h264.mp4",
+        "format": "mp4",
+        "codec": "h264",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 4574318
+      }
+    ],
+    "createdAt": "2026-10-17"
+  },
+  {
+    "id": "social-d1-square",
+    "kind": "social-cut",
+    "category": "social-cuts",
+    "aspect": "1:1",
+    "width": 1080,
+    "height": 1080,
+    "model": "flux-schnell",
+    "mode": "sharp",
+    "variantId": "bf16-schnell",
+    "steps": 4,
+    "guidance": 0,
+    "seeds": [
+      2112163883
+    ],
+    "prompts": [
+      "A minimalist concert poster on a matte black background. Large bold condensed sans-serif capitals in the upper third read \"LATE SHOW\" in electric cobalt blue. Below, a single glowing mint green neon ring floats over a dark stage with faint haze. Small white capitals at the bottom read \"FRIDAY 11PM\". Clean grid layout, generous margins, high contrast, subtle print texture, professional graphic design."
+    ],
+    "priceMicros": 1900,
+    "gpuSeconds": 1.801,
+    "post": [
+      {
+        "op": "overlay",
+        "tool": "ffmpeg drawtext: ticker, wordmark and receipt, in Archivo and Geist Mono"
+      }
+    ],
+    "posters": [
+      {
+        "path": "/m/social-d1-square/8699b2ac/poster-1080.avif",
+        "format": "avif",
+        "width": 1080,
+        "height": 1080,
+        "bytes": 10885
+      },
+      {
+        "path": "/m/social-d1-square/8699b2ac/poster-1080.webp",
+        "format": "webp",
+        "width": 1080,
+        "height": 1080,
+        "bytes": 18722
+      },
+      {
+        "path": "/m/social-d1-square/8699b2ac/poster-640.avif",
+        "format": "avif",
+        "width": 640,
+        "height": 640,
+        "bytes": 6150
+      },
+      {
+        "path": "/m/social-d1-square/8699b2ac/poster-640.webp",
+        "format": "webp",
+        "width": 640,
+        "height": 640,
+        "bytes": 10688
+      }
+    ],
+    "swatch": "#013c6f",
+    "createdAt": "2026-10-17",
+    "fps": 30,
+    "timing": "real-speed",
+    "frames": 1,
+    "timeline": {
+      "leadIn": 0.6,
+      "run": 1.764,
+      "hold": 3
+    },
+    "videos": [
+      {
+        "path": "/m/social-d1-square/8699b2ac/1080x1080.h264.mp4",
+        "format": "mp4",
+        "codec": "h264",
+        "width": 1080,
+        "height": 1080,
+        "bytes": 1169085
+      }
+    ]
+  },
+  {
+    "id": "social-d1",
+    "kind": "social-cut",
+    "category": "social-cuts",
+    "aspect": "9:16",
+    "width": 1080,
+    "height": 1920,
+    "model": "flux-schnell",
+    "mode": "sharp",
+    "variantId": "bf16-schnell",
+    "steps": 4,
+    "guidance": 0,
+    "seeds": [
+      2112163883
+    ],
+    "prompts": [
+      "A minimalist concert poster on a matte black background. Large bold condensed sans-serif capitals in the upper third read \"LATE SHOW\" in electric cobalt blue. Below, a single glowing mint green neon ring floats over a dark stage with faint haze. Small white capitals at the bottom read \"FRIDAY 11PM\". Clean grid layout, generous margins, high contrast, subtle print texture, professional graphic design."
+    ],
+    "priceMicros": 1900,
+    "gpuSeconds": 1.801,
+    "post": [
+      {
+        "op": "overlay",
+        "tool": "ffmpeg drawtext: ticker, wordmark and receipt, in Archivo and Geist Mono"
+      }
+    ],
+    "posters": [
+      {
+        "path": "/m/social-d1/7bf940e0/poster-1080.avif",
+        "format": "avif",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 10451
+      },
+      {
+        "path": "/m/social-d1/7bf940e0/poster-1080.webp",
+        "format": "webp",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 20232
+      },
+      {
+        "path": "/m/social-d1/7bf940e0/poster-640.avif",
+        "format": "avif",
+        "width": 640,
+        "height": 1138,
+        "bytes": 5864
+      },
+      {
+        "path": "/m/social-d1/7bf940e0/poster-640.webp",
+        "format": "webp",
+        "width": 640,
+        "height": 1138,
+        "bytes": 11292
+      }
+    ],
+    "swatch": "#013c6f",
+    "createdAt": "2026-10-17",
+    "fps": 30,
+    "timing": "real-speed",
+    "frames": 1,
+    "timeline": {
+      "leadIn": 0.6,
+      "run": 1.764,
+      "hold": 3
+    },
+    "videos": [
+      {
+        "path": "/m/social-d1/7bf940e0/1080x1920.h264.mp4",
+        "format": "mp4",
+        "codec": "h264",
+        "width": 1080,
+        "height": 1920,
+        "bytes": 1142116
+      }
+    ]
   }
 ]

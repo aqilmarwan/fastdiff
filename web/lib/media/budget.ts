@@ -12,6 +12,8 @@ const WEBP_FACTOR = 1.6;
 
 /** The most a rendition of this item may weigh, or null when no budget applies. */
 export function budgetFor(item: MediaItem, rendition: Rendition): number | null {
+  // Social cuts are posted to the platforms, never served on a page: no page budget applies.
+  if (item.kind === "social-cut") return null;
   if (rendition.format !== "mp4") {
     // Posters: the stage's LCP poster at 1920w, feed posters at 640w and
     // below. Larger posters (2880w for 4K stages) are fetched only by wide

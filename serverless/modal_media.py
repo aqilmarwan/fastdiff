@@ -137,6 +137,88 @@ def resolve(id: str, prompt: str, seed: int, variant: str = "int8-base", mode: s
     print(f"{id}: {steps} steps + final, denoise {result['denoiseMs']} ms, vae {result['vaeMs']} ms -> {target}")
 
 
+@app.function(image=flux_media_image, gpu="L40S", volumes={"/engines": engines}, timeout=1800)
+def flux_resolve_frames(prompt: str, seed: int, width: int = 1024, height: int = 1024, steps: int = 4) -> dict:
+    """A Sharp (FLUX.1-schnell) generation's every real step, decoded both ways
+    with FLUX's own VAE, as resolve_frames does for SDXL: `noise` decodes x_t,
+    `forming` decodes x_t - sigma * v, the clean image a flow-matching step
+    predicts. Timing from uninstrumented warm runs, text encoding included."""
+    import base64
+    import io
+    import statistics
+
+    import torch
+    from PIL import Image
+
+    sys.path.insert(0, "/root/inference")
+    from flux_pipelines import FluxTensorRTBackend
+    from flux_runtime import unpack_latents
+    from pipelines import Serving, _tensor_to_image
+    from schemas import GenerationParams, Variant
+
+    backend = FluxTensorRTBackend(Path("/engines"), max_resident=1)
+    record = Variant.model_construct(id=FLUX_VARIANT, label=FLUX_VARIANT)
+    serving = Serving(engine=FLUX_ENGINE)
+    params = GenerationParams(prompt=prompt, negative_prompt="", variant_id=FLUX_VARIANT, steps=steps, guidance=0,
+                              seed=seed, width=width, height=height)
+    quiet = lambda _event: None  # noqa: E731
+    backend.generate(record, serving, params, quiet)  # cold load
+    clean = [backend.generate(record, serving, params, quiet) for _ in range(3)]
+    denoise_ms = statistics.median(run.denoise_ms + run.text_encode_ms for run in clean)
+    vae_ms = statistics.median(run.vae_ms for run in clean)
+
+    bundle = backend._cache[FLUX_VARIANT]
+    captured: list = []
+    backend.on_step = lambda i, packed, velocity, sigma: captured.append(
+        (packed.detach().clone(), velocity.detach().clone(), float(sigma)))
+    final = backend.generate(record, serving, params, quiet)
+    backend.on_step = None
+
+    downsample = backend._cfg(bundle, "vae_downsample")
+    scale, shift = backend._cfg(bundle, "vae_scale"), backend._cfg(bundle, "vae_shift")
+
+    def jpeg(packed) -> bytes:
+        latents = unpack_latents(packed, height, width, downsample)
+        image_t = bundle.vae.infer({"latent": (latents / scale) + shift})["images"]
+        buffer = io.BytesIO()
+        _tensor_to_image(image_t).save(buffer, format="JPEG", quality=95)
+        return buffer.getvalue()
+
+    noise_frames, forming_frames = [], []
+    with torch.inference_mode():
+        for packed, velocity, sigma in captured:
+            noise_frames.append(jpeg(packed))
+            forming_frames.append(jpeg((packed.float() - sigma * velocity.float()).to(packed.dtype)))
+
+    final_png = base64.b64decode(final.image_url.split(",", 1)[1])
+    final_jpeg = io.BytesIO()
+    Image.open(io.BytesIO(final_png)).convert("RGB").save(final_jpeg, format="JPEG", quality=95)
+    return {"denoiseMs": denoise_ms, "vaeMs": vae_ms, "steps": steps, "noise": noise_frames,
+            "forming": forming_frames, "final": final_jpeg.getvalue(), "finalPng": final_png}
+
+
+@app.local_entrypoint()
+def flux_resolve(id: str, prompt: str, seed: int, out: str = "web/.media-work/resolve") -> None:
+    """Capture a Sharp Resolve's frames into <out>/<id>/ for resolve.mts, in the layout resolve() writes."""
+    import json
+
+    result = flux_resolve_frames.remote(prompt=prompt, seed=seed)
+    target = Path(out) / id
+    for look in ("noise", "forming"):
+        folder = target / look
+        folder.mkdir(parents=True, exist_ok=True)
+        for index, frame in enumerate(result[look]):
+            (folder / f"f_{index:03d}.jpg").write_bytes(frame)
+        (folder / f"f_{len(result[look]):03d}.jpg").write_bytes(result["final"])
+    (target / "final.png").write_bytes(result["finalPng"])
+    (target / "meta.json").write_text(json.dumps({
+        "id": id, "prompt": prompt, "negativePrompt": "", "seed": seed, "variantId": FLUX_VARIANT, "mode": "sharp",
+        "steps": result["steps"], "guidance": 0, "width": 1024, "height": 1024,
+        "denoiseMs": result["denoiseMs"], "vaeMs": result["vaeMs"],
+    }, indent=2))
+    print(f"{id}: {result['steps']} steps + final, denoise {result['denoiseMs']} ms, vae {result['vaeMs']} ms -> {target}")
+
+
 def _noise(seed: int, width: int, height: int, channels: int = 4, dtype=None):
     """The initial latent noise a generation at this seed and size starts from,
     exactly as the serving loop draws it (SDXL: 4 channels in fp16; FLUX: 16 in
