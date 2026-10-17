@@ -1,9 +1,11 @@
 import { Nav } from "@/components/Nav";
 import { SkipLink } from "@/components/SkipLink";
 import { Footer } from "@/components/site/Footer";
+import { preconnectMedia } from "@/lib/media/origin";
 
 /** Public site: landing and docs, with the marketing nav and ambient backdrop. */
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
+  preconnectMedia();
   return (
     <>
       <SkipLink />

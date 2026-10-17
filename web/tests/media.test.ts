@@ -5,19 +5,18 @@
  * Spec: docs/frontend-rebuild-prompt.md, 18.8 and 18.9.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { receiptLabel } from "@/components/media/Feed";
-import { heroBatch, recordedMedia } from "@/lib/media";
+import { recordedMedia } from "@/lib/media";
 import type { MediaItem } from "@/lib/media/types";
 import { budgetFor } from "@/lib/media/budget";
 import { modeById } from "@/lib/pricing/config";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const prompts = JSON.parse(readFileSync(join(ROOT, "scripts/showcase/prompts.json"), "utf8")) as {
-  hero: { id: string; prompt: string; mode: string; seed: number; n: number };
   items: { id: string; category: string; prompt: string; mode: string; seed: number }[];
 };
 const items = recordedMedia();
@@ -31,7 +30,7 @@ const sayFictional = (prompt: string) =>
   !PERSON.test(prompt) || /silhouette/.test(prompt) || /\bfictional\b/.test(prompt);
 
 describe("the still prompt set", () => {
-  const all = [prompts.hero, ...prompts.items];
+  const all = prompts.items;
 
   it("has unique ids and a fixed, non-zero seed for each", () => {
     const ids = all.map((item) => item.id);
@@ -90,25 +89,14 @@ describe("the media manifest", () => {
     }
   });
 
-  it("files served from the site itself exist in public/", () => {
-    // Paths under /showcase/ are the legacy files still in git until they
-    // move to R2 (17.9); /m/ paths live on the media origin and are checked by
-    // the smoke script against it.
+  it("every file is content-addressed on the media origin", () => {
+    // Media lives on R2, not in git (17.9), at paths whose bytes never change;
+    // pnpm media:upload checks each one is served there.
     for (const item of items) {
-      for (const rendition of [...item.posters, ...(item.videos ?? [])]) {
-        if (rendition.path.startsWith("/showcase/")) {
-          expect(existsSync(join(ROOT, "public", rendition.path)), rendition.path).toBe(true);
-        } else {
-          expect(rendition.path, "media origin paths are content-addressed").toMatch(/^\/m\/[\w-]+\/[0-9a-f]{8}\//);
-        }
+      for (const rendition of [...item.posters, ...(item.videos ?? []), ...(item.filmstrip ?? []), ...(item.depthMap ? [item.depthMap] : [])]) {
+        expect(rendition.path, "media origin paths are content-addressed").toMatch(/^\/m\/[\w-]+\/[0-9a-f]{8}\//);
       }
     }
-  });
-
-  it("has either no hero batch or all four", () => {
-    const hero = items.filter((item) => item.category === "hero");
-    expect([0, 4]).toContain(hero.length);
-    if (hero.length) expect(heroBatch()).toHaveLength(4);
   });
 });
 
@@ -126,11 +114,12 @@ describe("a clip's receipt", () => {
 
 describe("media hosting", () => {
   it("leaves out items made of media-origin files when nothing hosts them", async () => {
-    // The test environment sets neither NEXT_PUBLIC_MEDIA_ORIGIN nor _LOCAL.
-    const { allMedia } = await import("@/lib/media");
-    for (const item of allMedia()) {
-      for (const file of [...item.posters, ...(item.videos ?? [])]) expect(file.path).not.toMatch(/^\/m\//);
-    }
+    // The test environment sets neither NEXT_PUBLIC_MEDIA_ORIGIN nor _LOCAL,
+    // and every file is on the media origin, so nothing is served here.
+    const { allMedia, stageShots } = await import("@/lib/media");
+    expect(recordedMedia().length).toBeGreaterThan(0);
+    expect(allMedia()).toEqual([]);
+    expect(stageShots()).toEqual([]);
   });
 });
 
