@@ -182,17 +182,20 @@ def _jpeg(image_url: str) -> bytes:
 @app.function(image=media_image, gpu="L40S", volumes={"/engines": engines}, timeout=3600)
 def loop_frames(kind: str, prompts: list, seeds: list, variant: str = "int8-base", steps: int = 30,
                 guidance: float = 6.5, width: int = 1024, height: int = 1024, frames: int = 96,
-                per_transition: int = 24, negative_prompt: str = NEGATIVE, radius: float = 0.12) -> dict:
+                per_transition: int = 24, negative_prompt: str = NEGATIVE, radius: float = 0.12,
+                density: float = 2.0) -> dict:
     """Frames for an SDXL motion loop, each one a real generation on the serving engines.
 
     - seed-loop (18.4.2): one prompt; the initial noise orbits seed 0's noise,
       through seeds 1 and 2 (`_orbit`).
     - concept-morph (18.4.3): fixed noise; the prompt conditioning moves linearly
-      from each keyframe prompt to the next and back to the first. Keys are
-      rendered once; the encoder holds them.
+      from each keyframe prompt to the next and back to the first. It renders
+      up to `density` times the frames it keeps, the extra ones where the
+      picture jumps, and keeps the frames at equal visual distance
+      (inference/morph.py), so no transition is a cut.
 
-    Returns JPEG frames, the index of each key frame (morphs), and the summed
-    warm GPU time: what the loop cost to make.
+    Returns JPEG frames, the index of each key frame (morphs), every render it
+    made (kept or not), and the summed warm GPU time: what the loop cost.
     """
     import torch
 
@@ -211,39 +214,70 @@ def loop_frames(kind: str, prompts: list, seeds: list, variant: str = "int8-base
 
     images, keys, gpu = [], [], 0.0
 
-    def render() -> None:
+    def render() -> bytes:
         nonlocal gpu
         out = backend.generate(record, serving, params, quiet)
-        images.append(_jpeg(out.image_url))
         gpu += (out.denoise_ms + out.vae_ms) / 1000.0
+        return _jpeg(out.image_url)
 
     if kind == "seed-loop":
         za, zb, zc = (_noise(int(seed), width, height).float() for seed in seeds[:3])
         for z in _orbit(za, zb, zc, frames, radius):
             backend.initial_latents = z
-            render()
+            images.append(render())
+        renders = len(images)
     elif kind == "concept-morph":
+        import io
+
+        import numpy
+        from PIL import Image
+
+        import morph
+
         backend.initial_latents = _noise(int(seeds[0]), width, height)
         embeds = [backend._encode(bundle, prompt, negative_prompt) for prompt in prompts]
-        ring = embeds + [embeds[0]]
-        for i in range(len(prompts)):
-            (a_seq, a_pool), (b_seq, b_pool) = ring[i], ring[i + 1]
-            for j in range(per_transition):
-                t = j / per_transition
-                # Index 1 is the prompt; index 0 is the negative, the same for every key.
-                seq = a_seq.clone()
-                pool = a_pool.clone()
-                seq[1] = torch.lerp(a_seq[1].float(), b_seq[1].float(), t).to(a_seq.dtype)
-                pool[1] = torch.lerp(a_pool[1].float(), b_pool[1].float(), t).to(a_pool.dtype)
-                backend.conditioning = (seq, pool)
-                if j == 0:
-                    keys.append(len(images))
-                render()
+        period = len(prompts)
+
+        def conditioning_at(u: float) -> tuple:
+            k = int(u) % period
+            t = u - int(u)
+            (a_seq, a_pool), (b_seq, b_pool) = embeds[k], embeds[(k + 1) % period]
+            # Index 1 is the prompt; index 0 is the negative, the same for every key.
+            seq, pool = a_seq.clone(), a_pool.clone()
+            seq[1] = torch.lerp(a_seq[1].float(), b_seq[1].float(), t).to(a_seq.dtype)
+            pool[1] = torch.lerp(a_pool[1].float(), b_pool[1].float(), t).to(a_pool.dtype)
+            return seq, pool
+
+        rendered: dict = {}  # blend position -> (JPEG, small RGB array for distances)
+
+        def render_at(u: float) -> None:
+            backend.conditioning = conditioning_at(u)
+            frame = render()
+            small = numpy.asarray(Image.open(io.BytesIO(frame)).convert("RGB").resize((128, 128)), dtype=numpy.float32)
+            rendered[u] = (frame, small)
+
+        def gaps(points: list) -> list:
+            return [float(numpy.abs(rendered[points[(i + 1) % len(points)]][1] - rendered[points[i]][1]).mean())
+                    for i in range(len(points))]
+
+        for j in range(period * per_transition):
+            render_at(j / per_transition)
+        while len(rendered) < density * period * per_transition:
+            points = sorted(rendered)
+            i = morph.widest_gap(points, gaps(points), period, min_spacing=1 / (per_transition * 16))
+            if i is None:
+                break
+            render_at(morph.midpoint(points, i, period))
+        points = sorted(rendered)
+        chosen = morph.even_by_distance(points, gaps(points), period, per_transition)
+        images = [rendered[points[i]][0] for i in chosen]
+        keys = [k * per_transition for k in range(period)]
+        renders = len(rendered)
     else:
         raise ValueError(f"unknown loop kind {kind!r}")
     backend.initial_latents = None
     backend.conditioning = None
-    return {"frames": images, "keys": keys, "gpuSeconds": round(gpu, 3)}
+    return {"frames": images, "keys": keys, "renders": renders, "gpuSeconds": round(gpu, 3)}
 
 
 @app.function(image=flux_media_image, gpu="L40S", volumes={"/engines": engines}, timeout=3600)
@@ -275,7 +309,7 @@ def flux_loop_frames(prompt: str, seeds: list, width: int = 1024, height: int = 
         images.append(_jpeg(out.image_url))
         gpu += (out.text_encode_ms + out.denoise_ms + out.vae_ms) / 1000.0
     backend.initial_latents = None
-    return {"frames": images, "keys": [], "gpuSeconds": round(gpu, 3)}
+    return {"frames": images, "keys": [], "renders": len(images), "gpuSeconds": round(gpu, 3)}
 
 
 def _seed(shot: str, n: int) -> int:
@@ -328,7 +362,10 @@ def loop(shots: str, candidates: int = 2, out: str = "web/.media-work", steps: i
             "variantId": FLUX_VARIANT if sharp else "int8-base", "mode": spec["mode"],
             "steps": 4 if sharp else steps, "guidance": 0 if sharp else 6.5,
             "width": spec["width"], "height": spec["height"], "frames": len(result["frames"]), "keys": result["keys"],
+            # Every generation it took, kept or not: what a receipt charges for.
+            "renders": result["renders"],
             **({"radius": radius} if kind == "seed-loop" else {}),
             "gpuSeconds": result["gpuSeconds"],
         }, indent=2))
-        print(f"{shot} c{n}: {kind}, {len(result['frames'])} frames, {result['gpuSeconds']}s of GPU -> {target}")
+        print(f"{shot} c{n}: {kind}, {len(result['frames'])} frames from {result['renders']} renders, "
+              f"{result['gpuSeconds']}s of GPU -> {target}")

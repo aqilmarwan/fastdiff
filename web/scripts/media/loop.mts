@@ -53,6 +53,8 @@ type Meta = {
   width: number;
   height: number;
   frames: number;
+  /** Every generation made, kept or not (serverless/modal_media.py); older captures lack it. */
+  renders?: number;
   keys: number[];
   gpuSeconds: number;
 };
@@ -143,7 +145,7 @@ const item: MediaItem = {
   aspect: meta.width === meta.height ? "1:1" : meta.width > meta.height ? (meta.width / meta.height > 2 ? "21:9" : "16:9") : "9:16",
   width: meta.width,
   height: meta.height,
-  model: "sdxl",
+  model: meta.variantId.includes("schnell") ? "flux-schnell" : "sdxl",
   mode: mode.id,
   variantId: meta.variantId,
   steps: meta.steps,
@@ -152,10 +154,11 @@ const item: MediaItem = {
   prompts: meta.prompts,
   negativePrompt: meta.negativePrompt,
   frames: meta.frames,
+  ...(meta.renders && meta.renders > meta.frames ? { renders: meta.renders } : {}),
   fps: FPS,
   timing: "frame-sequence",
-  // Every rendered frame is a generation, charged as one.
-  priceMicros: meta.frames * mode.priceMicros,
+  // Every generation made is charged as one, kept or not.
+  priceMicros: (meta.renders ?? meta.frames) * mode.priceMicros,
   gpuSeconds: meta.gpuSeconds,
   post: [],
   posters: posters.map(place).sort((a, b) => b.width - a.width),
