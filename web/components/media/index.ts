@@ -15,5 +15,6 @@ export { NoiseReveal } from "./NoiseReveal";
 export { Parallax } from "./Parallax";
 export { PauseMotion } from "./PauseMotion";
 export { Poster } from "./Poster";
-export { Resolve } from "./Resolve";
+export { Resolve, ResolveReceipt } from "./Resolve";
+export { ResolveReel } from "./ResolveReel";
 export { ScrollStory, useChapterProgress, type Chapter } from "./ScrollStory";
