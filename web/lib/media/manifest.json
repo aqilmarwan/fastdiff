@@ -7602,56 +7602,56 @@
     ],
     "posters": [
       {
-        "path": "/m/A1-wide/3d84249b/poster-2880.avif",
+        "path": "/m/A1-wide/bec016db/poster-2880.avif",
         "format": "avif",
         "width": 2880,
         "height": 1200,
         "bytes": 33368
       },
       {
-        "path": "/m/A1-wide/3d84249b/poster-2880.webp",
+        "path": "/m/A1-wide/bec016db/poster-2880.webp",
         "format": "webp",
         "width": 2880,
         "height": 1200,
         "bytes": 59602
       },
       {
-        "path": "/m/A1-wide/3d84249b/poster-1920.avif",
+        "path": "/m/A1-wide/bec016db/poster-1920.avif",
         "format": "avif",
         "width": 1920,
         "height": 800,
         "bytes": 20364
       },
       {
-        "path": "/m/A1-wide/3d84249b/poster-1920.webp",
+        "path": "/m/A1-wide/bec016db/poster-1920.webp",
         "format": "webp",
         "width": 1920,
         "height": 800,
         "bytes": 32580
       },
       {
-        "path": "/m/A1-wide/3d84249b/poster-1080.avif",
+        "path": "/m/A1-wide/bec016db/poster-1080.avif",
         "format": "avif",
         "width": 1080,
         "height": 450,
         "bytes": 9330
       },
       {
-        "path": "/m/A1-wide/3d84249b/poster-1080.webp",
+        "path": "/m/A1-wide/bec016db/poster-1080.webp",
         "format": "webp",
         "width": 1080,
         "height": 450,
         "bytes": 13968
       },
       {
-        "path": "/m/A1-wide/3d84249b/poster-640.avif",
+        "path": "/m/A1-wide/bec016db/poster-640.avif",
         "format": "avif",
         "width": 640,
         "height": 267,
         "bytes": 4418
       },
       {
-        "path": "/m/A1-wide/3d84249b/poster-640.webp",
+        "path": "/m/A1-wide/bec016db/poster-640.webp",
         "format": "webp",
         "width": 640,
         "height": 267,
@@ -7659,7 +7659,7 @@
       }
     ],
     "depthMap": {
-      "path": "/m/A1-wide/3d84249b/depth.png",
+      "path": "/m/A1-wide/bec016db/depth.png",
       "format": "png",
       "width": 768,
       "height": 320,
@@ -7668,41 +7668,41 @@
     "swatch": "#465c7f",
     "videos": [
       {
-        "path": "/m/A1-wide/3d84249b/960.av1.mp4",
+        "path": "/m/A1-wide/bec016db/960.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 960,
         "height": 400,
-        "bytes": 382930
+        "bytes": 258233
       },
       {
-        "path": "/m/A1-wide/3d84249b/960.h264.mp4",
+        "path": "/m/A1-wide/bec016db/960.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 960,
         "height": 400,
-        "bytes": 352072
+        "bytes": 412384
       },
       {
-        "path": "/m/A1-wide/3d84249b/1536.av1.mp4",
+        "path": "/m/A1-wide/bec016db/1536.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 1536,
         "height": 640,
-        "bytes": 644765
+        "bytes": 584430
       },
       {
-        "path": "/m/A1-wide/3d84249b/1536.h264.mp4",
+        "path": "/m/A1-wide/bec016db/1536.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 1536,
         "height": 640,
-        "bytes": 719332
+        "bytes": 1085879
       }
     ],
     "filmstrip": [
       {
-        "path": "/m/A1-wide/3d84249b/step-00.webp",
+        "path": "/m/A1-wide/bec016db/step-00.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7710,7 +7710,7 @@
         "step": 0
       },
       {
-        "path": "/m/A1-wide/3d84249b/step-05.webp",
+        "path": "/m/A1-wide/bec016db/step-05.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7718,7 +7718,7 @@
         "step": 5
       },
       {
-        "path": "/m/A1-wide/3d84249b/step-10.webp",
+        "path": "/m/A1-wide/bec016db/step-10.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7726,7 +7726,7 @@
         "step": 10
       },
       {
-        "path": "/m/A1-wide/3d84249b/step-15.webp",
+        "path": "/m/A1-wide/bec016db/step-15.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7734,7 +7734,7 @@
         "step": 15
       },
       {
-        "path": "/m/A1-wide/3d84249b/step-20.webp",
+        "path": "/m/A1-wide/bec016db/step-20.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7742,7 +7742,7 @@
         "step": 20
       },
       {
-        "path": "/m/A1-wide/3d84249b/step-25.webp",
+        "path": "/m/A1-wide/bec016db/step-25.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7750,7 +7750,7 @@
         "step": 25
       },
       {
-        "path": "/m/A1-wide/3d84249b/step-30.webp",
+        "path": "/m/A1-wide/bec016db/step-30.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7758,7 +7758,7 @@
         "step": 30
       }
     ],
-    "createdAt": "2026-10-17"
+    "createdAt": "2026-10-18"
   },
   {
     "id": "A3-wide",
@@ -7798,56 +7798,56 @@
     ],
     "posters": [
       {
-        "path": "/m/A3-wide/1baa7ae8/poster-2880.avif",
+        "path": "/m/A3-wide/d6968916/poster-2880.avif",
         "format": "avif",
         "width": 2880,
         "height": 1200,
         "bytes": 133129
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/poster-2880.webp",
+        "path": "/m/A3-wide/d6968916/poster-2880.webp",
         "format": "webp",
         "width": 2880,
         "height": 1200,
         "bytes": 192992
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/poster-1920.avif",
+        "path": "/m/A3-wide/d6968916/poster-1920.avif",
         "format": "avif",
         "width": 1920,
         "height": 800,
         "bytes": 83334
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/poster-1920.webp",
+        "path": "/m/A3-wide/d6968916/poster-1920.webp",
         "format": "webp",
         "width": 1920,
         "height": 800,
         "bytes": 112302
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/poster-1080.avif",
+        "path": "/m/A3-wide/d6968916/poster-1080.avif",
         "format": "avif",
         "width": 1080,
         "height": 450,
         "bytes": 39510
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/poster-1080.webp",
+        "path": "/m/A3-wide/d6968916/poster-1080.webp",
         "format": "webp",
         "width": 1080,
         "height": 450,
         "bytes": 49940
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/poster-640.avif",
+        "path": "/m/A3-wide/d6968916/poster-640.avif",
         "format": "avif",
         "width": 640,
         "height": 267,
         "bytes": 18380
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/poster-640.webp",
+        "path": "/m/A3-wide/d6968916/poster-640.webp",
         "format": "webp",
         "width": 640,
         "height": 267,
@@ -7855,7 +7855,7 @@
       }
     ],
     "depthMap": {
-      "path": "/m/A3-wide/1baa7ae8/depth.png",
+      "path": "/m/A3-wide/d6968916/depth.png",
       "format": "png",
       "width": 768,
       "height": 320,
@@ -7864,41 +7864,41 @@
     "swatch": "#3a4f74",
     "videos": [
       {
-        "path": "/m/A3-wide/1baa7ae8/960.av1.mp4",
+        "path": "/m/A3-wide/d6968916/960.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 960,
         "height": 400,
-        "bytes": 473728
+        "bytes": 561436
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/960.h264.mp4",
+        "path": "/m/A3-wide/d6968916/960.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 960,
         "height": 400,
-        "bytes": 464691
+        "bytes": 660671
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/1536.av1.mp4",
+        "path": "/m/A3-wide/d6968916/1536.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 1536,
         "height": 640,
-        "bytes": 846496
+        "bytes": 1415859
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/1536.h264.mp4",
+        "path": "/m/A3-wide/d6968916/1536.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 1536,
         "height": 640,
-        "bytes": 978043
+        "bytes": 1836376
       }
     ],
     "filmstrip": [
       {
-        "path": "/m/A3-wide/1baa7ae8/step-00.webp",
+        "path": "/m/A3-wide/d6968916/step-00.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7906,7 +7906,7 @@
         "step": 0
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/step-05.webp",
+        "path": "/m/A3-wide/d6968916/step-05.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7914,7 +7914,7 @@
         "step": 5
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/step-10.webp",
+        "path": "/m/A3-wide/d6968916/step-10.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7922,7 +7922,7 @@
         "step": 10
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/step-15.webp",
+        "path": "/m/A3-wide/d6968916/step-15.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7930,7 +7930,7 @@
         "step": 15
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/step-20.webp",
+        "path": "/m/A3-wide/d6968916/step-20.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7938,7 +7938,7 @@
         "step": 20
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/step-25.webp",
+        "path": "/m/A3-wide/d6968916/step-25.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7946,7 +7946,7 @@
         "step": 25
       },
       {
-        "path": "/m/A3-wide/1baa7ae8/step-30.webp",
+        "path": "/m/A3-wide/d6968916/step-30.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -7954,7 +7954,7 @@
         "step": 30
       }
     ],
-    "createdAt": "2026-10-17"
+    "createdAt": "2026-10-18"
   },
   {
     "id": "A4-wide",
@@ -7994,56 +7994,56 @@
     ],
     "posters": [
       {
-        "path": "/m/A4-wide/ec8aa6d5/poster-2880.avif",
+        "path": "/m/A4-wide/65dfe16a/poster-2880.avif",
         "format": "avif",
         "width": 2880,
         "height": 1200,
         "bytes": 35055
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/poster-2880.webp",
+        "path": "/m/A4-wide/65dfe16a/poster-2880.webp",
         "format": "webp",
         "width": 2880,
         "height": 1200,
         "bytes": 65432
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/poster-1920.avif",
+        "path": "/m/A4-wide/65dfe16a/poster-1920.avif",
         "format": "avif",
         "width": 1920,
         "height": 800,
         "bytes": 19093
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/poster-1920.webp",
+        "path": "/m/A4-wide/65dfe16a/poster-1920.webp",
         "format": "webp",
         "width": 1920,
         "height": 800,
         "bytes": 33960
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/poster-1080.avif",
+        "path": "/m/A4-wide/65dfe16a/poster-1080.avif",
         "format": "avif",
         "width": 1080,
         "height": 450,
         "bytes": 8337
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/poster-1080.webp",
+        "path": "/m/A4-wide/65dfe16a/poster-1080.webp",
         "format": "webp",
         "width": 1080,
         "height": 450,
         "bytes": 13002
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/poster-640.avif",
+        "path": "/m/A4-wide/65dfe16a/poster-640.avif",
         "format": "avif",
         "width": 640,
         "height": 267,
         "bytes": 4043
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/poster-640.webp",
+        "path": "/m/A4-wide/65dfe16a/poster-640.webp",
         "format": "webp",
         "width": 640,
         "height": 267,
@@ -8051,7 +8051,7 @@
       }
     ],
     "depthMap": {
-      "path": "/m/A4-wide/ec8aa6d5/depth.png",
+      "path": "/m/A4-wide/65dfe16a/depth.png",
       "format": "png",
       "width": 768,
       "height": 320,
@@ -8060,41 +8060,41 @@
     "swatch": "#386b68",
     "videos": [
       {
-        "path": "/m/A4-wide/ec8aa6d5/960.av1.mp4",
+        "path": "/m/A4-wide/65dfe16a/960.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 960,
         "height": 400,
-        "bytes": 380266
+        "bytes": 324916
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/960.h264.mp4",
+        "path": "/m/A4-wide/65dfe16a/960.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 960,
         "height": 400,
-        "bytes": 339574
+        "bytes": 451448
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/1536.av1.mp4",
+        "path": "/m/A4-wide/65dfe16a/1536.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 1536,
         "height": 640,
-        "bytes": 659430
+        "bytes": 729798
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/1536.h264.mp4",
+        "path": "/m/A4-wide/65dfe16a/1536.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 1536,
         "height": 640,
-        "bytes": 723725
+        "bytes": 1178018
       }
     ],
     "filmstrip": [
       {
-        "path": "/m/A4-wide/ec8aa6d5/step-00.webp",
+        "path": "/m/A4-wide/65dfe16a/step-00.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8102,7 +8102,7 @@
         "step": 0
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/step-05.webp",
+        "path": "/m/A4-wide/65dfe16a/step-05.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8110,7 +8110,7 @@
         "step": 5
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/step-10.webp",
+        "path": "/m/A4-wide/65dfe16a/step-10.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8118,7 +8118,7 @@
         "step": 10
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/step-15.webp",
+        "path": "/m/A4-wide/65dfe16a/step-15.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8126,7 +8126,7 @@
         "step": 15
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/step-20.webp",
+        "path": "/m/A4-wide/65dfe16a/step-20.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8134,7 +8134,7 @@
         "step": 20
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/step-25.webp",
+        "path": "/m/A4-wide/65dfe16a/step-25.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8142,7 +8142,7 @@
         "step": 25
       },
       {
-        "path": "/m/A4-wide/ec8aa6d5/step-30.webp",
+        "path": "/m/A4-wide/65dfe16a/step-30.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8150,7 +8150,7 @@
         "step": 30
       }
     ],
-    "createdAt": "2026-10-17"
+    "createdAt": "2026-10-18"
   },
   {
     "id": "A5-wide",
@@ -8190,56 +8190,56 @@
     ],
     "posters": [
       {
-        "path": "/m/A5-wide/2261c691/poster-2880.avif",
+        "path": "/m/A5-wide/0269b918/poster-2880.avif",
         "format": "avif",
         "width": 2880,
         "height": 1200,
         "bytes": 35687
       },
       {
-        "path": "/m/A5-wide/2261c691/poster-2880.webp",
+        "path": "/m/A5-wide/0269b918/poster-2880.webp",
         "format": "webp",
         "width": 2880,
         "height": 1200,
         "bytes": 64898
       },
       {
-        "path": "/m/A5-wide/2261c691/poster-1920.avif",
+        "path": "/m/A5-wide/0269b918/poster-1920.avif",
         "format": "avif",
         "width": 1920,
         "height": 800,
         "bytes": 24569
       },
       {
-        "path": "/m/A5-wide/2261c691/poster-1920.webp",
+        "path": "/m/A5-wide/0269b918/poster-1920.webp",
         "format": "webp",
         "width": 1920,
         "height": 800,
         "bytes": 41002
       },
       {
-        "path": "/m/A5-wide/2261c691/poster-1080.avif",
+        "path": "/m/A5-wide/0269b918/poster-1080.avif",
         "format": "avif",
         "width": 1080,
         "height": 450,
         "bytes": 14198
       },
       {
-        "path": "/m/A5-wide/2261c691/poster-1080.webp",
+        "path": "/m/A5-wide/0269b918/poster-1080.webp",
         "format": "webp",
         "width": 1080,
         "height": 450,
         "bytes": 21164
       },
       {
-        "path": "/m/A5-wide/2261c691/poster-640.avif",
+        "path": "/m/A5-wide/0269b918/poster-640.avif",
         "format": "avif",
         "width": 640,
         "height": 267,
         "bytes": 8621
       },
       {
-        "path": "/m/A5-wide/2261c691/poster-640.webp",
+        "path": "/m/A5-wide/0269b918/poster-640.webp",
         "format": "webp",
         "width": 640,
         "height": 267,
@@ -8247,7 +8247,7 @@
       }
     ],
     "depthMap": {
-      "path": "/m/A5-wide/2261c691/depth.png",
+      "path": "/m/A5-wide/0269b918/depth.png",
       "format": "png",
       "width": 768,
       "height": 320,
@@ -8256,41 +8256,41 @@
     "swatch": "#463a28",
     "videos": [
       {
-        "path": "/m/A5-wide/2261c691/960.av1.mp4",
+        "path": "/m/A5-wide/0269b918/960.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 960,
         "height": 400,
-        "bytes": 386182
+        "bytes": 354948
       },
       {
-        "path": "/m/A5-wide/2261c691/960.h264.mp4",
+        "path": "/m/A5-wide/0269b918/960.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 960,
         "height": 400,
-        "bytes": 402871
+        "bytes": 423140
       },
       {
-        "path": "/m/A5-wide/2261c691/1536.av1.mp4",
+        "path": "/m/A5-wide/0269b918/1536.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 1536,
         "height": 640,
-        "bytes": 629015
+        "bytes": 676680
       },
       {
-        "path": "/m/A5-wide/2261c691/1536.h264.mp4",
+        "path": "/m/A5-wide/0269b918/1536.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 1536,
         "height": 640,
-        "bytes": 804936
+        "bytes": 909076
       }
     ],
     "filmstrip": [
       {
-        "path": "/m/A5-wide/2261c691/step-00.webp",
+        "path": "/m/A5-wide/0269b918/step-00.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8298,7 +8298,7 @@
         "step": 0
       },
       {
-        "path": "/m/A5-wide/2261c691/step-05.webp",
+        "path": "/m/A5-wide/0269b918/step-05.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8306,7 +8306,7 @@
         "step": 5
       },
       {
-        "path": "/m/A5-wide/2261c691/step-10.webp",
+        "path": "/m/A5-wide/0269b918/step-10.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8314,7 +8314,7 @@
         "step": 10
       },
       {
-        "path": "/m/A5-wide/2261c691/step-15.webp",
+        "path": "/m/A5-wide/0269b918/step-15.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8322,7 +8322,7 @@
         "step": 15
       },
       {
-        "path": "/m/A5-wide/2261c691/step-20.webp",
+        "path": "/m/A5-wide/0269b918/step-20.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8330,7 +8330,7 @@
         "step": 20
       },
       {
-        "path": "/m/A5-wide/2261c691/step-25.webp",
+        "path": "/m/A5-wide/0269b918/step-25.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8338,7 +8338,7 @@
         "step": 25
       },
       {
-        "path": "/m/A5-wide/2261c691/step-30.webp",
+        "path": "/m/A5-wide/0269b918/step-30.webp",
         "format": "webp",
         "width": 384,
         "height": 160,
@@ -8346,7 +8346,7 @@
         "step": 30
       }
     ],
-    "createdAt": "2026-10-17"
+    "createdAt": "2026-10-18"
   },
   {
     "id": "A1-vert",
@@ -8380,28 +8380,28 @@
     "post": [],
     "posters": [
       {
-        "path": "/m/A1-vert/2a30cffd/poster-768.avif",
+        "path": "/m/A1-vert/2c06c71d/poster-768.avif",
         "format": "avif",
         "width": 768,
         "height": 1344,
         "bytes": 20360
       },
       {
-        "path": "/m/A1-vert/2a30cffd/poster-768.webp",
+        "path": "/m/A1-vert/2c06c71d/poster-768.webp",
         "format": "webp",
         "width": 768,
         "height": 1344,
         "bytes": 35532
       },
       {
-        "path": "/m/A1-vert/2a30cffd/poster-640.avif",
+        "path": "/m/A1-vert/2c06c71d/poster-640.avif",
         "format": "avif",
         "width": 640,
         "height": 1120,
         "bytes": 14319
       },
       {
-        "path": "/m/A1-vert/2a30cffd/poster-640.webp",
+        "path": "/m/A1-vert/2c06c71d/poster-640.webp",
         "format": "webp",
         "width": 640,
         "height": 1120,
@@ -8409,7 +8409,7 @@
       }
     ],
     "depthMap": {
-      "path": "/m/A1-vert/2a30cffd/depth.png",
+      "path": "/m/A1-vert/2c06c71d/depth.png",
       "format": "png",
       "width": 384,
       "height": 672,
@@ -8418,41 +8418,41 @@
     "swatch": "#145b94",
     "videos": [
       {
-        "path": "/m/A1-vert/2a30cffd/540.av1.mp4",
+        "path": "/m/A1-vert/2c06c71d/540.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 540,
         "height": 946,
-        "bytes": 470694
+        "bytes": 338511
       },
       {
-        "path": "/m/A1-vert/2a30cffd/540.h264.mp4",
+        "path": "/m/A1-vert/2c06c71d/540.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 540,
         "height": 946,
-        "bytes": 483753
+        "bytes": 542247
       },
       {
-        "path": "/m/A1-vert/2a30cffd/720.av1.mp4",
+        "path": "/m/A1-vert/2c06c71d/720.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 720,
         "height": 1260,
-        "bytes": 634907
+        "bytes": 563217
       },
       {
-        "path": "/m/A1-vert/2a30cffd/720.h264.mp4",
+        "path": "/m/A1-vert/2c06c71d/720.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 720,
         "height": 1260,
-        "bytes": 749124
+        "bytes": 748626
       }
     ],
     "filmstrip": [
       {
-        "path": "/m/A1-vert/2a30cffd/step-00.webp",
+        "path": "/m/A1-vert/2c06c71d/step-00.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8460,7 +8460,7 @@
         "step": 0
       },
       {
-        "path": "/m/A1-vert/2a30cffd/step-05.webp",
+        "path": "/m/A1-vert/2c06c71d/step-05.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8468,7 +8468,7 @@
         "step": 5
       },
       {
-        "path": "/m/A1-vert/2a30cffd/step-10.webp",
+        "path": "/m/A1-vert/2c06c71d/step-10.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8476,7 +8476,7 @@
         "step": 10
       },
       {
-        "path": "/m/A1-vert/2a30cffd/step-15.webp",
+        "path": "/m/A1-vert/2c06c71d/step-15.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8484,7 +8484,7 @@
         "step": 15
       },
       {
-        "path": "/m/A1-vert/2a30cffd/step-20.webp",
+        "path": "/m/A1-vert/2c06c71d/step-20.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8492,7 +8492,7 @@
         "step": 20
       },
       {
-        "path": "/m/A1-vert/2a30cffd/step-25.webp",
+        "path": "/m/A1-vert/2c06c71d/step-25.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8500,7 +8500,7 @@
         "step": 25
       },
       {
-        "path": "/m/A1-vert/2a30cffd/step-30.webp",
+        "path": "/m/A1-vert/2c06c71d/step-30.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8508,7 +8508,7 @@
         "step": 30
       }
     ],
-    "createdAt": "2026-10-17"
+    "createdAt": "2026-10-18"
   },
   {
     "id": "A3-vert",
@@ -8542,28 +8542,28 @@
     "post": [],
     "posters": [
       {
-        "path": "/m/A3-vert/72104a9a/poster-768.avif",
+        "path": "/m/A3-vert/eb043b01/poster-768.avif",
         "format": "avif",
         "width": 768,
         "height": 1344,
         "bytes": 75822
       },
       {
-        "path": "/m/A3-vert/72104a9a/poster-768.webp",
+        "path": "/m/A3-vert/eb043b01/poster-768.webp",
         "format": "webp",
         "width": 768,
         "height": 1344,
         "bytes": 93892
       },
       {
-        "path": "/m/A3-vert/72104a9a/poster-640.avif",
+        "path": "/m/A3-vert/eb043b01/poster-640.avif",
         "format": "avif",
         "width": 640,
         "height": 1120,
         "bytes": 42253
       },
       {
-        "path": "/m/A3-vert/72104a9a/poster-640.webp",
+        "path": "/m/A3-vert/eb043b01/poster-640.webp",
         "format": "webp",
         "width": 640,
         "height": 1120,
@@ -8571,7 +8571,7 @@
       }
     ],
     "depthMap": {
-      "path": "/m/A3-vert/72104a9a/depth.png",
+      "path": "/m/A3-vert/eb043b01/depth.png",
       "format": "png",
       "width": 384,
       "height": 672,
@@ -8580,41 +8580,41 @@
     "swatch": "#1e4487",
     "videos": [
       {
-        "path": "/m/A3-vert/72104a9a/540.av1.mp4",
+        "path": "/m/A3-vert/eb043b01/540.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 540,
         "height": 946,
-        "bytes": 615277
+        "bytes": 745461
       },
       {
-        "path": "/m/A3-vert/72104a9a/540.h264.mp4",
+        "path": "/m/A3-vert/eb043b01/540.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 540,
         "height": 946,
-        "bytes": 635848
+        "bytes": 913141
       },
       {
-        "path": "/m/A3-vert/72104a9a/720.av1.mp4",
+        "path": "/m/A3-vert/eb043b01/720.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 720,
         "height": 1260,
-        "bytes": 840007
+        "bytes": 897214
       },
       {
-        "path": "/m/A3-vert/72104a9a/720.h264.mp4",
+        "path": "/m/A3-vert/eb043b01/720.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 720,
         "height": 1260,
-        "bytes": 873413
+        "bytes": 754504
       }
     ],
     "filmstrip": [
       {
-        "path": "/m/A3-vert/72104a9a/step-00.webp",
+        "path": "/m/A3-vert/eb043b01/step-00.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8622,7 +8622,7 @@
         "step": 0
       },
       {
-        "path": "/m/A3-vert/72104a9a/step-05.webp",
+        "path": "/m/A3-vert/eb043b01/step-05.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8630,7 +8630,7 @@
         "step": 5
       },
       {
-        "path": "/m/A3-vert/72104a9a/step-10.webp",
+        "path": "/m/A3-vert/eb043b01/step-10.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8638,7 +8638,7 @@
         "step": 10
       },
       {
-        "path": "/m/A3-vert/72104a9a/step-15.webp",
+        "path": "/m/A3-vert/eb043b01/step-15.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8646,7 +8646,7 @@
         "step": 15
       },
       {
-        "path": "/m/A3-vert/72104a9a/step-20.webp",
+        "path": "/m/A3-vert/eb043b01/step-20.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8654,7 +8654,7 @@
         "step": 20
       },
       {
-        "path": "/m/A3-vert/72104a9a/step-25.webp",
+        "path": "/m/A3-vert/eb043b01/step-25.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8662,7 +8662,7 @@
         "step": 25
       },
       {
-        "path": "/m/A3-vert/72104a9a/step-30.webp",
+        "path": "/m/A3-vert/eb043b01/step-30.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8670,7 +8670,7 @@
         "step": 30
       }
     ],
-    "createdAt": "2026-10-17"
+    "createdAt": "2026-10-18"
   },
   {
     "id": "A4-vert",
@@ -8704,28 +8704,28 @@
     "post": [],
     "posters": [
       {
-        "path": "/m/A4-vert/bf95a2fb/poster-768.avif",
+        "path": "/m/A4-vert/621b0877/poster-768.avif",
         "format": "avif",
         "width": 768,
         "height": 1344,
         "bytes": 21913
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/poster-768.webp",
+        "path": "/m/A4-vert/621b0877/poster-768.webp",
         "format": "webp",
         "width": 768,
         "height": 1344,
         "bytes": 40040
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/poster-640.avif",
+        "path": "/m/A4-vert/621b0877/poster-640.avif",
         "format": "avif",
         "width": 640,
         "height": 1120,
         "bytes": 14194
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/poster-640.webp",
+        "path": "/m/A4-vert/621b0877/poster-640.webp",
         "format": "webp",
         "width": 640,
         "height": 1120,
@@ -8733,7 +8733,7 @@
       }
     ],
     "depthMap": {
-      "path": "/m/A4-vert/bf95a2fb/depth.png",
+      "path": "/m/A4-vert/621b0877/depth.png",
       "format": "png",
       "width": 384,
       "height": 672,
@@ -8742,41 +8742,41 @@
     "swatch": "#356b7a",
     "videos": [
       {
-        "path": "/m/A4-vert/bf95a2fb/540.av1.mp4",
+        "path": "/m/A4-vert/621b0877/540.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 540,
         "height": 946,
-        "bytes": 483878
+        "bytes": 455346
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/540.h264.mp4",
+        "path": "/m/A4-vert/621b0877/540.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 540,
         "height": 946,
-        "bytes": 456675
+        "bytes": 621815
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/720.av1.mp4",
+        "path": "/m/A4-vert/621b0877/720.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 720,
         "height": 1260,
-        "bytes": 654177
+        "bytes": 765037
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/720.h264.mp4",
+        "path": "/m/A4-vert/621b0877/720.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 720,
         "height": 1260,
-        "bytes": 703442
+        "bytes": 855481
       }
     ],
     "filmstrip": [
       {
-        "path": "/m/A4-vert/bf95a2fb/step-00.webp",
+        "path": "/m/A4-vert/621b0877/step-00.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8784,7 +8784,7 @@
         "step": 0
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/step-05.webp",
+        "path": "/m/A4-vert/621b0877/step-05.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8792,7 +8792,7 @@
         "step": 5
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/step-10.webp",
+        "path": "/m/A4-vert/621b0877/step-10.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8800,7 +8800,7 @@
         "step": 10
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/step-15.webp",
+        "path": "/m/A4-vert/621b0877/step-15.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8808,7 +8808,7 @@
         "step": 15
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/step-20.webp",
+        "path": "/m/A4-vert/621b0877/step-20.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8816,7 +8816,7 @@
         "step": 20
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/step-25.webp",
+        "path": "/m/A4-vert/621b0877/step-25.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8824,7 +8824,7 @@
         "step": 25
       },
       {
-        "path": "/m/A4-vert/bf95a2fb/step-30.webp",
+        "path": "/m/A4-vert/621b0877/step-30.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8832,7 +8832,7 @@
         "step": 30
       }
     ],
-    "createdAt": "2026-10-17"
+    "createdAt": "2026-10-18"
   },
   {
     "id": "A5-vert",
@@ -8866,28 +8866,28 @@
     "post": [],
     "posters": [
       {
-        "path": "/m/A5-vert/f87842a0/poster-768.avif",
+        "path": "/m/A5-vert/3f1a9d7a/poster-768.avif",
         "format": "avif",
         "width": 768,
         "height": 1344,
         "bytes": 25591
       },
       {
-        "path": "/m/A5-vert/f87842a0/poster-768.webp",
+        "path": "/m/A5-vert/3f1a9d7a/poster-768.webp",
         "format": "webp",
         "width": 768,
         "height": 1344,
         "bytes": 37534
       },
       {
-        "path": "/m/A5-vert/f87842a0/poster-640.avif",
+        "path": "/m/A5-vert/3f1a9d7a/poster-640.avif",
         "format": "avif",
         "width": 640,
         "height": 1120,
         "bytes": 19398
       },
       {
-        "path": "/m/A5-vert/f87842a0/poster-640.webp",
+        "path": "/m/A5-vert/3f1a9d7a/poster-640.webp",
         "format": "webp",
         "width": 640,
         "height": 1120,
@@ -8895,7 +8895,7 @@
       }
     ],
     "depthMap": {
-      "path": "/m/A5-vert/f87842a0/depth.png",
+      "path": "/m/A5-vert/3f1a9d7a/depth.png",
       "format": "png",
       "width": 384,
       "height": 672,
@@ -8904,41 +8904,41 @@
     "swatch": "#4d6576",
     "videos": [
       {
-        "path": "/m/A5-vert/f87842a0/540.av1.mp4",
+        "path": "/m/A5-vert/3f1a9d7a/540.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 540,
         "height": 946,
-        "bytes": 469919
+        "bytes": 390484
       },
       {
-        "path": "/m/A5-vert/f87842a0/540.h264.mp4",
+        "path": "/m/A5-vert/3f1a9d7a/540.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 540,
         "height": 946,
-        "bytes": 504474
+        "bytes": 534759
       },
       {
-        "path": "/m/A5-vert/f87842a0/720.av1.mp4",
+        "path": "/m/A5-vert/3f1a9d7a/720.av1.mp4",
         "format": "mp4",
         "codec": "av1",
         "width": 720,
         "height": 1260,
-        "bytes": 623030
+        "bytes": 618925
       },
       {
-        "path": "/m/A5-vert/f87842a0/720.h264.mp4",
+        "path": "/m/A5-vert/3f1a9d7a/720.h264.mp4",
         "format": "mp4",
         "codec": "h264",
         "width": 720,
         "height": 1260,
-        "bytes": 766250
+        "bytes": 837203
       }
     ],
     "filmstrip": [
       {
-        "path": "/m/A5-vert/f87842a0/step-00.webp",
+        "path": "/m/A5-vert/3f1a9d7a/step-00.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8946,7 +8946,7 @@
         "step": 0
       },
       {
-        "path": "/m/A5-vert/f87842a0/step-05.webp",
+        "path": "/m/A5-vert/3f1a9d7a/step-05.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8954,7 +8954,7 @@
         "step": 5
       },
       {
-        "path": "/m/A5-vert/f87842a0/step-10.webp",
+        "path": "/m/A5-vert/3f1a9d7a/step-10.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8962,7 +8962,7 @@
         "step": 10
       },
       {
-        "path": "/m/A5-vert/f87842a0/step-15.webp",
+        "path": "/m/A5-vert/3f1a9d7a/step-15.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8970,7 +8970,7 @@
         "step": 15
       },
       {
-        "path": "/m/A5-vert/f87842a0/step-20.webp",
+        "path": "/m/A5-vert/3f1a9d7a/step-20.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8978,7 +8978,7 @@
         "step": 20
       },
       {
-        "path": "/m/A5-vert/f87842a0/step-25.webp",
+        "path": "/m/A5-vert/3f1a9d7a/step-25.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8986,7 +8986,7 @@
         "step": 25
       },
       {
-        "path": "/m/A5-vert/f87842a0/step-30.webp",
+        "path": "/m/A5-vert/3f1a9d7a/step-30.webp",
         "format": "webp",
         "width": 384,
         "height": 672,
@@ -8994,7 +8994,7 @@
         "step": 30
       }
     ],
-    "createdAt": "2026-10-17"
+    "createdAt": "2026-10-18"
   },
   {
     "id": "studio-c1",
