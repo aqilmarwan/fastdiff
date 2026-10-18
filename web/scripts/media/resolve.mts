@@ -24,6 +24,7 @@ import sharp from "sharp";
 
 import { UPSCALE_PRICE_MICROS, modeById, type ModeId } from "../../lib/pricing/config";
 import type { MediaItem, PostStep, Rendition } from "../../lib/media/types";
+import { budgetFor } from "../../lib/media/budget";
 import { depthRendition, encodePosters, placer, swatchOf } from "./encode.mjs";
 
 const WEB = join(import.meta.dirname, "..", "..");
@@ -35,6 +36,8 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     look: { type: "string", default: "noise" },
+    /** The look the scroll story's filmstrip is cut from; defaults to the clip's. */
+    "filmstrip-look": { type: "string" },
     /** Record it under another id (e.g. one per look); defaults to the capture id. */
     as: { type: "string" },
     category: { type: "string", default: "lab" },
@@ -50,7 +53,7 @@ const { positionals, values } = parseArgs({
   },
 });
 const capture = positionals[0];
-if (!capture) throw new Error("usage: resolve.mts <id> [--look noise|forming] [--category ...] [--manifest ...]");
+if (!capture) throw new Error("usage: resolve.mts <id> [--look noise|forming] [--filmstrip-look noise|forming] [--category ...] [--manifest ...]");
 
 type Meta = {
   prompt: string;
@@ -65,6 +68,9 @@ type Meta = {
   denoiseMs: number;
   vaeMs: number;
 };
+const aspectOf = ({ width, height }: { width: number; height: number }) =>
+  width === height ? "1:1" : width > height ? (width / height > 2 ? "21:9" : "16:9") : "9:16";
+
 const work = join(WEB, values.work!, capture);
 const id = values.as ?? capture;
 const meta = JSON.parse(readFileSync(join(work, "meta.json"), "utf8")) as Meta;
@@ -120,11 +126,12 @@ const widths = values.widths!.split(",").map(Number);
 // final frame still measures 42 dB PSNR against the source (2026-10-16). At 46
 // the AV1 file came out larger than H.264 at 28, so the browsers that prefer it
 // paid more; 54 is smaller than H.264 and keeps the final frame at 42.7 dB
-// (A1-wide, 2026-10-17). The "forming" look is all smooth image and keeps a
-// conservative CRF.
-const CRF = { noise: { av1: "54", h264: "28" }, forming: { av1: "34", h264: "23" } }[values.look as "noise" | "forming"];
-const av1Crf = values.crf ?? CRF.av1;
-const h264Crf = values["crf-h264"] ?? CRF.h264;
+// (A1-wide, 2026-10-17). The "forming" look is all smooth image: AV1 at 40
+// is indistinguishable from 34 on it and no longer larger than H.264 at 23
+// (the stage, 2026-10-18).
+const CRF = { noise: { av1: 54, h264: 28 }, forming: { av1: 40, h264: 23 } }[values.look as "noise" | "forming"];
+const av1Crf = values.crf ? Number(values.crf) : CRF.av1;
+const h264Crf = values["crf-h264"] ? Number(values["crf-h264"]) : CRF.h264;
 const ffmpeg = (args: string[]) =>
   execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args, ], { stdio: ["ignore", "ignore", "inherit"] });
 
@@ -132,14 +139,25 @@ const videos: Rendition[] = [];
 for (const width of widths) {
   const height = Math.round((width * meta.height) / meta.width / 2) * 2;
   const input = ["-f", "concat", "-safe", "0", "-i", list, "-vf", `fps=${FPS},scale=${width}:${height}:flags=lanczos`, "-an", "-t", clipSeconds.toFixed(3)];
-  const av1 = join(staging, `${width}.av1.mp4`);
-  ffmpeg([...input, "-c:v", "libsvtav1", "-preset", "5", "-crf", av1Crf, "-pix_fmt", "yuv420p", "-g", "240", "-svtav1-params", "log-level=1", "-movflags", "+faststart", av1]);
-  const h264 = join(staging, `${width}.h264.mp4`);
-  ffmpeg([...input, "-c:v", "libx264", "-preset", "slow", "-crf", h264Crf, "-profile:v", "high", "-pix_fmt", "yuv420p", "-movflags", "+faststart", h264]);
-  videos.push(
-    { path: av1, format: "mp4", codec: "av1", width, height, bytes: statSync(av1).size },
-    { path: h264, format: "mp4", codec: "h264", width, height, bytes: statSync(h264).size },
-  );
+  // Each codec starts at its look's CRF and steps up until the file fits its
+  // budget (lib/media/budget.ts), as loops do: how much a clip costs depends on
+  // its picture, and a phone's 900 KB is tighter than a desktop's 2.5 MB. Eight
+  // steps past the start the picture smears, and the run fails rather than ship that.
+  const encode = (codec: "av1" | "h264", start: number): Rendition => {
+    const file = join(staging, `${width}.${codec}.mp4`);
+    for (let crf = start; ; crf += 2) {
+      const args =
+        codec === "av1"
+          ? ["-c:v", "libsvtav1", "-preset", "5", "-crf", String(crf), "-pix_fmt", "yuv420p", "-g", "240", "-svtav1-params", "log-level=1"]
+          : ["-c:v", "libx264", "-preset", "slow", "-crf", String(crf), "-profile:v", "high", "-pix_fmt", "yuv420p"];
+      ffmpeg([...input, ...args, "-movflags", "+faststart", file]);
+      const rendition: Rendition = { path: file, format: "mp4", codec, width, height, bytes: statSync(file).size };
+      const budget = budgetFor({ kind: "resolve", category: values.category!, aspect: aspectOf(meta) } as MediaItem, rendition);
+      if (budget === null || rendition.bytes <= budget) return rendition;
+      if (crf + 2 > start + 8) throw new Error(`${file}: ${rendition.bytes} bytes is over its ${budget}-byte budget even at CRF ${crf}`);
+    }
+  };
+  videos.push(encode("av1", av1Crf), encode("h264", h264Crf));
 }
 
 const posterSource = values.upscaled ?? join(work, "final.png");
@@ -152,12 +170,13 @@ if (values.depth) {
 }
 
 // Filmstrip: seven real steps, noise to image, for the scroll story (8.1, chapter 2).
+const filmstripFrames = join(work, values["filmstrip-look"] ?? values.look!);
 const filmstrip: (Rendition & { step: number })[] = [];
 for (const step of [0, 5, 10, 15, 20, 25, meta.steps]) {
   const file = join(staging, `step-${String(step).padStart(2, "0")}.webp`);
   const width = 384;
   const height = Math.round((width * meta.height) / meta.width);
-  await sharp(join(frames, `f_${String(step).padStart(3, "0")}.jpg`)).resize(width, height).webp({ quality: 74 }).toFile(file);
+  await sharp(join(filmstripFrames, `f_${String(step).padStart(3, "0")}.jpg`)).resize(width, height).webp({ quality: 74 }).toFile(file);
   filmstrip.push({ path: file, format: "webp", width, height, bytes: statSync(file).size, step });
 }
 
@@ -169,7 +188,7 @@ const item: MediaItem = {
   id,
   kind: "resolve",
   category: values.category!,
-  aspect: meta.width === meta.height ? "1:1" : meta.width > meta.height ? (meta.width / meta.height > 2 ? "21:9" : "16:9") : "9:16",
+  aspect: aspectOf(meta),
   width: meta.width,
   height: meta.height,
   model: meta.variantId.includes("schnell") ? "flux-schnell" : "sdxl",
