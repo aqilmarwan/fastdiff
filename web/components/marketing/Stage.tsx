@@ -6,9 +6,10 @@
  *
  * Each stage shot is a Resolve -- a real generation's denoise steps at real
  * speed, its ticker and price accruing, the receipt printing as it lands --
- * and the stage cycles through them, crossfading between shots. 21:9 cuts on
- * wide screens, 9:16 cuts on phones; each shot keeps a calm safe zone where
- * the headline and prompt box sit.
+ * and the stage plays them as one continuous reel (ResolveReel): each finished
+ * image melts into the next one forming, never a cut. 21:9 cuts on wide
+ * screens, 9:16 cuts on phones; each shot keeps a calm safe zone where the
+ * headline and prompt box sit.
  *
  * The prompt box's placeholder types the current shot's real prompt as it
  * resolves -- "this is the prompt, this is what it made, this is what it cost"
@@ -17,13 +18,11 @@
  */
 
 import { ArrowRight } from "lucide-react";
-import { AnimatePresence, m } from "motion/react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
-import { Resolve, useMotionPrefs } from "@/components/media";
+import { ResolveReel, useMotionPrefs } from "@/components/media";
 import { FOCUS_RING } from "@/components/ui";
 import type { MediaItem } from "@/lib/media";
-import { transition } from "@/lib/motion";
 
 export type StageShot = { id: string; wide: MediaItem; tall: MediaItem | null };
 
@@ -62,38 +61,21 @@ export function Stage({ shots, modeLabel, saving, headline, lede, cta, starters 
     };
   }, [prompt, prefs.animate, touched]);
 
-  const next = useCallback(() => setIndex((current) => (current + 1) % shots.length), [shots.length]);
+  const wide = shots.map((each) => each.wide);
+  const tall = shots.map((each) => each.tall ?? each.wide);
   const placeholder = !prefs.animate || touched ? "Describe an image…" : prompt.slice(0, typed) || " ";
 
   return (
     <section aria-label="Make an image" className="relative isolate overflow-hidden border-b border-line bg-ink">
-      {/* The shot: 21:9 from 1024px up, 9:16 below. */}
-      <AnimatePresence mode="sync" initial={false}>
-        <m.div
-          key={shot.id}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={prefs.animate ? transition.stage : transition.still}
-          className="absolute inset-0 -z-10"
-        >
-          <div className="hidden h-full lg:block">
-            <Resolve item={shot.wide} sizes="100vw" modeLabel={modeLabel} saving={saving} onCycleEnd={shots.length > 1 ? next : undefined} stage shownWhen="(min-width: 1024px)" className="size-full" />
-          </div>
-          <div className="h-full lg:hidden">
-            <Resolve
-              item={shot.tall ?? shot.wide}
-              sizes="100vw"
-              modeLabel={modeLabel}
-              saving={saving}
-              onCycleEnd={shots.length > 1 ? next : undefined}
-              stage
-              shownWhen="(max-width: 1023.98px)"
-              className="size-full"
-            />
-          </div>
-        </m.div>
-      </AnimatePresence>
+      {/* The reel: 21:9 from 1024px up, 9:16 below. */}
+      <div className="absolute inset-0 -z-10">
+        <div className="hidden h-full lg:block">
+          <ResolveReel items={wide} sizes="100vw" modeLabel={modeLabel} saving={saving} onShot={setIndex} shownWhen="(min-width: 1024px)" className="size-full" />
+        </div>
+        <div className="h-full lg:hidden">
+          <ResolveReel items={tall} sizes="100vw" modeLabel={modeLabel} saving={saving} onShot={setIndex} shownWhen="(max-width: 1023.98px)" className="size-full" />
+        </div>
+      </div>
 
       {/* Legibility over any shot: the safe zone darkens toward the copy. */}
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-linear-to-b from-ink/80 via-ink/20 to-transparent lg:bg-linear-to-r lg:from-ink/85 lg:via-ink/35" />

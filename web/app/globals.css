@@ -116,6 +116,7 @@
      Defined here so the studio and the marketing demo move the same way. All
      collapse under prefers-reduced-motion (the block at the end of this file). */
   --animate-print: print 700ms var(--ease-editorial) both;
+  --animate-unprint: unprint 240ms var(--ease-exit) both;
   --animate-resolve: resolve 900ms var(--ease-editorial) both;
   --animate-pop: pop 380ms var(--ease-editorial) both;
   --animate-caret: caret 1s steps(1) infinite;
@@ -131,6 +132,15 @@
     to {
       clip-path: inset(0 0 0 0);
       transform: translateY(0);
+    }
+  }
+  /* A receipt clearing for the next one: it fades rather than blinking out. */
+  @keyframes unprint {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
     }
   }
   @keyframes resolve {

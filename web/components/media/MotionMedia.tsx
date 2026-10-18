@@ -50,7 +50,8 @@ const subscribeVisibility = (listener: () => void) => {
   document.addEventListener("visibilitychange", listener);
   return () => document.removeEventListener("visibilitychange", listener);
 };
-const useTabVisible = () =>
+/** Whether the tab is in front: nothing plays in a background tab. */
+export const useTabVisible = () =>
   useSyncExternalStore(subscribeVisibility, () => document.visibilityState === "visible", () => false);
 
 /** The renditions to offer for a rendered width: one size, every codec, AV1 first. */

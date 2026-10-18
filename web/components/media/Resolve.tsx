@@ -19,7 +19,7 @@
  * motion" or Save-Data (17.1).
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { generationMicros, mediaUrl, postMicros, type MediaItem } from "@/lib/media";
 import { formatSeconds, formatUsd } from "@/lib/pricing/format";
@@ -67,10 +67,8 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
   });
 
   const timeline = item.timeline;
-  // The clip is the generation: its ticker and receipt show what that cost. A
-  // post step (Upscale 2x, for the large posters) is its own receipt line.
+  // The clip is the generation: its ticker and receipt show what that cost.
   const usd = microsToUsd(generationMicros(item));
-  const upscaled = item.post.some((step) => step.op === "upscale-2x");
   const playable = Boolean(timeline && item.videos?.length) && prefs.play;
   const playing = playable && inView;
 
@@ -130,7 +128,6 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
   }, [playing, timeline, usd]);
 
   const sources = playing ? pickSources(item.videos ?? [], width, window.devicePixelRatio || 1) : [];
-  const run = timeline?.run ?? item.gpuSeconds;
 
   return (
     <div ref={box} className={`relative overflow-hidden bg-ink ${className}`} style={{ aspectRatio: `${item.width} / ${item.height}` }}>
@@ -143,6 +140,46 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
         </video>
       ) : null}
 
+      <ResolveReceipt
+        item={item}
+        modeLabel={modeLabel}
+        saving={saving}
+        printed={printed}
+        animate={prefs.animate}
+        ticker={ticker}
+        price={price}
+        announce={announce}
+      />
+    </div>
+  );
+}
+
+type ReceiptProps = {
+  /** The generation the receipt is for. */
+  item: MediaItem;
+  modeLabel: string;
+  saving: string | null;
+  /** Whether the receipt has printed; until then it is laid out but invisible. */
+  printed: boolean;
+  animate: boolean;
+  /** Written to directly, frame by frame, by whoever drives the clock. */
+  ticker: RefObject<HTMLSpanElement | null>;
+  price: RefObject<HTMLSpanElement | null>;
+  /** The sentence announced when a cycle lands. */
+  announce: string;
+};
+
+/**
+ * The ticker and the receipt in a Resolve's corner. The ticker shows the
+ * finished time and price until a clock writes to it; a post step (Upscale 2x,
+ * for the large posters) is its own receipt line.
+ */
+export function ResolveReceipt({ item, modeLabel, saving, printed, animate, ticker, price, announce }: ReceiptProps) {
+  const usd = microsToUsd(generationMicros(item));
+  const run = item.timeline?.run ?? item.gpuSeconds;
+  const upscaled = item.post.some((step) => step.op === "upscale-2x");
+  return (
+    <>
       <div className="absolute right-4 bottom-4 flex flex-col items-end gap-2 sm:right-6 sm:bottom-6">
         <p className="flex items-center gap-3 bg-ink/80 px-3 py-1.5 font-mono text-sm tabular-nums text-fg">
           <span ref={ticker}>{formatSeconds(run)}</span>
@@ -151,11 +188,12 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
           </span>
         </p>
         {/* Always laid out, hidden until it prints: the ticker above it never moves
-            (no layout shift), and remounting on print replays the print animation. */}
+            (no layout shift). Unprinting fades it out; each print is a new element,
+            so the print animation replays. */}
         <p
-          key={printed ? "printed" : "waiting"}
+          key={printed ? `printed-${item.id}` : "waiting"}
           aria-hidden={!printed}
-          className={`bg-price px-3 py-2 text-sm text-on-price ${printed ? (prefs.animate ? "animate-print" : "") : "invisible"}`}
+          className={`bg-price px-3 py-2 text-sm text-on-price ${printed ? (animate ? "animate-print" : "") : animate ? "animate-unprint" : "invisible"}`}
         >
           <span className="font-semibold">
             1 {modeLabel} image · {formatUsd(usd)}
@@ -169,6 +207,6 @@ export function Resolve({ item, sizes, modeLabel, saving = null, onCycleEnd, sta
       <p className="sr-only" aria-live="polite">
         {announce}
       </p>
-    </div>
+    </>
   );
 }
