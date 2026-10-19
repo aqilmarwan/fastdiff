@@ -5,10 +5,11 @@
  *   1. who may: signed in, and inside the rollout;
  *   2. what may be sold: the mode, on a real engine only once measured;
  *   3. the day's spend breaker (decision 19);
- *   4. the start image, if any: the caller's own finished image or approved upload;
- *   5. pay and queue in one statement, subject to the plan's clips in flight
+ *   4. the prompt's content check, before anything is charged (lib/moderation);
+ *   5. the start image, if any: the caller's own finished image or approved upload;
+ *   6. pay and queue in one statement, subject to the plan's clips in flight
  *      and, on free credit, today's cap (lib/repo/videos.ts);
- *   6. dispatch, after the response.
+ *   7. dispatch, after the response.
  */
 
 import type { z } from "zod";
@@ -20,6 +21,7 @@ import { db } from "@/lib/db";
 import { uploads, type Generation } from "@/lib/db/schema";
 import { videoModeById } from "@/lib/pricing/video";
 import type { Actor } from "@/lib/repo/actor";
+import { assertPromptAllowed } from "@/lib/moderation";
 import { getGeneration } from "@/lib/repo/generations";
 import { createVideoJob, videoLimits, videoSpendTodayUsd } from "@/lib/repo/videos";
 import { and, eq } from "drizzle-orm";
@@ -48,6 +50,8 @@ export async function createVideo(
     log.warn("video spend breaker tripped", { breakerUsd: dailyBreakerUsd() });
     throw videoPaused();
   }
+
+  await assertPromptAllowed(actor.userId, body.prompt);
 
   let sourceId: string | null = null;
   let uploadId: string | null = null;

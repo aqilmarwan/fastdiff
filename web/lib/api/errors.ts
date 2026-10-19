@@ -11,6 +11,7 @@
 
 export type ErrorCode =
   | "invalid_request"
+  | "content_blocked"
   | "unauthorized"
   | "forbidden"
   | "not_found"
@@ -26,6 +27,8 @@ export type ErrorCode =
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
+  // 422: the request is well formed; what it asks for is not allowed.
+  content_blocked: 422,
   unauthorized: 401,
   forbidden: 403,
   not_found: 404,
@@ -154,4 +157,8 @@ export const videoPaused = (now = new Date()) => {
     headers: { "Retry-After": String(seconds) },
   });
 };
+
+/** A prompt or an image our content checks refused (docs/video-launch-prompt.md, section 10). */
+export const contentBlocked = (reason: string) =>
+  new ApiError("content_blocked", `${reason} See the acceptable use policy.`, { details: { policy: "/acceptable-use" } });
 

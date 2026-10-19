@@ -12,6 +12,7 @@ const LINKS = [
   { href: "/models", label: "Models" },
   { href: "/docs/getting-started", label: "Quickstart" },
   { href: "/docs", label: "API reference" },
+  { href: "/acceptable-use", label: "Acceptable use" },
 ];
 
 /**

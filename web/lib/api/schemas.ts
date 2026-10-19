@@ -96,6 +96,12 @@ export const createVideoBody = z
   })
   .meta({ id: "CreateVideoBody" });
 
+export const beginUploadBody = z
+  .object({
+    contentType: z.enum(["image/jpeg", "image/png", "image/webp"]).meta({ description: "The type you will PUT; the upload URL accepts that type and no other." }),
+  })
+  .meta({ id: "BeginUploadBody" });
+
 export const listVideosQuery = z
   .object({
     limit: z.coerce.number().int().min(1).max(100).default(20),
