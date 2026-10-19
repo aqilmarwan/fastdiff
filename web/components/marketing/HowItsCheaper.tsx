@@ -40,26 +40,39 @@ const FALLBACK = motionValue(1);
 function Filmstrip({ item }: { item: MediaItem }) {
   const progress = useChapterProgress();
   const frames = item.filmstrip ?? [];
-  const [index, setIndex] = useState(frames.length - 1);
-  useMotionValueEvent(progress ?? FALLBACK, "change", (value) =>
-    setIndex(Math.min(frames.length - 1, Math.floor(value * frames.length))),
-  );
+  const at = (value: number) => Math.min(frames.length - 1, Math.floor(value * frames.length));
+  // Where the scroll already is, so the strip wipes in on its first step rather
+  // than on the finished image and then jumping back.
+  const [index, setIndex] = useState(() => (progress ? at(progress.get()) : frames.length - 1));
+  useMotionValueEvent(progress ?? FALLBACK, "change", (value) => setIndex(at(value)));
   const frame = frames[progress ? index : frames.length - 1];
   return (
-    <figure>
-      <div className="relative overflow-hidden bg-panel" style={{ aspectRatio: `${item.width} / ${item.height}` }}>
-        {/* Lazy: several screens down the page, it must not compete with the stage's poster. */}
-        {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized frames from the media origin */}
-        <img src={mediaUrl(frame.path)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
-        <span className="absolute bottom-3 left-3 bg-ink/80 px-2 py-1 font-mono text-xs tabular-nums text-fg">
+    // The frames' own shape on a phone; the story's frame on the pinned stage.
+    <figure className="relative size-full overflow-hidden bg-panel" style={{ aspectRatio: `${frame.width} / ${frame.height}` }}>
+      {/* Every frame at once, the current one shown: scrubbing never waits on a
+          download or a decode (hidden by opacity, so each is already painted).
+          Lazy: several screens down the page, they must not compete with the
+          stage's poster. */}
+      {frames.map((each) => (
+        // eslint-disable-next-line @next/next/no-img-element -- pre-sized frames from the media origin
+        <img
+          key={each.step}
+          src={mediaUrl(each.path)}
+          alt=""
+          loading="lazy"
+          className={`absolute inset-0 size-full object-cover ${each === frame ? "" : "opacity-0"}`}
+        />
+      ))}
+      <div className="absolute inset-x-3 bottom-3 flex items-center gap-3">
+        <span className="bg-ink/80 px-2 py-1 font-mono text-xs tabular-nums text-fg">
           step {frame.step}/{item.steps}
         </span>
+        <ol className="grid flex-1 grid-cols-7 gap-1" aria-label="Denoise steps">
+          {frames.map((f) => (
+            <li key={f.step} className={`h-1 ${f.step <= frame.step ? "bg-fg" : "bg-fg/25"}`} />
+          ))}
+        </ol>
       </div>
-      <ol className="mt-3 grid grid-cols-7 gap-1" aria-label="Denoise steps">
-        {frames.map((f) => (
-          <li key={f.step} className={`h-1 ${f.step <= frame.step ? "bg-fg" : "bg-line-strong"}`} />
-        ))}
-      </ol>
     </figure>
   );
 }
@@ -111,6 +124,7 @@ export function HowItsCheaper({ resolve, pair, still, models, costs }: Props) {
           sizes="(min-width: 768px) 55vw, 100vw"
           left={{ item: pair[0], label: "Fast" }}
           right={{ item: pair[1], label: "Max" }}
+          className="size-full"
         />
       ) : (
         <Poster item={still} sizes="55vw" />
@@ -122,7 +136,8 @@ export function HowItsCheaper({ resolve, pair, still, models, costs }: Props) {
       title: "Priced from what it costs us.",
       body: <p>Workhorse cards kept busy, and prices set from measured cost. What 1,000 images cost, at published rates:</p>,
       media: (
-        <ul className="space-y-4" aria-label="What 1,000 images cost">
+        // On the stage, the chart sits centred in the frame, on the page's own ground.
+        <ul className="flex size-full flex-col justify-center space-y-4 bg-ink md:px-10" aria-label="What 1,000 images cost">
           {costs.map((cost) => (
             <li key={cost.label}>
               <div className="flex justify-between text-sm">
@@ -138,5 +153,7 @@ export function HowItsCheaper({ resolve, pair, still, models, costs }: Props) {
       ),
     },
   ];
-  return <ScrollStory label="How it is this cheap" chapters={chapters} />;
+  // The stage takes the comparison's shape: the one chapter whose media must not be cropped.
+  const aspect = pair ? `${pair[0].width} / ${pair[0].height}` : "7 / 4";
+  return <ScrollStory label="How it is this cheap" chapters={chapters} aspect={aspect} />;
 }

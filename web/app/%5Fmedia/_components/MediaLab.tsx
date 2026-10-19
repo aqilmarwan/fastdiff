@@ -148,15 +148,18 @@ export function MediaLab({ stills, feed, pair, parallax, clips }: Props) {
       <Section title="ScrollStory" note="Pinned on tablet and up; stacked on phones. The filmstrip chapter reads its own scroll progress.">
         <ScrollStory
           label="How it works"
+          aspect="1 / 1"
           chapters={stills.slice(4, 7).map((item, index) => ({
             id: item.id,
             kicker: `Chapter ${index + 1}`,
             title: ["Same models", "Smarter engines", "Same quality"][index],
             body: <p>{item.prompts[0]}</p>,
             media: (
-              <div>
+              <div className="relative size-full">
                 <Poster item={item} sizes="50vw" />
-                <ChapterMeter />
+                <div className="absolute inset-x-0 bottom-0">
+                  <ChapterMeter />
+                </div>
               </div>
             ),
           }))}

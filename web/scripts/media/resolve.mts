@@ -38,6 +38,9 @@ const { positionals, values } = parseArgs({
     look: { type: "string", default: "noise" },
     /** The look the scroll story's filmstrip is cut from; defaults to the clip's. */
     "filmstrip-look": { type: "string" },
+    /** The filmstrip's frame width, and the shape it is cropped to ("7:4"); defaults to 384 and the clip's own. */
+    "filmstrip-width": { type: "string", default: "384" },
+    "filmstrip-aspect": { type: "string" },
     /** Record it under another id (e.g. one per look); defaults to the capture id. */
     as: { type: "string" },
     category: { type: "string", default: "lab" },
@@ -171,12 +174,28 @@ if (values.depth) {
 
 // Filmstrip: seven real steps, noise to image, for the scroll story (8.1, chapter 2).
 const filmstripFrames = join(work, values["filmstrip-look"] ?? values.look!);
+// Cropped to the story's frame when it asks for a shape: one crop for every
+// frame, taken from the finished image's most salient region, so the strip
+// never shifts from step to step.
+const [aspectW, aspectH] = (values["filmstrip-aspect"] ?? `${meta.width}:${meta.height}`).split(":").map(Number);
+const crop =
+  aspectW * meta.height < aspectH * meta.width
+    ? { width: Math.round((meta.height * aspectW) / aspectH), height: meta.height }
+    : { width: meta.width, height: Math.round((meta.width * aspectH) / aspectW) };
+const { info: salient } = await sharp(join(work, "final.png"))
+  .resize({ ...crop, fit: "cover", position: sharp.strategy.attention })
+  .toBuffer({ resolveWithObject: true });
+const region = { left: Math.abs(salient.cropOffsetLeft ?? 0), top: Math.abs(salient.cropOffsetTop ?? 0), ...crop };
 const filmstrip: (Rendition & { step: number })[] = [];
 for (const step of [0, 5, 10, 15, 20, 25, meta.steps]) {
   const file = join(staging, `step-${String(step).padStart(2, "0")}.webp`);
-  const width = 384;
-  const height = Math.round((width * meta.height) / meta.width);
-  await sharp(join(filmstripFrames, `f_${String(step).padStart(3, "0")}.jpg`)).resize(width, height).webp({ quality: 74 }).toFile(file);
+  const width = Number(values["filmstrip-width"]);
+  const height = Math.round((width * crop.height) / crop.width);
+  await sharp(join(filmstripFrames, `f_${String(step).padStart(3, "0")}.jpg`))
+    .extract(region)
+    .resize(width, height)
+    .webp({ quality: 74 })
+    .toFile(file);
   filmstrip.push({ path: file, format: "webp", width, height, bytes: statSync(file).size, step });
 }
 

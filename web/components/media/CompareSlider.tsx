@@ -7,7 +7,9 @@
  * (18.5 B), never the closest match, and the caption is the gate's measured
  * average, not a claim about this pair.
  *
- * Drag, click, or use the arrow keys (Home and End jump): an ARIA slider.
+ * Drag, click, or use the arrow keys (Home and End jump): an ARIA slider. On
+ * touch, a sideways drag moves the handle and an up-or-down one still scrolls
+ * the page (`touch-action: pan-y`), so the image is never a dead zone.
  */
 
 import { ChevronsLeftRight } from "lucide-react";
@@ -25,6 +27,8 @@ export function CompareSlider({ left, right, sizes, className = "" }: Props) {
   const [split, setSplit] = useState(50);
   const box = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
+  // A touch that has not yet shown which way it is going: where it started.
+  const pending = useRef<{ x: number; y: number } | null>(null);
 
   const fromPointer = (event: PointerEvent) => {
     const rect = box.current!.getBoundingClientRect();
@@ -41,15 +45,39 @@ export function CompareSlider({ left, right, sizes, className = "" }: Props) {
   return (
     <div
       ref={box}
-      className={`relative touch-none select-none overflow-hidden bg-panel ${className}`}
+      className={`relative touch-pan-y select-none overflow-hidden bg-panel ${className}`}
       style={{ aspectRatio: `${left.item.width} / ${left.item.height}` }}
       onPointerDown={(event) => {
+        // A finger may be starting a scroll: wait for it to move sideways. A
+        // mouse or pen click jumps the handle there at once.
+        if (event.pointerType === "touch") {
+          pending.current = { x: event.clientX, y: event.clientY };
+          return;
+        }
         dragging.current = true;
         event.currentTarget.setPointerCapture(event.pointerId);
         fromPointer(event);
       }}
-      onPointerMove={(event) => dragging.current && fromPointer(event)}
-      onPointerUp={() => (dragging.current = false)}
+      onPointerMove={(event) => {
+        if (pending.current) {
+          const dx = Math.abs(event.clientX - pending.current.x);
+          const dy = Math.abs(event.clientY - pending.current.y);
+          if (dx < 6 || dx < dy) return;
+          pending.current = null;
+          dragging.current = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        if (dragging.current) fromPointer(event);
+      }}
+      onPointerUp={() => {
+        dragging.current = false;
+        pending.current = null;
+      }}
+      // The browser took the gesture for a scroll.
+      onPointerCancel={() => {
+        dragging.current = false;
+        pending.current = null;
+      }}
     >
       <div className="absolute inset-0">
         <Poster item={right.item} sizes={sizes} alt="" />
