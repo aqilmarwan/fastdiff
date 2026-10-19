@@ -160,3 +160,60 @@ restricted to the subject, which the harness does not have.
 reduction in on-screen motion.** It is not free, and anything that sells
 five-second clips should know that before adopting it. The same caution applies
 to any CFG-distilled checkpoint, including Wan Lightning.
+
+
+## Caching: the first sweep produced 9x and rubbish
+
+Section 7.2 asks for caching with a threshold sweep, on the argument that
+skipping a transformer call entirely beats making each call cheaper. First-block
+caching is implemented in `_enable_first_block_cache`: run block 0, compare its
+output with the previous step's, skip the other 53 blocks when the relative
+change is below a threshold. Block 0 is 1/54 of the forward, so measuring the
+real signal costs almost nothing.
+
+It is verified inert. At threshold 1e-6 it skips 0 of 100 calls and produces a
+clip **byte-identical** to the uncached control, across containers. Whatever the
+sweep shows is the skipping, not a bug in the machinery.
+
+480p, 25 frames, 50 steps:
+
+| threshold | skipped | time | speed-up | pixel delta |
+|---|---|---|---|---|
+| off | 0% | 48.3 s | 1.00x | - |
+| 0.05 | 76% | 15.3 s | 3.16x | **50.4 of 255 (19.8%)** |
+| 0.08 | 94% | 7.7 s | 6.27x | **52.8 (20.7%)** |
+| 0.12 | 98% | 5.3 s | 9.11x | **56.0 (22.0%)** |
+| 0.20 | 98% | 5.4 s | 8.94x | - |
+
+**Every one of those is destroyed.** Not degraded - the frames contain no dog at
+all, just a yellow smear over a pale beach. For scale, the arithmetic-exact trim
+moves pixel delta 7.1% and Wan's cross-container noise moves it 3.9%; these are
+20% and up.
+
+### Two mistakes, both mine
+
+The thresholds were read off first-block deltas measured at **8 steps**, where
+consecutive steps are far apart (0.059 to 0.081), and then applied at **50**,
+where they are not. At 50 steps nearly every comparison falls under 0.05, so
+nearly everything skipped. A threshold is not a property of the model; it is a
+property of the model *at a step count*, and carrying one across is the same
+class of error as carrying a flow shift across a resolution.
+
+The second is structural and more interesting. A cached prediction goes stale:
+the scheduler keeps advancing the latent while the velocity it is being handed
+stops tracking it. **The signal cannot see this happening** - it compares
+consecutive first-block outputs, and those stay close precisely while the cached
+output drifts away from what the current latent needs. So the failure is
+self-reinforcing: skipping makes the signal look safer, which causes more
+skipping. 98% skip rates are that runaway, not a threshold choice.
+
+The fix for the second is a cap on consecutive skips, which forces the model
+back in before the two diverge, and is why real implementations carry one. Both
+are now in, and the sweep is being re-run at 0.002 to 0.020 with a 2-skip cap.
+
+**Recorded before the re-run:** the honest prior is that caching lands far below
+section 7.2's expectation. Skipping 50% of calls at 50 steps means reusing a
+velocity across a tenth of the trajectory, and nothing in this model's step
+deltas suggests that is safe. If it gives 1.3x within the noise floor that is a
+real result; if it gives 3x it will be because the clip stopped moving, which is
+a thing this harness now checks for by default.

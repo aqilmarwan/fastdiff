@@ -425,7 +425,8 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
                    drop_trivial_mask: bool = False,
                    trim_padded_text: bool = False,
                    seed_stride: int = 0,
-                   cache_threshold: float = 0.0) -> dict:
+                   cache_threshold: float = 0.0,
+                   max_consecutive_skips: int = 2) -> dict:
     """A bf16 reference render, timed, with the frames kept for scoring.
 
     The headline number this produces is **the VAE decode share of total time**.
@@ -486,7 +487,8 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
 
     mask_stats = (_drop_trivial_attention_mask(trim=trim_padded_text)
                   if (drop_trivial_mask or trim_padded_text) else None)
-    cache_state = (_enable_first_block_cache(pipe.transformer, cache_threshold)
+    cache_state = (_enable_first_block_cache(pipe.transformer, cache_threshold,
+                                             max_consecutive_skips)
                    if cache_threshold > 0 else None)
     print(f"[hyr] shift {effective_shift}, guidance {guidance_used}, "
           f"vae tiling {tile_vae}, drop trivial mask {drop_trivial_mask}",
@@ -1135,7 +1137,8 @@ class _SkipRemainingBlocks(Exception):
     """Raised inside block 0's forward hook to abandon the other 53."""
 
 
-def _enable_first_block_cache(transformer, threshold: float) -> dict:
+def _enable_first_block_cache(transformer, threshold: float,
+                              max_consecutive_skips: int = 2) -> dict:
     """Skip the transformer when its first block says little has changed.
 
     Section 7.2 of the brief asks for caching with a threshold sweep, on the
@@ -1160,6 +1163,7 @@ def _enable_first_block_cache(transformer, threshold: float) -> dict:
     """
     blocks = transformer.transformer_blocks
     state: dict = {"threshold": threshold, "calls": 0, "skips": 0,
+                   "max_consecutive_skips": max_consecutive_skips,
                    "deltas": [], "branches": {}}
 
     def hook(module, args, output):
@@ -1169,7 +1173,7 @@ def _enable_first_block_cache(transformer, threshold: float) -> dict:
         # pair every forward with the wrong cache.
         key = state["current_key"]
         branch = state["branches"].setdefault(
-            key, {"prev_first": None, "prev_out": None})
+            key, {"prev_first": None, "prev_out": None, "consecutive": 0})
         current = output[0] if isinstance(output, tuple) else output
         branch["pending_first"] = current.detach()
         previous = branch["prev_first"]
@@ -1178,7 +1182,13 @@ def _enable_first_block_cache(transformer, threshold: float) -> dict:
         scale = previous.abs().mean().clamp_min(1e-6)
         relative = float(((current - previous).abs().mean() / scale).item())
         state["deltas"].append(round(relative, 5))
-        if relative < threshold:
+        # A cached prediction goes stale: the scheduler keeps advancing the
+        # latent while the velocity it is fed stops tracking it. The signal
+        # cannot see that, because it compares consecutive first blocks and
+        # those stay close precisely while the cache drifts. Capping the run
+        # of skips forces the model back in before the two diverge.
+        if (relative < threshold
+                and branch["consecutive"] < max_consecutive_skips):
             raise _SkipRemainingBlocks
         return output
 
@@ -1190,13 +1200,15 @@ def _enable_first_block_cache(transformer, threshold: float) -> dict:
         state["current_key"] = key
         state["calls"] += 1
         branch = state["branches"].setdefault(
-            key, {"prev_first": None, "prev_out": None})
+            key, {"prev_first": None, "prev_out": None, "consecutive": 0})
         try:
             out = original(*args, **kwargs)
         except _SkipRemainingBlocks:
             state["skips"] += 1
+            branch["consecutive"] += 1
             branch["prev_first"] = branch["pending_first"]
             return branch["prev_out"]
+        branch["consecutive"] = 0
         branch["prev_first"] = branch["pending_first"]
         branch["prev_out"] = out
         return out
