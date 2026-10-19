@@ -331,11 +331,29 @@ either model.
 | motion_energy | 8.7623 | - |
 | pixel_delta | 0.0000 | **0.0000** |
 
-Byte-identical: one checksum across four runs, 44,690,264 bytes each. This was
-not safe to assume from HunyuanVideo 1.5's result, because Wan decodes through
-an **fp32** VAE with tiling on and runs a **second-order multistep** solver that
-carries state across steps - three more chances to be non-reproducible than
-Hunyuan had, and it took none of them.
+Byte-identical: one checksum across four runs, 44,690,264 bytes each.
+
+**And that number is wrong, in the way that matters.** All four runs share a
+process. Kernel autotuning picks an algorithm on the first call and every later
+run in the container inherits it, so four matching digests prove only that the
+model is reproducible *given a warm container*. An FP8 candidate is always built
+and run in a different process from its bf16 reference, so the claim that has to
+hold is across containers - and rendering the identical config again as
+`floor720b`, from a separate `modal run`, produced a **different clip**:
+
+    within floor720:    identical   (4 runs, one digest)
+    across containers:  DIFFERS     (floor720 vs floor720b)
+
+HunyuanVideo 1.5, checked the same way, is identical across containers too. Wan
+is not, and the difference between the two models is the interesting part: Wan
+decodes through an **fp32** VAE with tiling, runs a **second-order multistep**
+solver carrying state across steps, and takes the unmasked flash attention path
+whose kernel selection is heuristic. Hunyuan's masked attention goes down a
+chunked, deterministic route.
+
+So Wan's noise floor is **not** zero, and the four-run figure above is the floor
+for the wrong question. The usable floor is the cross-container spread, measured
+below.
 
 Run-to-run timing is as tight as the pixels: 471.1, 470.7 s and the same peak
 VRAM of 74.6 GB on every run, with the expert split landing on 26/54 calls each

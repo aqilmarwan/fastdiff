@@ -54,12 +54,23 @@ def _runs_under(root: str) -> list[str]:
               timeout=3600)
 def measure_noise_floor(tag: str = "floor720", model: str = "hunyuan",
                         flow: str = "farneback", prompt: str = "",
-                        limit: int | None = None) -> dict:
+                        limit: int | None = None, run: int | None = None) -> dict:
     """The spread across repeated identical runs: the floor every later claim clears.
 
     Needs four runs, not two. A two-run spread estimate is so wide that clean
     reruns fail, and pixel delta is measured against the first run so n runs give
     only n-1 samples of it. See video_score.reference_profile.
+
+    `tag` may be a comma-separated list, in which case one run from each tag is
+    used instead of every run from one. That is the difference between a
+    within-container floor and a **cross-container** floor, and for Wan 2.2 they
+    are not the same number: four runs in one process are byte-identical, and
+    the same config rendered from a separate `modal run` is not. The
+    cross-container floor is the one an FP8 comparison has to clear, because an
+    FP8 candidate is never built in the same process as its bf16 reference.
+
+        modal run serverless/modal_video_score.py::measure_noise_floor \
+            --model wan --tag floor720,floor720b,floor720c,floor720d --run 0
     """
     import json
     import sys
@@ -68,8 +79,16 @@ def measure_noise_floor(tag: str = "floor720", model: str = "hunyuan",
     from video_backends import resolve_flow, score_clip_file
     from video_score import SCORING_PROMPTS, reference_profile
 
-    root = f"/clips/{model}/{tag}"
-    runs = _runs_under(root)
+    tags = [t.strip() for t in tag.split(",") if t.strip()]
+    root = f"/clips/{model}/{tags[0]}"
+    if len(tags) > 1:
+        if run is None:
+            run = 0
+        runs = [f"/clips/{model}/{t}/run{run}" for t in tags]
+        print(f"[score] cross-container: run{run} of {len(tags)} tags",
+              flush=True)
+    else:
+        runs = _runs_under(root)
     print(f"[score] {len(runs)} runs under {root}", flush=True)
     prompt = prompt or SCORING_PROMPTS[0]
     estimator = resolve_flow(flow)
@@ -84,7 +103,8 @@ def measure_noise_floor(tag: str = "floor720", model: str = "hunyuan",
               flush=True)
 
     expected, tolerance = reference_profile(reports)
-    out = {"tag": tag, "model": model, "runs": len(runs), "prompt": prompt,
+    out = {"tag": tag, "tags": tags, "model": model, "runs": len(runs),
+           "cross_container": len(tags) > 1, "prompt": prompt,
            "flow": flow, "expected": expected, "tolerance": tolerance,
            "per_run": reports}
     # The relative width is what makes the floor interpretable: a tolerance of
@@ -92,7 +112,8 @@ def measure_noise_floor(tag: str = "floor720", model: str = "hunyuan",
     out["relative_tolerance"] = {
         k: (tolerance[k] / abs(expected[k]) if expected.get(k) else None)
         for k in tolerance}
-    with open(f"{root}/noise_floor.json", "w") as fh:
+    name = "cross_container_floor" if len(tags) > 1 else "noise_floor"
+    with open(f"{root}/{name}.json", "w") as fh:
         json.dump(out, fh, indent=2, default=str)
     clips.commit()
     print(f"\n[score] === NOISE FLOOR ({len(runs)} runs) ===", flush=True)

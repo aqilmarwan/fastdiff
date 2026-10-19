@@ -286,8 +286,19 @@ runs say otherwise:
 
 Not merely equal to the printed precision. The concatenated PNG bytes of all 49
 frames hash to `3e43c0bcabe535fa` in every one of the four runs: **one distinct
-checksum across four runs**, 47,181,602 bytes each. bf16 HunyuanVideo 1.5 on an
-H200, same seed, tiling off, is byte-deterministic.
+checksum across four runs**, 47,181,602 bytes each.
+
+Four runs in one container would not have been enough to claim this. Kernel
+autotuning picks an algorithm on the first call and every later run inherits it,
+so a within-process result says only that the model is reproducible given a warm
+container, while an FP8 candidate always runs in a different process from its
+bf16 reference. Re-rendering the identical config from a separate `modal run` as
+`floor720b` gives the **same digest**, so the claim survives the stronger test:
+bf16 HunyuanVideo 1.5 on an H200, same seed, tiling off, is byte-deterministic
+**across containers**.
+
+Wan 2.2 is not, checked the same way. That asymmetry is in
+`docs/wan22-architecture.md`.
 
 That is a better result than a small floor, and a worse one for the harness.
 

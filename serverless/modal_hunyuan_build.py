@@ -627,3 +627,89 @@ def probe_vae_decode(variant: str = PRIMARY, height: int = 720,
     print("\n[vae] === SUMMARY ===", flush=True)
     print(json.dumps(out, indent=2), flush=True)
     return out
+
+
+# Phase 2 measured the two transformers doing the same arithmetic within 6% at
+# the locked envelope, with HunyuanVideo 1.5 taking three times as long: 169
+# TFLOP/s against Wan's 536, 17% of an H200 against 54%. The leading hypothesis
+# is that Hunyuan's video self-attention runs masked, because it joins text to
+# video in double-stream blocks and carries two `encoder_attention_mask`s, and a
+# masked call commonly drops out of the flash path onto a kernel that
+# materialises scores. At 111,600 tokens that would look exactly like this.
+#
+# It is answerable from the source, with no GPU and no checkpoint.
+@app.function(image=probe_image, timeout=900)
+def compare_attention() -> dict:
+    """Where each model's attention gets its mask, read off the implementation.
+
+    Prints every attention dispatch in both transformers with the argument each
+    passes as its mask, so "is it masked" stops being a guess. A dispatch that
+    passes `None` can take the flash path; one that passes a tensor generally
+    cannot.
+    """
+    import inspect
+    import re
+
+    import diffusers
+
+    # Derive the module from the class rather than guessing its path. Guessing
+    # a diffusers module name has now failed twice in this project - first the
+    # transformer class, now this - and the class names are the stable handle.
+    modules = {}
+    for label, cls_name in (("hunyuan", "HunyuanVideo15Transformer3DModel"),
+                            ("wan", "WanTransformer3DModel")):
+        cls = getattr(diffusers, cls_name, None)
+        if cls is None:
+            raise RuntimeError(
+                f"{cls_name} is not in diffusers {diffusers.__version__}; "
+                f"candidates: "
+                f"{[n for n in dir(diffusers) if 'Transformer3D' in n]}")
+        modules[label] = inspect.getmodule(cls)
+        print(f"[attn] {label}: {cls_name} from {modules[label].__name__}",
+              flush=True)
+
+    out: dict = {}
+    pattern = re.compile(
+        r"(dispatch_attention_fn|scaled_dot_product_attention)\s*\((.{0,400})",
+        re.S)
+    for label, module in modules.items():
+        src = inspect.getsource(module)
+        calls = []
+        for match in pattern.finditer(src):
+            text = " ".join(match.group(2).split())[:260]
+            calls.append({"fn": match.group(1), "args": text,
+                          "mask_is_none": bool(re.search(
+                              r"attn_mask\s*=\s*None|attention_mask\s*=\s*None",
+                              text))})
+        out[label] = {
+            "classes": re.findall(r"^class (\w+)", src, re.M),
+            "calls": calls,
+            "mentions_attention_mask": src.count("attention_mask"),
+        }
+        print(f"\n########## {label}", flush=True)
+        print(f"classes: {out[label]['classes']}", flush=True)
+        for call in calls:
+            print(f"  -> {call['fn']}({call['args']}", flush=True)
+            print(f"     mask explicitly None: {call['mask_is_none']}",
+                  flush=True)
+        # Both pass a variable called `attention_mask`, so the source of the
+        # call site settles nothing. What settles it is where that variable
+        # comes from: a mask built from text lengths, or a parameter that
+        # defaults to None and is never filled on the video path.
+        print("  --- every line that assigns or defaults attention_mask",
+              flush=True)
+        lines = src.splitlines()
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if re.search(r"attention_mask\s*(=|:)", stripped) and \
+                    "attn_mask=" not in stripped:
+                print(f"      {stripped[:150]}", flush=True)
+        # The construction in context, because whether the mask is all-True
+        # over the video tokens decides whether it can simply be dropped.
+        for i, line in enumerate(lines):
+            if "self_attn_mask_1" in line and "=" in line:
+                print(f"  --- context at line {i}", flush=True)
+                for j in range(max(0, i - 10), min(len(lines), i + 8)):
+                    print(f"      {lines[j].rstrip()[:160]}", flush=True)
+                break
+    return out
