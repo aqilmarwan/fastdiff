@@ -382,10 +382,35 @@ spray under the paws and more surf texture - the prompt asks for "water spraying
 - and holds the front legs separate through the fastest part of the gait where
 shift 9.0 smears them into the body.
 
-**Conclusion: render at shift 7.0.** The trained value is the one in the original
-Tencent config; the conversion's 9.0 is a conversion choice. Every later
-reference render and every FP8 comparison uses 7.0, and the `floor720` clips
-rendered at 9.0 are kept only as the determinism evidence above.
+**That conclusion was "render at shift 7.0", and it is retracted.**
+
+Two things undo it. The first is the authors' own table, found in Phase 3 in the
+`tencent/HunyuanVideo-1.5` README and not in any config file:
+
+| Model | CFG Scale | Flow Shift | Inference Steps |
+|---|---|---|---|
+| 480p T2V | 6 | 5 | 50 |
+| **720p T2V** | 6 | **9** | 50 |
+| 720p I2V | 6 | **7** | 50 |
+
+The 7.0 that Phase 0 read out of the official repo is the **image-to-video**
+value. For 720p text-to-video the authors say 9.0, which is what the diffusers
+conversion carries, so the conversion was right and the "conversion choice"
+reading was wrong.
+
+The second is methodology, and it matters more. That comparison was **one clip
+per shift.** Section "The trimmed clip looked stiller twice, and it was not" in
+`docs/video-amplification.md` shows what a single pair is worth here: a
+difference of 10-15% on temporal metrics, seen twice, vanished to 3 down / 3 up
+with a paired t of -0.61 once six seeds were rendered each way. The shift
+comparison's deltas - warp residual -3.9%, flicker -7.1%, jerk -4.0% - are
+*smaller* than the ones that turned out to be noise.
+
+So the shift question is being re-run as a paired study, four seeds per shift at
+720p, and until it reports the official value stands. The visual reading that
+accompanied it - more water spray at 7.0, less smearing of the front legs - was
+three frames of one clip against three of another, which is the same error in a
+different medium.
 
 
 ## Phase 2: the 121-frame envelope, with tiling

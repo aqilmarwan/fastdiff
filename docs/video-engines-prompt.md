@@ -90,8 +90,10 @@ them was for:
   decoder is 0.6% of wall clock at 720p, so it is not worth an engine - but it
   OOMs at 145.7 GB on the locked 121-frame envelope, and tiling cuts that to
   17.7 GB. Tiling is a precondition of the envelope, not an option.
-- **Hunyuan renders at shift 7.0, not 9.0,** settled by measurement and by
-  looking at the frames, as section 4 insisted rather than guessed.
+- **The shift conclusion was wrong and is retracted.** "Shift 7.0 beats 9.0"
+  came from one clip each; the authors' own table says 9.0 for 720p T2V and 7.0
+  for I2V, and a paired re-run is in flight. See
+  `docs/hunyuan15-architecture.md`.
 - `motion_energy` is new, because three temporal metrics all improve when a clip
   merely moves less and none of them could be read without it.
 

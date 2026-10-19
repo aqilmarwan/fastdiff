@@ -974,3 +974,136 @@ def verify_trim_equivalence(seq: int = 12905, pad: int = 1966,
           f"{out['relative_mean']:.2e} against bf16 eps {out['bf16_epsilon']:.2e}",
           flush=True)
     return out
+
+
+# Phase 3, section 7.1: what a distilled checkpoint actually asks for. A
+# distilled model is not just "the same model at fewer steps" - it usually ships
+# a different scheduler shift, a different guidance scale, and sometimes
+# guidance baked in so CFG must be switched off. Guessing any of those produces
+# a plausible video and a meaningless comparison, which is the failure mode
+# docs/hunyuan15-architecture.md already hit once on flow shift.
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=900)
+def distilled_config(base: str = "480p_t2v",
+                     distilled: str = "480p_t2v_distilled") -> dict:
+    """Every pipeline-level constant that differs between base and distilled."""
+    import json
+
+    from huggingface_hub import hf_hub_download
+
+    interesting = ("shift", "flow_shift", "guidance", "guidance_scale",
+                   "num_inference_steps", "steps", "timestep", "sigma",
+                   "boundary", "cfg", "distill", "scheduler")
+
+    out: dict = {}
+    for label, variant in (("base", base), ("distilled", distilled)):
+        repo = T2V_VARIANTS.get(variant) or OTHER_VARIANTS[variant]
+        entry: dict = {"repo": repo}
+        for name, path in (("model_index", "model_index.json"),
+                           ("scheduler", "scheduler/scheduler_config.json"),
+                           ("transformer", "transformer/config.json")):
+            try:
+                with open(hf_hub_download(repo, path)) as fh:
+                    entry[name] = json.load(fh)
+            except Exception as exc:                     # noqa: BLE001
+                entry[name] = {"error": str(exc)[:160]}
+        out[label] = entry
+        print(f"\n########## {label}: {repo}", flush=True)
+        for name in ("model_index", "scheduler", "transformer"):
+            cfg = entry.get(name, {})
+            hits = {k: v for k, v in cfg.items()
+                    if any(tok in k.lower() for tok in interesting)}
+            if hits:
+                print(f"  {name}: {json.dumps(hits, default=str)[:400]}",
+                      flush=True)
+
+    # The configs turned out to be byte-identical, so the distillation is
+    # entirely in the weights and the step count has to come from the card.
+    for label, variant in (("base", base), ("distilled", distilled)):
+        repo = T2V_VARIANTS.get(variant) or OTHER_VARIANTS[variant]
+        try:
+            with open(hf_hub_download(repo, "README.md")) as fh:
+                card = fh.read()
+        except Exception as exc:                         # noqa: BLE001
+            print(f"\n[card] {repo}: {str(exc)[:120]}", flush=True)
+            continue
+        out[label]["card_lines"] = []
+        print(f"\n########## {label} card: lines that name a step count "
+              f"or a guidance scale", flush=True)
+        for line in card.splitlines():
+            low = line.lower()
+            if any(tok in low for tok in
+                   ("num_inference_steps", "guidance_scale", "infer_steps",
+                    "step", "cfg", "shift", "distill")) and len(line) < 220:
+                out[label]["card_lines"].append(line.strip())
+                print(f"  {line.strip()[:200]}", flush=True)
+
+    # The differences are what matter, so compute them rather than leave a
+    # reader to diff two blobs by eye.
+    print("\n########## what differs", flush=True)
+    for name in ("model_index", "scheduler", "transformer"):
+        a = out["base"].get(name, {})
+        b = out["distilled"].get(name, {})
+        if not isinstance(a, dict) or not isinstance(b, dict):
+            continue
+        for key in sorted(set(a) | set(b)):
+            if a.get(key) != b.get(key):
+                print(f"  {name}.{key}: {a.get(key)!r} -> {b.get(key)!r}",
+                      flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=900)
+def official_distilled_constants(repo: str = HUNYUAN_15_OFFICIAL) -> dict:
+    """What the Tencent release says about the distilled checkpoints.
+
+    The diffusers conversions carry byte-identical configs for base and
+    distilled and a card that says 50 steps for both, which is a copy-paste.
+    The step count and guidance a distilled model wants are not free parameters
+    - a CFG-distilled model run with guidance on costs double and looks wrong -
+    so they come from the original release or they get measured, not guessed.
+    """
+    import json
+
+    from huggingface_hub import list_repo_files, hf_hub_download
+
+    files = list_repo_files(repo)
+    print(f"[official] {len(files)} files", flush=True)
+    wanted = [f for f in files
+              if f.endswith((".md", ".json", ".yaml", ".yml", ".sh", ".py"))
+              and "distill" in f.lower()]
+    print(f"[official] distilled-named files: {wanted[:20]}", flush=True)
+
+    out: dict = {"repo": repo, "distilled_files": wanted}
+    tokens = ("infer_steps", "num_inference_steps", "guidance", "cfg",
+              "flow_shift", "shift", "distill", "steps")
+    for path in ["README.md", *wanted[:8]]:
+        try:
+            local = hf_hub_download(repo, path)
+            with open(local, errors="replace") as fh:
+                text = fh.read()
+        except Exception as exc:                         # noqa: BLE001
+            print(f"[official] {path}: {str(exc)[:120]}", flush=True)
+            continue
+        hits = [ln.strip() for ln in text.splitlines()
+                if any(t in ln.lower() for t in tokens) and len(ln) < 240]
+        # The optimal-configuration table is the authoritative source for
+        # shift, CFG scale and step count per variant, and its rows do not all
+        # contain one of the tokens above. Print it whole.
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if "CFG Scale" in line and "Flow Shift" in line:
+                print(f"\n########## {path}: the optimal-configuration table",
+                      flush=True)
+                for row in lines[i - 1:i + 22]:
+                    if row.strip():
+                        print(f"  {row.strip()[:150]}", flush=True)
+                break
+        if hits:
+            print(f"\n########## {path}", flush=True)
+            for line in hits[:28]:
+                print(f"  {line[:200]}", flush=True)
+            out[path] = hits[:28]
+    print(f"\n[official] summary keys: {list(out)}", flush=True)
+    print(json.dumps({k: v for k, v in out.items()
+                      if k != "distilled_files"}, indent=2)[:1500], flush=True)
+    return out
