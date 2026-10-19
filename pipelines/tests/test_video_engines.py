@@ -224,6 +224,19 @@ def test_dims_json_is_written_before_anything_and_is_readable():
     print(f"[vid]   OK dims.json records {dims['latent']} and two experts")
 
 
+def test_only_the_model_with_a_mask_needs_a_dynamic_axis():
+    """The dynamic text axis exists to avoid a mask, so Wan does not need one.
+
+    Hunyuan's text shares the self-attention sequence with the latents behind a
+    [1,1,S,S] mask, which is the whole reason it needs variable-length prompts
+    and therefore dynamo. Wan's text reaches the blocks through cross-attention
+    at a fixed 512 umT5 positions with no joint mask, so asking for a dynamic
+    axis there buys nothing and cost one export a ConversionError.
+    """
+    assert HUNYUAN_15_720P.neutralised_inputs and not WAN22_A14B.neutralised_inputs
+    print("[vid]   OK only the masked model needs the dynamic axis")
+
+
 def test_only_wan_is_moe():
     assert WAN22_A14B.is_moe and not HUNYUAN_15_720P.is_moe
     # The catalog needs the expert list, not a name convention, per section 8.2.
@@ -397,6 +410,7 @@ if __name__ == "__main__":
     test_frame_count_off_the_lattice_raises_with_the_nearest_valid_ones()
     test_odd_resolution_raises_rather_than_rounding()
     test_dims_json_is_written_before_anything_and_is_readable()
+    test_only_the_model_with_a_mask_needs_a_dynamic_axis()
     test_only_wan_is_moe()
     test_profiles_pin_the_latent_and_open_only_the_text()
     test_dynamic_text_axis_is_built_for_both_exporters()

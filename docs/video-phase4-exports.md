@@ -356,8 +356,87 @@ Both would have reported success:
   nothing is worse than a red one, so the processors are snapshotted and
   restored.
 
+### Two more dtype failures, and both were the same mistake
+
+| attempt | died on | the fact underneath |
+|---|---|---|
+| 6 | `inputs has 5 elements, but dynamic_shapes has 1` | the bespoke graph has named parameters where the generic wrapper has `*args` |
+| Wan 1-2 | `Input type (float) and bias type (c10::BFloat16)` | `next(parameters()).dtype` reports float32 for a 99.8% bf16 model |
+
+Attempt 6 is the mirror image of attempt 2, and its docstring had predicted it
+exactly - "a parameter rather than a constant so that it stays wrong-proof if
+the wrapper ever gains an explicit signature" - and then it was called with the
+default. **A parameter nobody passes is a constant.** The nesting is read off the
+module about to be traced now.
+
+Wan's is the better finding, and it took one print after two wrong guesses:
+
+    parameter dtypes {'torch.float32': 0.03, 'torch.bfloat16': 14.26} B
+    first() torch.float32, patch_embedding weight bfloat16 bias bfloat16
+    keep_in_fp32 ['rope', 'time_embedder', 'scale_shift_table', 'norm1', 'norm2', 'norm3']
+
+diffusers keeps six of Wan's modules in fp32 deliberately, and one of them
+iterates first. So `next(parameters()).dtype` - the usual idiom, and the one
+`flux_engines` also uses - reports float32 for a model whose compute is 99.8%
+bf16, and every dummy built from it was float32. `model_dtype` counts by
+parameter instead. **It has not bitten on FLUX because neither FLUX transformer
+declares `_keep_in_fp32_modules`, which is luck rather than design**, and worth
+knowing before a third architecture arrives.
+
+The two guesses spent before measuring both went into the timestep, and reading
+Wan's embedder showed why they could not have worked: it already casts the
+timestep to its own dtype. The timestep is per-spec now, recording what each
+model actually does - Hunyuan's `time_embed` keeps whatever dtype it is given,
+so a float32 timestep there makes the modulation float32 and attention fails
+with `query.dtype: BFloat16 ... value.dtype: float`.
+
+### And one decision that fell out of a failure
+
+Wan then got **past** tracing and failed in FX decomposition, with
+`Expected same OpOverload packet, got prim.device != aten.add`. Rather than
+fight it: **Wan does not need the dynamic text axis at all.** That axis exists
+for one reason, to make padding unnecessary so that no mask is needed, and Wan's
+text reaches the blocks through *cross*-attention at a fixed 512 umT5 positions
+with no joint mask anywhere. So it is exported static, with the legacy exporter,
+which also lines its bf16 path up with the FP8 one the brief already pins to
+`dynamo=False`.
+
+The rule is now derived rather than configured: a model needs the dynamic axis
+exactly when it has a mask to neutralise.
+
+### The bf16 export, read back from disk
+
+| | |
+|---|---|
+| directory | `hunyuanvideo15-720p-t2v-1280x720-121f-bf16` |
+| size | **16.59 GB** against 16.65 GB of weights |
+| nodes / distinct ops | 9,071 / 33 |
+| RMSNorms decomposed | 216 |
+| exporter | dynamo, on **CPU** |
+
+```
+hidden_states          [1, 65, 31, 45, 80]
+timestep               [1]
+encoder_hidden_states  [1, text_0, 3584]      <- dynamic
+encoder_hidden_states_2 [1, text_1, 1472]     <- dynamic, independently
+image_embeds           [1, 729, 1152]
+noise_pred             [1, 32, 31, 45, 80]
+```
+
+Three things in that listing are the phase's results rather than decoration.
+**65 channels in and 32 out** is the fact the spec gate caught before any GPU
+ran. The **two independent symbolic text dimensions** are what make the engine
+mask-free. And the largest initializer in the whole graph is a 12288x2048
+modulation weight at 25.2M elements, against the **12.57 billion** a baked mask
+would be - so the mask is genuinely absent rather than constant-folded, which
+`inspect_onnx` now checks on every export.
+
+The export cost 16.59 GB and no GPU, which settles the brief's claim about the
+dynamo exporter: it traces over FakeTensors, so a bf16 export costs its weights
+and nothing else.
+
 ### Still to build
 
-The bf16 ONNX, then the three FP8 builds. GPU spend in Phase 4 so far is four
-short H200 runs for the equivalence work and the component isolation, well
-inside the estimate; every spec check and the bf16 export itself run on CPU.
+Wan's two bf16 plans, then the three FP8 builds. GPU spend in Phase 4 so far is
+a handful of short H200 runs for the equivalence work and the dtype isolation,
+well inside the estimate; every spec check and both bf16 exports run on CPU.

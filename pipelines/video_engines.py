@@ -765,7 +765,7 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
                              precision: str = "bf16", opset: int = 20,
                              dynamo: bool | None = None,
                              fold: bool = False,
-                             static_text: bool = False,
+                             static_text: bool | None = None,
                              trim: bool = True) -> dict:
     """Trace one video transformer to ONNX at one envelope point.
 
@@ -818,6 +818,22 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     # cannot be good at both ends of that. The text axis is dynamic because the
     # same measure puts it at 0.89%, which is what buys variable-length prompts
     # and therefore removes the attention mask from the graph.
+    # A dynamic text axis exists for exactly one reason: to make padding
+    # unnecessary, so that no attention mask is needed. A model with nothing to
+    # neutralise has no mask to avoid, and Wan is that model - its text reaches
+    # the blocks through *cross*-attention at a fixed 512 umT5 positions, under
+    # 0.5% of the forward, with no joint mask anywhere. So it needs neither the
+    # dynamic axis nor the dynamo exporter, and asking for them cost it a
+    # ConversionError in FX decomposition ("Expected same OpOverload packet,
+    # got prim.device != aten.add") for no benefit at all.
+    #
+    # Which also lines the bf16 path up with the FP8 one, where the brief
+    # already pins dynamo=False for ModelOpt's Q/DQ.
+    if static_text is None:
+        static_text = not spec.neutralised_inputs
+    if static_text and dynamo is None:
+        dynamo = False
+
     using_dynamo = dynamo is not False
     traced = build_export_module(transformer, spec)
     dynamic = {} if static_text else (
