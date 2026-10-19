@@ -29,6 +29,7 @@ from video_engines import (  # noqa: E402
     WAN22_A14B,
     attention_cost_ratio,
     latent_shape,
+    video_profiles,
     write_dims,
 )
 
@@ -167,6 +168,32 @@ def test_only_wan_is_moe():
     print("[vid]   OK Wan is two plans and one graph; Hunyuan is one of each")
 
 
+def test_profiles_pin_the_latent_and_open_only_the_text():
+    """The profile table is the thing that stops a -1 output shape at runtime.
+
+    flux_engines.vae_profiles records the failure this prevents: without an
+    explicit table the build helper treats every dynamic dim as a CFG batch and
+    pins it to 1..2, the engine accepts a toy latent, set_input_shape fails for
+    a real one, and the first generation dies allocating a negative tensor.
+    """
+    for spec, key in ((HUNYUAN_15_720P, "hunyuan"), (WAN22_A14B, "wan")):
+        h, w, f = ENVELOPE[key]
+        shape = latent_shape(spec, h, w, f)
+        prof = video_profiles(spec, shape)
+        assert set(prof) == set(spec.transformer_inputs), \
+            f"FAIL: {spec.name} profile covers {sorted(prof)}, needs " \
+            f"{sorted(spec.transformer_inputs)}"
+        lo, opt, hi = prof["hidden_states"]
+        assert lo == opt == hi == tuple(shape["latent"]), \
+            f"FAIL: {spec.name} latent axis is not pinned: {prof['hidden_states']}"
+        lo, opt, hi = prof["encoder_hidden_states"]
+        assert lo[1] < opt[1] <= hi[1], \
+            f"FAIL: {spec.name} text axis must be min<opt<=max, got {lo[1]},{opt[1]},{hi[1]}"
+        assert lo[2] == opt[2] == hi[2] == spec.text_dim
+        print(f"[vid]   OK {spec.name}: latent pinned at {opt[0]}x..., text "
+              f"{prof['encoder_hidden_states'][0][1]}..{hi[1]}")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -177,4 +204,5 @@ if __name__ == "__main__":
     test_odd_resolution_raises_rather_than_rounding()
     test_dims_json_is_written_before_anything_and_is_readable()
     test_only_wan_is_moe()
+    test_profiles_pin_the_latent_and_open_only_the_text()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")

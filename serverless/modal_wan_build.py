@@ -54,6 +54,42 @@ probe_image = (
 
 HF_SECRET = modal.Secret.from_name("huggingface-secret")
 
+# Phase 4. Shared definition with the Hunyuan app in content but not in object:
+# the two apps have their own HF caches, and an image is cheap next to a 28.6 GB
+# download landing in the wrong volume.
+export_image = (
+    modal.Image.from_registry("nvcr.io/nvidia/tensorrt:24.12-py3")
+    .pip_install(
+        "torch>=2.8,<2.10",
+        "torchvision",
+        "diffusers>=0.41",
+        "transformers>=4.57,<5.15",
+        "accelerate>=1.0",
+        "sentencepiece>=0.2",
+        "protobuf>=4.25",
+        "onnx>=1.17",
+        "onnxscript>=0.1",
+        "onnx-graphsurgeon>=0.5",
+        "safetensors>=0.4",
+        "huggingface_hub>=0.26",
+        # Not [torch]: modelopt 0.47 dropped that extra, so asking for it only
+        # prints a warning and resolves to the same wheel. torch is pinned above.
+        "nvidia-modelopt>=0.46",
+        "pulp",
+        "ftfy",
+        extra_index_url="https://download.pytorch.org/whl/cu128",
+    )
+    .env({
+        "HF_HOME": "/cache/hf",
+        "PYTHONPATH": "/root/pipelines",
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        "PYTORCH_ALLOC_CONF": "expandable_segments:True",
+    })
+    .add_local_dir("pipelines", "/root/pipelines", copy=True)
+)
+
+onnx_cache = modal.Volume.from_name("fastdiff-video-onnx", create_if_missing=True)
+
 # Two keep-lists, priced against the same model. The conservative one is what
 # both FLUX bring-ups used: modulation and the entry and exit projections held in
 # high precision. The aggressive one quantises modulation too, which is the
@@ -644,3 +680,76 @@ def verify_export_spec(repo: str = WAN_CANDIDATES[0], height: int = 720,
                          else "spec agrees with both experts on every checkable "
                               "field, and the two graphs are identical"), flush=True)
     return report
+
+
+@app.function(image=export_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=200_000, cpu=8.0, timeout=14400)
+def export_wan_bf16(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
+                    height: int = 720, width: int = 1280, frames: int = 81,
+                    force: bool = False) -> dict:
+    """bf16 ONNX for one Wan expert. CPU, one expert per call.
+
+    Section 8.2's conclusion was "one graph, two plans", and verify_export_spec
+    confirmed the premise: the two expert configs are byte-equal and their module
+    lists identical. Two ONNX files rather than one plus a TensorRT refit, which
+    is a deliberate choice of robustness over disk: refitting is a second
+    mechanism to get wrong on a path where being wrong renders a plausible clip,
+    and the cost of not using it is 28.6 GB of volume per expert, not latency.
+    Revisit with a measurement if the volume becomes the constraint.
+
+    One expert per call so a failure costs one export rather than two, and so the
+    two can run concurrently.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from model_probe import read_config
+    from video_engines import (WAN22_A14B, export_video_transformer,
+                               latent_shape, video_profiles)
+
+    spec = WAN22_A14B
+    if expert not in spec.experts:
+        raise ValueError(f"expert must be one of {spec.experts}, got {expert!r}")
+    subfolder = "transformer" if expert == "high_noise" else "transformer_2"
+    shape = latent_shape(spec, height, width, frames)
+    out = (pathlib.Path("/onnx")
+           / f"{spec.name}-{width}x{height}-{frames}f-bf16-{expert}")
+
+    if (out / "transformer.onnx").exists() and not force:
+        print(f"[exp] already exported, reusing {out}", flush=True)
+        onnx_cache.commit()
+        return {"onnx_dir": str(out), "reused": True, "expert": expert}
+
+    cfg = read_config(repo, f"{subfolder}/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    print(f"[exp] {cfg['_class_name']} {expert} ({subfolder}) from {repo}",
+          flush=True)
+
+    tf = cls.from_pretrained(repo, subfolder=subfolder,
+                             dtype=torch.bfloat16).eval()
+    n = sum(p.numel() for p in tf.parameters())
+    print(f"[exp] loaded {n / 1e9:.2f}B params, {n * 2 / 1e9:.1f} GB bf16",
+          flush=True)
+
+    result = export_video_transformer(tf, out, spec, height, width, frames,
+                                      precision="bf16")
+    result["expert"] = expert
+    result["subfolder"] = subfolder
+    result["params"] = n
+    profiles = {k: [list(s) for s in v]
+                for k, v in video_profiles(spec, shape).items()}
+    (out / "profiles.json").write_text(json.dumps(profiles, indent=2))
+    onnx_cache.commit()
+
+    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
+    result["bytes_on_disk"] = size
+    print(f"\n[exp] wrote {out}: {size / 1e9:.1f} GB\n"
+          f"{json.dumps(result, indent=2)}", flush=True)
+    return result

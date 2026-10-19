@@ -431,3 +431,207 @@ def spec_vs_config(spec: VideoSpec, cfg: dict) -> dict:
         actual = tuple(patch) if isinstance(patch, (list, tuple)) else patch
     compare("patch_size", spec.patch_size, actual)
     return out
+
+
+TRANSFORMER_OUTPUT = "noise_pred"
+
+
+def video_dummies(spec: VideoSpec, shape: dict, device="cpu", dtype=None,
+                  text_len: int | None = None) -> dict:
+    """One dummy per bound input, keyed by name rather than positional.
+
+    By name because the two architectures order their arguments differently and
+    an index-based dummy table silently feeds the wrong tensor the moment a
+    second spec exists - which is a defect flux_engines.py had to fix once
+    already, and the fix is cheaper to copy than to rediscover.
+    """
+    import torch
+
+    dtype = dtype or torch.bfloat16
+    kw = {"device": device, "dtype": dtype}
+    _, channels, lf, lh, lw = shape["latent"]
+    tlen = text_len or spec.text_len
+
+    available = {
+        "hidden_states": lambda: torch.randn(1, channels, lf, lh, lw, **kw),
+        # A flow-match sigma, scaled to the training range. Not 0.5: Wan's expert
+        # boundary is a comparison against an integer timestep, so a value that
+        # lands on the boundary would calibrate and trace the wrong expert.
+        "timestep": lambda: torch.tensor([500.0], **kw),
+        "encoder_hidden_states": lambda: torch.randn(1, tlen, spec.text_dim, **kw),
+        "encoder_hidden_states_2": lambda: torch.randn(
+            1, spec.text_2_len or tlen, spec.text_2_dim, **kw),
+    }
+    missing = [n for n in spec.transformer_inputs if n not in available]
+    if missing:
+        raise ValueError(f"{spec.name}: no dummy defined for {missing}")
+    return {n: available[n]() for n in spec.transformer_inputs}
+
+
+def neutralise_masks(model, spec: VideoSpec) -> int:
+    """Make the required mask arguments constants, so the graph has no mask.
+
+    The structural form of the 2.00x Phase 3 measured. The shipped pipeline pads
+    the text stream to 1,985 positions for a prompt of about 19 and then builds a
+    [1, 1, 113585, 113585] boolean mask - 12.45 GB - whose only job is to hide
+    that padding. Phase 2 measured that mask as the entire reason this model
+    achieved 17% of an H200 while its arithmetic said 54%.
+
+    Trimming the text to its real length makes the mask all-ones, which is
+    equivalent to no mask, and *that* is what an engine should contain. So the
+    mask arguments are bound to all-ones here and the trace never sees the
+    branch that builds the dense tensor.
+
+    This is sound only if serving actually trims. An engine built this way and
+    fed padded text attends to the padding and produces a wrong clip with nothing
+    raising, so the trim is a property of the bundle: dims.json records it, and
+    the runtime reads dims.json.
+    """
+    import functools
+
+    import torch
+
+    if not spec.neutralised_inputs:
+        return 0
+
+    original = model.forward
+
+    @functools.wraps(original)
+    def forward(*args, **kwargs):
+        for name in spec.neutralised_inputs:
+            kwargs.pop(name, None)
+        text = kwargs.get("encoder_hidden_states")
+        if text is not None:
+            ones = torch.ones(text.shape[0], text.shape[1],
+                              dtype=torch.bool, device=text.device)
+            if "encoder_attention_mask" in spec.neutralised_inputs:
+                kwargs["encoder_attention_mask"] = ones
+            second = kwargs.get("encoder_hidden_states_2")
+            if second is not None and "encoder_attention_mask_2" in spec.neutralised_inputs:
+                kwargs["encoder_attention_mask_2"] = torch.ones(
+                    second.shape[0], second.shape[1],
+                    dtype=torch.bool, device=second.device)
+        return original(*args, **kwargs)
+
+    model.forward = forward
+    log.info("%s: neutralised %d mask inputs; the graph carries no attention mask",
+             spec.name, len(spec.neutralised_inputs))
+    return len(spec.neutralised_inputs)
+
+
+class _VideoWrap:
+    """Positional-argument wrapper for ONNX export, named by the spec.
+
+    Same pattern as flux_engines._TransformerWrap and for the same reason:
+    torch.onnx.export traces positionally, the transformer takes keywords and
+    returns a dataclass, and the two architectures do not share an argument
+    order. Passing the wrong set does not fail at export - it produces an engine
+    with the wrong bindings, which renders.
+    """
+
+    def __new__(cls, model, spec: VideoSpec):
+        import torch
+
+        names = tuple(spec.transformer_inputs)
+
+        class _Wrap(torch.nn.Module):
+            def __init__(self, m):
+                super().__init__()
+                self.m = m
+
+            def forward(self, *args):
+                out = self.m(**dict(zip(names, args)), return_dict=False)
+                return out[0] if isinstance(out, (tuple, list)) else out
+
+        return _Wrap(model)
+
+
+def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
+                             height: int, width: int, frames: int,
+                             precision: str = "bf16", opset: int = 20,
+                             dynamo: bool | None = None,
+                             fold: bool = False) -> dict:
+    """Trace one video transformer to ONNX at one envelope point.
+
+    Order matters and is the brief's: dims.json is written **first**, so an
+    export that OOMs or is killed still leaves behind a record of the shape it
+    was meant to be. The FLUX bring-ups left orphan .onnx files whose profile
+    nobody could reconstruct, twice.
+
+    `dynamo` is left to torch's default for bf16, where it traces over
+    FakeTensors and the export costs roughly the weights alone. FP8 must pin it
+    False: dynamo raises ConversionError on ModelOpt's Q/DQ, and the legacy
+    exporter retains activations, which is why the FP8 path calibrates on GPU and
+    then moves the model to CPU for the trace.
+    """
+    import torch
+
+    from flux_engines import patch_norms_for_export
+
+    onnx_dir = Path(onnx_dir)
+    shape = latent_shape(spec, height, width, frames)
+    dims_path = write_dims(spec, onnx_dir, height, width, frames, precision,
+                           extra={"opset": opset,
+                                  "output": TRANSFORMER_OUTPUT,
+                                  "neutralised_inputs": list(spec.neutralised_inputs),
+                                  "text_trim_required": bool(spec.neutralised_inputs)})
+
+    transformer = transformer.eval()
+    device = next(transformer.parameters()).device
+    dtype = next(transformer.parameters()).dtype
+    masks = neutralise_masks(transformer, spec)
+    # Must happen before the trace: F.rms_norm has no ONNX lowering. Shared with
+    # the FLUX path because it is a property of torch, not of an architecture.
+    norms = patch_norms_for_export(transformer)
+
+    dummies = video_dummies(spec, shape, device=device, dtype=dtype)
+    names = tuple(spec.transformer_inputs)
+    path = onnx_dir / "transformer.onnx"
+
+    log.info("exporting %s %s ONNX: opset %d, %s tokens, inputs %s",
+             spec.name, precision, opset, shape["tokens"], names)
+    torch.onnx.export(
+        _VideoWrap(transformer, spec),
+        tuple(dummies[n] for n in names),
+        str(path),
+        input_names=list(names),
+        output_names=[TRANSFORMER_OUTPUT],
+        # The frames and spatial axes are pinned, per section 8.1: over a
+        # 1-to-121 frame profile they span 961x in self-attention work, and
+        # kernel selection cannot be good at both ends of that. The text axis is
+        # dynamic because the same measure puts it at 0.89%, which is what buys
+        # variable-length prompts and therefore removes the mask.
+        dynamic_axes={n: {1: "text"} for n in names
+                      if n.startswith("encoder_hidden_states")},
+        opset_version=opset,
+        **({} if dynamo is None else {"dynamo": dynamo}),
+        # Folding materialises a second copy of every weight, which OOMed the
+        # 2.6B SDXL export on a 44 GB card. TensorRT folds during the build.
+        do_constant_folding=fold,
+    )
+    return {"onnx": str(path), "dims": str(dims_path), "shape": shape,
+            "masks_neutralised": masks, "norms_patched": norms,
+            "inputs": list(names), "precision": precision}
+
+
+def video_profiles(spec: VideoSpec, shape: dict) -> dict:
+    """(min, opt, max) per input for the TensorRT build.
+
+    Explicit rather than inferred. build_engines' helper treats every dynamic dim
+    as a CFG batch and pins it to 1..2; a video engine built that way accepts a
+    toy latent, `set_input_shape` then fails for a real one, the output shape
+    stays -1, and the first generation dies allocating a negative tensor. That
+    exact failure is recorded in flux_engines.vae_profiles' docstring.
+    """
+    latent = tuple(shape["latent"])
+    lo, opt, hi = 1, spec.text_len, (spec.text_len_max or spec.text_len)
+    profiles = {"hidden_states": (latent,) * 3,
+                "timestep": ((1,),) * 3}
+    for name in spec.transformer_inputs:
+        if name == "encoder_hidden_states":
+            profiles[name] = tuple((1, n, spec.text_dim) for n in (lo, opt, hi))
+        elif name == "encoder_hidden_states_2":
+            width = spec.text_2_dim
+            second = spec.text_2_len or spec.text_len
+            profiles[name] = tuple((1, n, width) for n in (lo, second, hi))
+    return {n: profiles[n] for n in spec.transformer_inputs}

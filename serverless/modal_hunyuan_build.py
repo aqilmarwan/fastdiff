@@ -50,6 +50,42 @@ probe_image = (
 
 HF_SECRET = modal.Secret.from_name("huggingface-secret")
 
+# Phase 4. Same NGC base as the FLUX builds - it already produces correct FP8 DiT
+# engines, so the base is not the variable being changed - with the Python stack
+# HunyuanVideo 1.5 needs.
+export_image = (
+    modal.Image.from_registry("nvcr.io/nvidia/tensorrt:24.12-py3")
+    .pip_install(
+        "torch>=2.8,<2.10",
+        "torchvision",
+        "diffusers>=0.41",
+        "transformers>=4.57,<5.15",
+        "accelerate>=1.0",
+        "sentencepiece>=0.2",
+        "protobuf>=4.25",
+        "onnx>=1.17",
+        "onnxscript>=0.1",
+        "onnx-graphsurgeon>=0.5",
+        "safetensors>=0.4",
+        "huggingface_hub>=0.26",
+        # Not [torch]: modelopt 0.47 dropped that extra, so asking for it only
+        # prints a warning and resolves to the same wheel. torch is pinned above.
+        "nvidia-modelopt>=0.46",
+        "pulp",
+        "ftfy",
+        extra_index_url="https://download.pytorch.org/whl/cu128",
+    )
+    .env({
+        "HF_HOME": "/cache/hf",
+        "PYTHONPATH": "/root/pipelines",
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        "PYTORCH_ALLOC_CONF": "expandable_segments:True",
+    })
+    .add_local_dir("pipelines", "/root/pipelines", copy=True)
+)
+
+onnx_cache = modal.Volume.from_name("fastdiff-video-onnx", create_if_missing=True)
+
 # Two keep-lists, priced against the same model. The conservative one is what
 # both FLUX bring-ups used: modulation and the entry and exit projections held in
 # high precision. The aggressive one quantises modulation too, which is the
@@ -1280,3 +1316,70 @@ def verify_export_spec(variant: str = PRIMARY, height: int = 720,
                          else "spec agrees with the checkpoint on every "
                               "checkable field"), flush=True)
     return report
+
+
+@app.function(image=export_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=180_000, cpu=8.0, timeout=10800)
+def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
+                        width: int = 1280, frames: int = 121,
+                        force: bool = False) -> dict:
+    """bf16 ONNX for the Hunyuan transformer. CPU, deliberately.
+
+    The brief notes that the dynamo exporter traces over FakeTensors, so a bf16
+    export costs roughly the weights and nothing else. That makes a GPU
+    unnecessary for this half, and the FP8 path already has to trace on CPU
+    because the legacy exporter retains activations - so CPU tracing is the
+    proven path on this project rather than the risky one. 8.33B at bf16 is
+    16.7 GB of weights.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from video_engines import (HUNYUAN_15_720P, export_video_transformer,
+                               latent_shape, video_profiles)
+
+    spec = HUNYUAN_15_720P
+    repo = T2V_VARIANTS[variant]
+    shape = latent_shape(spec, height, width, frames)
+    out = pathlib.Path("/onnx") / f"{spec.name}-{width}x{height}-{frames}f-bf16"
+
+    if (out / "transformer.onnx").exists() and not force:
+        print(f"[exp] already exported, reusing {out}", flush=True)
+        onnx_cache.commit()
+        return {"onnx_dir": str(out), "reused": True}
+
+    # The class comes from the checkpoint's own config, never from a name written
+    # here. Guessing a diffusers path has cost this project an hour twice.
+    from model_probe import read_config
+
+    cfg = read_config(repo, "transformer/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    print(f"[exp] {cfg['_class_name']} from {repo}", flush=True)
+
+    tf = cls.from_pretrained(repo, subfolder="transformer",
+                             dtype=torch.bfloat16).eval()
+    n = sum(p.numel() for p in tf.parameters())
+    print(f"[exp] loaded {n / 1e9:.2f}B params, {n * 2 / 1e9:.1f} GB bf16",
+          flush=True)
+
+    result = export_video_transformer(tf, out, spec, height, width, frames,
+                                      precision="bf16")
+    result["profiles"] = {k: [list(s) for s in v]
+                          for k, v in video_profiles(spec, shape).items()}
+    result["params"] = n
+    (out / "profiles.json").write_text(json.dumps(result["profiles"], indent=2))
+    onnx_cache.commit()
+
+    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
+    result["bytes_on_disk"] = size
+    print(f"\n[exp] wrote {out}: {size / 1e9:.1f} GB\n"
+          f"{json.dumps({k: v for k, v in result.items() if k != 'profiles'}, indent=2)}",
+          flush=True)
+    return result
