@@ -41,6 +41,7 @@ import { balanceMicros } from "@/lib/repo/credits";
 import type { Actor } from "@/lib/repo/actor";
 import type { Generation } from "@/lib/db/schema";
 import { createGenerations, getGenerationsByIds } from "@/lib/repo/generations";
+import { withImageUrl } from "@/lib/storage/images";
 
 /**
  * The size for a requested aspect, if the mode's engine serves it. The backend
@@ -148,7 +149,7 @@ function start(request: Request, actor: Actor, jobs: Generation[], wallet: Recor
     if (event.type !== "settled") return send(event);
     // The job as the studio knows it, now recorded: image, receipt, or refund.
     const [job] = await getGenerationsByIds(actor, [event.id]);
-    if (job) send({ type: "job", job: serializeGeneration(job) });
+    if (job) send({ type: "job", job: serializeGeneration(await withImageUrl(job)) });
     pending.delete(event.id);
     if (pending.size === 0) {
       send({ type: "end" });

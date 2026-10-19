@@ -16,11 +16,14 @@ import { runGeneration, runUpscale, type GenerationEvent } from "@/lib/api/infer
 import type { Logger } from "@/lib/api/logger";
 import type { Generation } from "@/lib/db/schema";
 import { markFailed, markRunning, markSucceeded, sourceImage } from "@/lib/repo/generations";
+import { storage } from "@/lib/storage";
+import { imageDataUrl, keepImage } from "@/lib/storage/images";
 
 /** Run one job on the GPU: an Upscale 2x of its source image, or a generation from its prompt. */
 async function run(job: Generation, onEvent?: (event: GenerationEvent) => void) {
   if (job.sourceId) {
-    const image = await sourceImage(job.sourceId);
+    const source = await sourceImage(job.sourceId);
+    const image = source ? await imageDataUrl(source) : null;
     if (!image) throw new Error("The image to upscale is no longer available.");
     return runUpscale({ image, variantId: job.variantId });
   }
@@ -65,7 +68,11 @@ export function dispatch(
         try {
           await markRunning(job.id);
           const result = await run(job, watch ? (event) => void watch({ ...event, id: job.id }) : undefined);
-          await markSucceeded(job.id, result);
+          const kept = await keepImage(job, result.imageUrl);
+          // Canceled while the GPU worked: nothing to record, and nothing to keep.
+          if (!(await markSucceeded(job.id, { ...kept, metrics: result.metrics })) && kept.mediaKey) {
+            await storage().delete(kept.mediaKey);
+          }
           log.info("generation succeeded", { generationId: job.id });
           await watch?.({ id: job.id, type: "settled", ok: true });
         } catch (error) {

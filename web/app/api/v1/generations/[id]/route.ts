@@ -10,6 +10,7 @@
 import { authenticated, ok } from "@/lib/api/handler";
 import { notFound, conflict } from "@/lib/api/errors";
 import { serializeGeneration } from "@/lib/api/serialize";
+import { withImageUrl } from "@/lib/storage/images";
 import { preflight } from "@/lib/api/cors";
 import { cancelGeneration, getGeneration } from "@/lib/repo/generations";
 
@@ -23,7 +24,7 @@ export const GET = authenticated<Params>(
     const { id } = await params;
     const row = await getGeneration(actor, id);
     if (!row) throw notFound("generation");
-    return ok(serializeGeneration(row));
+    return ok(serializeGeneration(await withImageUrl(row)));
   },
 );
 

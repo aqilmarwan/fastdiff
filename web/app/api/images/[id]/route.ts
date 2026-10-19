@@ -1,9 +1,10 @@
 /**
  * GET /api/images/:id -- a generation's image, as an image.
  *
- * Images live in the database as base64 data URLs (until object storage), and
- * inlining them into a page makes a library of 24 images about 30 MB of HTML.
- * This serves the bytes instead, so pages stay small and tiles load lazily.
+ * Images live in private storage or, from before it, in the database as base64
+ * data URLs (lib/storage/images.ts); inlining them into a page made a library
+ * of 24 images about 30 MB of HTML. This serves the bytes instead, so pages
+ * stay small and tiles load lazily.
  *
  *   ?w=256|384|512|768  a WebP thumbnail at that width, for grids
  *   ?download=1         the original PNG as an attachment
@@ -19,6 +20,7 @@ import sharp from "sharp";
 import { resolveActor } from "@/lib/api/handler";
 import { BRAND } from "@/lib/brand";
 import { getGeneration } from "@/lib/repo/generations";
+import { imageBytes } from "@/lib/storage/images";
 
 const WIDTHS = new Set([256, 384, 512, 768]);
 
@@ -29,10 +31,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!actor) return notFound();
 
   const job = await getGeneration(actor, (await params).id);
-  const match = job?.status === "succeeded" ? /^data:image\/png;base64,(.+)$/.exec(job.imageUrl ?? "") : null;
-  if (!job || !match) return notFound();
+  const png = job?.status === "succeeded" ? await imageBytes(job) : null;
+  if (!job || !png) return notFound();
 
-  const original = Buffer.from(match[1], "base64");
+  const original = Buffer.from(png);
   const url = new URL(request.url);
   const width = Number(url.searchParams.get("w"));
   const headers: Record<string, string> = { "Cache-Control": "private, max-age=31536000, immutable" };

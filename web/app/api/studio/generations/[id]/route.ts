@@ -9,6 +9,7 @@
 import { notFound } from "@/lib/api/errors";
 import { authenticated, ok } from "@/lib/api/handler";
 import { serializeGeneration } from "@/lib/api/serialize";
+import { withImageUrl } from "@/lib/storage/images";
 import { getGeneration } from "@/lib/repo/generations";
 
 type Params = { params: Promise<{ id: string }> };
@@ -19,7 +20,7 @@ export const GET = authenticated<Params>(
     const { id } = await params;
     const job = await getGeneration(actor, id);
     if (!job) throw notFound("generation");
-    return ok(serializeGeneration(job));
+    return ok(serializeGeneration(await withImageUrl(job)));
   },
   { keys: false, anonymous: "read" },
 );

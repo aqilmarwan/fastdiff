@@ -183,12 +183,12 @@ export async function createUpscale(actor: Actor, source: Generation): Promise<G
 }
 
 /** The finished image an upscale job was made from, or null if it is gone. */
-export async function sourceImage(sourceId: string): Promise<string | null> {
+export async function sourceImage(sourceId: string): Promise<Pick<Generation, "kind" | "imageUrl" | "mediaKey"> | null> {
   const [row] = await db
-    .select({ imageUrl: generations.imageUrl })
+    .select({ kind: generations.kind, imageUrl: generations.imageUrl, mediaKey: generations.mediaKey })
     .from(generations)
     .where(and(eq(generations.id, sourceId), eq(generations.status, "succeeded")));
-  return row?.imageUrl ?? null;
+  return row ?? null;
 }
 
 /** Queue one job, paying for it. Null when the balance does not cover it. */
@@ -314,23 +314,28 @@ export async function markRunning(id: string): Promise<void> {
 }
 
 /**
- * Record the image. Only a job still in flight can succeed: one canceled (and
- * refunded) while the GPU was busy stays canceled, rather than becoming an
- * image the customer was given their money back for.
+ * Record the image: as a data URL, or as the key it was kept under in private
+ * storage (lib/storage/images.ts). Only a job still in flight can succeed: one
+ * canceled (and refunded) while the GPU was busy stays canceled, rather than
+ * becoming an image the customer was given their money back for. Returns
+ * whether it was recorded.
  */
 export async function markSucceeded(
   id: string,
-  result: { imageUrl: string; metrics: GenerationMetrics },
-): Promise<void> {
-  await db
+  result: { imageUrl: string | null; mediaKey?: string | null; metrics: GenerationMetrics },
+): Promise<boolean> {
+  const updated = await db
     .update(generations)
     .set({
       status: "succeeded",
       imageUrl: result.imageUrl,
+      mediaKey: result.mediaKey ?? null,
       metrics: result.metrics,
       completedAt: new Date(),
     })
-    .where(and(eq(generations.id, id), inArray(generations.status, ["queued", "running"])));
+    .where(and(eq(generations.id, id), inArray(generations.status, ["queued", "running"])))
+    .returning({ id: generations.id });
+  return updated.length > 0;
 }
 
 /** The GPU could not make it: fail the job and refund it. */
