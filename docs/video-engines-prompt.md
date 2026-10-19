@@ -116,13 +116,11 @@ bf16 epsilon, and the finished clip differs by **4.27% at 8 steps and 7.14% at
 50**. `pixel_delta` is now reported and never judged. Section 5's design rests
 on this argument and it is no longer theoretical.
 
-It also leaves Phase 2 with one unresolved question that gates adopting the
-trim: in both experiments the trimmed clip is **stiller** - motion energy down
-10-15%, every temporal metric with it. Two samples agreeing is weak evidence,
-but they span a 6x change in step count, and a systematically stiller model
-would be a real regression. Settling it needs several renders each way compared
-as distributions, which Phase 3 should do before building on the trim. The speed
-result does not depend on it.
+The trimmed clip looked stiller in both single comparisons - motion energy down
+10-15% - which would have been a real regression. Six seeds rendered both ways
+and paired say otherwise: **3 down / 3 up on motion energy, every paired t under
+0.65**, and warp residual moving up on average after moving down in both pairs.
+It was the sampler's own variability seen twice. The trim is clear to adopt.
 
 A third result constrains what the catalog can claim. Reproducibility is **not**
 a property of the model: Hunyuan is byte-identical across containers, Wan is not

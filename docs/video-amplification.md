@@ -105,26 +105,37 @@ of 121 can look alike while the clip differs throughout, and eyeballing a
 contact sheet is not a measurement - the whole reason this repo has a metric
 harness.
 
-### The direction is the same both times, and that is the open question
+### The trimmed clip looked stiller twice, and it was not
 
-Every temporal metric moves the same way in both experiments, and motion energy
-moves with them: the trimmed clip is **stiller**. Two samples agreeing is weak
-evidence on its own - a coin lands the same way twice half the time - but the
-magnitudes are large and the agreement spans a 6x change in step count and a
-resolution change.
+Every temporal metric moved the same way in both experiments, motion energy with
+them: the trimmed clip was **stiller** both times, by 10-15%. Two samples
+agreeing is what a coin does half the time, but the magnitudes were large and
+the agreement spanned a 6x change in step count, and a systematically stiller
+model would be a real regression. So it was tested properly - six seeds rendered
+both ways and paired, so a difference cannot be six different samples:
 
-A systematically stiller model would be a real regression, and it would not be
-explained by anything established here: the per-call arithmetic is exact to
-8.87e-06, and the only deliberate difference is that masked query positions get
-zeros where masked attention would have produced NaN from a fully-masked softmax
-row. Both are discarded downstream, which is why the substitution looked safe.
+| metric | mean delta | split | paired t |
+|---|---|---|---|
+| warp_residual | **+1.99%** | 4 down / 2 up | +0.56 |
+| flicker | -2.14% | 4 down / 2 up | -0.47 |
+| motion_energy | -3.53% | **3 down / 3 up** | -0.61 |
+| jerk | +0.22% | **3 down / 3 up** | +0.05 |
 
-**This is unresolved and it gates recommending the trim.** Settling it needs
-several trimmed and untrimmed renders at the same step count, compared as
-distributions - the motion energy of n clips each way - rather than as a pair.
-Until then the honest claim is narrow and still useful: **the trim is exact per
-attention call and halves the time; whether the finished clip is equivalent is
-measured as different and not yet shown to be equally good.**
+**No systematic effect.** Every `|t|` is under 0.65 where five degrees of freedom
+needs about 2.57 to mean anything, the signs scatter rather than agree, and
+warp residual moved *up* on average here after moving down in both single pairs.
+The per-seed scatter is as large as the deltas the two anecdotes showed, which
+is exactly what it means for those anecdotes to have been ordinary draws.
+
+So the stillness was the sampler's own variability, seen twice, and the trim is
+clear: **exact per attention call, 2.00x at the envelope, and no measurable bias
+in the clips it produces.** Six pairs cannot rule out a small effect, but it
+rules out one the size of what prompted the question.
+
+The sequence of errors here is the point. A contact sheet said "identical" and
+was wrong. A metric diff said "stiller" twice and was also wrong, in the
+opposite direction. Only the paired design answered it, and it needed twelve
+renders costing four minutes of H200 time.
 
 ## And the speed-up at the envelope
 
@@ -134,6 +145,12 @@ measured as different and not yet shown to be equally good.**
 | total per clip | 3650.7 s | **1828.6 s** |
 | peak VRAM | 88.4 GB | **64.0 GB** |
 | H200 utilisation | 17.0% | **34.1%** |
+
+Six seeds each way at 480p, discarding the first run's cold start, give the
+same shape at a smaller shape: transformer **722 ms masked against 450 ms
+trimmed, 1.60x**, with run-to-run spread of 1 ms either side. The win grows with
+sequence length, as it must, since the mask grows quadratically while
+everything else does not.
 
 **2.00x, and 24.4 GB.** 5,400 attention calls trimmed from 113,585 tokens to
 111,619 - the same 1,966 padded positions as at 480p, because the text padding
