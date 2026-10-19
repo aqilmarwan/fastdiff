@@ -4,7 +4,7 @@
 > skimmed. Section 2 is locked and must not be re-litigated. Every phase in section 14 has
 > an acceptance gate you must meet before moving on, and a stop-and-report condition.
 >
-> Drafted 2026-10-19 from five rounds of direction-setting with the founder, the video
+> Drafted 2026-10-19 from seven rounds of direction-setting with the founder, the video
 > engine track's measurements (`docs/video-phase2-results.md` on the engine branch), a
 > survey of the October 2026 market, and a study of how Higgsfield presents video.
 >
@@ -148,7 +148,7 @@ What not to take:
 
 ## 2. Locked decisions
 
-Decided with the founder on 2026-10-19 across five rounds. Do not reopen these.
+Decided with the founder on 2026-10-19 across seven rounds. Do not reopen these.
 
 1. **Scope: studio and API, sold.** Video generation in the studio and over `/v1`, priced
    per clip, saved to the library.
@@ -188,6 +188,21 @@ Decided with the founder on 2026-10-19 across five rounds. Do not reopen these.
 16. **Snippet GPU budget: $100 cap**, with an estimate before each batch.
 17. **Snippet subjects:** products and ads, cinematic places and nature, fictional people.
     Any person on screen is fictional and the prompt says so (the founder's rule).
+18. **Moderation: self-hosted open classifiers** for prompts, uploads and output frames.
+    User images never leave our infrastructure; we own the thresholds.
+19. **A daily GPU spend breaker at $50** for video: past it, new video jobs are refused
+    with a clear message and the founder is alerted. Raised as revenue arrives.
+20. **Free-credit video is capped at 2 clips per user per day.** Paid and plan credit are
+    never capped.
+21. **Frame interpolation (RIFE, MIT) for the site's snippets now**, Cinema 16 to 32 fps;
+    for customers after launch, as a priced option once measured.
+22. **API: polling and idempotency at launch; signed webhooks as a fast-follow.**
+23. **Headline lead candidate: "Images and video, priced in cents."** Confirmed on the
+    real stage before it ships.
+24. **Square sources for "Animate" are cropped** to 16:9 or 9:16, centred on the most
+    salient region, with a crop frame the user can drag before generating.
+25. **C2PA manifests unsigned at launch,** signed in a fast-follow once a certificate is
+    bought.
 
 ---
 
@@ -228,16 +243,12 @@ receipt on every clip.
 3. **Make it move.** Any image, one click from a clip. Camera moves by name.
 4. **Open models, named.** Wan 2.2, Apache-2.0, on our engines.
 
-### 4.3 Headline **[ASK]**
+### 4.3 Headline
 
-The current headline is "The cheapest image you'll make today." Propose three that widen it
-to video without losing its plainness, for example:
-
-- "Images and video, priced in cents."
-- "The cheapest clip you'll make today."
-- "Make it. Make it move. Pay cents."
-
-Show them to the founder on the real stage before committing.
+The current headline is "The cheapest image you'll make today." The lead candidate is
+**"Images and video, priced in cents."** (decision 23), with "The cheapest clip you'll make
+today." and "Make it. Make it move. Pay cents." as alternates. Show the lead on the real
+stage, on desktop and phone, before it ships.
 
 ### 4.4 Words
 
@@ -257,7 +268,7 @@ Show them to the founder on the real stage before committing.
 |---|---|
 | `/` | The stage becomes a video reel (8.1). A "Make it move" section: presets and an image-to-video before/after. The feed gains a Video tab. Modes show Quick and Cinema with per-clip prices. |
 | `/video` (new) | The video landing page: reel, presets library, image-to-video, modes and prices, API teaser, FAQ. SEO entry point for "AI video generator". |
-| `/video/presets` (new, or a section of `/video`) **[ASK]** | All camera presets as looping cards with their plain descriptions. |
+| `/video#presets` | All camera presets as looping cards with their plain descriptions: a section of `/video` with its own anchor, not a separate page (default). |
 | `/pricing` | Quick and Cinema rows, per clip, with the sourced market comparison. Plans show clips per month as well as images. |
 | `/models`, `/models/[slug]` | Wan 2.2 A14B and TI2V-5B entries: licence, distillation credit (Lightning, Apache-2.0), measured numbers from the engine catalog. |
 | `/api` and docs | `/v1/videos`, uploads, async guide, webhooks if shipped (decision in 16). |
@@ -308,11 +319,11 @@ Show them to the founder on the real stage before committing.
 - **"Make it move"** (new section, after the receipt comparison): left, an image-to-video
   before/after (the still, then the clip it became, with both receipts); right, a strip of
   four preset cards and "All camera moves".
-- **Feed**: a Video tab of real clips (V-D below), first among tabs **[ASK]**.
-- **Modes**: six cards, four image and two video, or two rows **[ASK]**; video cards show
-  per-clip price and "about N s".
-- **Story**: unchanged in structure. Chapter 2 may gain a clip **[ASK]**; do not add a
-  fifth chapter.
+- **Feed**: a Video tab of real clips (V-D below), first among the tabs (default).
+- **Modes**: two rows, images then video (default); video cards show per-clip price and
+  "about N s".
+- **Story**: unchanged (default). It is about why images are cheap; video's case is made on
+  `/video`. Do not add a fifth chapter.
 
 ### 7.2 Video landing `/video`
 
@@ -333,7 +344,7 @@ each clip shown.
 - **Start image (optional)**: drop zone, or pick from the library or the current batch.
   With an image, the prompt field's hint becomes "Describe the motion" and the job is I2V.
 - **Prompt helper**: three motion suggestions for the chosen image or prompt (static
-  templates at launch, no LLM call) **[ASK if an LLM rewrite is wanted later]**.
+  templates at launch, no LLM call).
 - **Job card**: state, elapsed against estimate, then the player (muted, controls, loop
   toggle), the receipt (mode, model, GPU seconds, price, cold start noted separately if
   any), Download MP4, Animate again (same image, new seed), Delete.
@@ -350,9 +361,10 @@ signed URL. Delete removes the R2 objects and the row's media keys.
 ### 7.5 "Animate this image"
 
 On every image tile in studio and library: Animate opens the video composer with the image
-as the start image, Cinema preselected for the 16:9 or 9:16 nearest the image **[ASK how to
-handle 1:1 sources: pad, crop with a chosen focus, or ask]**, and a motion suggestion in the
-prompt.
+as the start image, Cinema preselected, the format nearest the image's shape, and a motion
+suggestion in the prompt. A square or otherwise mismatched image shows a crop frame centred
+on its most salient region (sharp's attention strategy, as the story's filmstrip crop uses),
+which the user can drag before generating (decision 24); the crop is recorded with the job.
 
 ### 7.6 Pricing, models, API pages
 
@@ -442,7 +454,7 @@ Video must not run inside a web request. The flow:
 
 ### 9.2 Storage
 
-- A **private** bucket, `centshot-user` **[ASK name]**, separate from the public
+- A **private** bucket, `centshot-user` (default), separate from the public
   `centshot-media`: never served from `media.centshot.ai`.
 - Keys: `u/<userId>/<jobId>/clip.mp4`, `poster.webp`, and `uploads/<uploadId>.<ext>`.
 - Reads by **signed GET URLs** with short expiry (15 min), minted per request by the API.
@@ -468,11 +480,11 @@ Video must not run inside a web request. The flow:
 
 - Per-plan `parallel` applies to video.
 - Each video app has `max_containers` set from a written budget.
-- **A daily GPU spend breaker [ASK the amount]**: when the day's metered video GPU cost
+- **A daily GPU spend breaker at $50** (decision 19): when the day's metered video GPU cost
   passes it, new video jobs are refused with a clear message and the founder is alerted.
-  Reset at UTC midnight.
-- A per-user daily video cap on free credit (for example 3 clips) to blunt signup abuse
-  **[ASK]**.
+  Reset at UTC midnight. Metered from the callbacks' GPU seconds, not estimated.
+- **Free-credit video capped at 2 clips per user per day** (decision 20); a job is paid from
+  free credit first, and the cap applies only to that part.
 
 ### 9.5 The demo plane
 
@@ -492,8 +504,11 @@ There is **no moderation in the codebase today.** Video and uploads make it mand
 A blocklist for sexual content, minors, and named real people (a list of public figures
 plus a rule for "photo of <Name>" patterns), and an open classifier on the prompt text.
 Blocked before any charge, with a short reason and a link to the acceptable-use page.
-**[ASK self-hosted open classifiers vs a hosted moderation API: privacy and cost against
-accuracy.]**
+
+All checks in this section run on **self-hosted open classifiers** (decision 18): choose
+each model in V0 with its licence, accuracy on a labelled sample, and CPU latency written
+down; thresholds live in config with the sample that set them. Prompts and images never go
+to a third party.
 
 ### 10.2 Uploads (I2V start images)
 
@@ -513,8 +528,8 @@ delivered; block and refund above threshold; log the event.
 ### 10.4 Provenance
 
 - **C2PA content credentials** on every MP4 (generator, model, mode, date, "AI-generated"),
-  signed **[ASK: a signing certificate is needed; until then, unsigned manifest plus
-  metadata]**.
+  **unsigned at launch** and signed in a fast-follow once a certificate is bought
+  (decision 25).
 - The download filename and metadata say Centshot and AI-generated.
 
 ### 10.5 Reports and takedowns
@@ -541,7 +556,8 @@ page.
   frames, seconds }`, `poster`, `metrics: { gpuSeconds, cold }`, `receipt`.
 - `GET /v1/videos` (paged), `DELETE /v1/videos/{id}`.
 - `POST /v1/uploads` (multipart image) returns `{ id, status }` after moderation.
-- Webhooks: `video.succeeded`, `video.failed`, signed **[ASK launch or fast-follow]**.
+- Webhooks: `video.succeeded`, `video.failed`, signed: a **fast-follow** (decision 22).
+  Launch is polling with idempotency; design the job states so webhooks add no new ones.
 - OpenAPI updated, error envelope as everywhere else, docs with curl, JavaScript and
   Python, and an "async in 30 lines" guide.
 
@@ -746,7 +762,7 @@ and the end-card lockup, as phase M did.
 | Clip | Budget |
 |---|---|
 | Stage 16:9, 720p, 5 s | 2.5 MB |
-| Stage 9:16, 720 x 1280, 5 s | 1.5 MB (the Resolve phone budget was 900 KB; real motion costs more) **[ASK]** |
+| Stage 9:16, 720 x 1280, 5 s | 1.5 MB (default; the Resolve phone budget was 900 KB and real motion costs more; lower it at the snippet gate if the clips allow) |
 | Feed clip, 720p | 1.2 MB |
 | Preset preview, 480 px wide, 4 s loop | 350 KB |
 | Before/after clip, 720p | 1.2 MB |
@@ -754,12 +770,13 @@ and the end-card lockup, as phase M did.
 Preset previews loop with a 0.4 s crossfade baked at the seam; a camera move never plays
 backwards.
 
-### 12.6 Frame rate **[ASK]**
+### 12.6 Frame rate
 
 Cinema renders at 16 fps (Wan 2.2's native rate); Quick at 24. 16 fps reads as slightly
-stepped on fast moves. Options: ship native; or interpolate Cinema to 32 fps with RIFE
-(MIT) as a post step, for the snippets only or for customers too. Recommendation:
-interpolate the snippets now, offer it to customers after launch with its own price.
+stepped on fast moves, so **the site's Cinema snippets are interpolated to 32 fps with RIFE
+(MIT)** as a post step (decision 21), recorded in each clip's `post` like Upscale 2x, and
+the receipt says "interpolated to 32 fps". Customers get native 16 fps at launch; the
+option comes after launch, measured and priced.
 
 ---
 
@@ -790,7 +807,8 @@ If the measured cost cannot be priced under the cheapest comparable (decision 4)
 ### V0: plan and contracts (no GPU, starts now)
 
 - The data model, async flow, storage layout and API as migrations, types and an OpenAPI
-  draft; a design doc for moderation with the classifier choice put to the founder.
+  draft; the moderation design, with each self-hosted classifier chosen and measured
+  (decision 18).
 - Market table for video in `lib/pricing/market.ts`, sourced and dated, with the cheapest
   comparable per mode.
 - Studio, `/video`, preset cards and the job card as real components on the demo plane,
@@ -863,19 +881,16 @@ licence (Tencent Community, under 100M MAU) is recorded and shown on its model p
 
 ## 16. Open questions to batch to the founder (the **[ASK]** list)
 
-1. Headline wording (4.3).
-2. Feed tab order and modes layout on the home page (7.1).
-3. A clip in the story's chapter 2 (7.1).
-4. `/video/presets` as a page or a section (5.1).
-5. 1:1 sources for "Animate" (7.5).
-6. Moderation: self-hosted open classifiers or a hosted API (10.1).
-7. C2PA signing certificate (10.4).
-8. Webhooks at launch or fast-follow (11).
-9. Daily GPU spend breaker amount and the free-credit daily clip cap (9.4).
-10. Phone stage clip budget (12.5).
-11. Frame interpolation for Cinema (12.6).
-12. Private bucket name (9.2).
-13. Prices, once measured (V2).
+Settled in seven rounds on 2026-10-19 (section 2). What remains:
+
+1. **Prices,** once measured at the engine gate (V2). Computed, checked against the market
+   on the day, approved by the founder.
+2. **The headline on the real stage** (decision 23), before it ships.
+
+Defaults taken without asking, each stated where it applies and open to override at any
+gate: `/video#presets` as a section rather than a page; the Video feed tab first; modes in
+two rows; the story unchanged; the private bucket named `centshot-user`; a 1.5 MB phone
+stage clip budget.
 
 ---
 
