@@ -129,7 +129,7 @@ function ageInDays(isoDate: string, now: Date): number {
   return (now.getTime() - new Date(`${isoDate}T00:00:00Z`).getTime()) / 86_400_000;
 }
 
-export function isFresh(price: MarketPrice, now: Date = new Date()): boolean {
+export function isFresh(price: { verifiedOn: string }, now: Date = new Date()): boolean {
   return ageInDays(price.verifiedOn, now) <= MAX_AGE_DAYS;
 }
 
@@ -171,3 +171,103 @@ export function savingAgainstMarket(
   const usd = reference.usd - ourUsd;
   return { usd, fraction: usd / reference.usd, reference };
 }
+
+/* ---------------------------------------------------------------- video -- */
+
+/**
+ * Video is compared the same way, under the same rules: the cheapest fresh
+ * price for the same model at the same resolution and length, sourced and
+ * dated, and no claim at all when nothing fresh is on file. A seller's
+ * distilled "fast" product counts as comparable to ours, because ours is
+ * distilled too: like for like, not our distilled clip against their 40-step
+ * one.
+ */
+export type VideoComparable = "wan2.2-a14b-t2v" | "wan2.2-a14b-i2v" | "wan2.2-5b";
+
+export type VideoResolution = "480p" | "720p";
+
+export type VideoBilling =
+  | { kind: "per_video"; usd: Partial<Record<VideoResolution, number>> }
+  /** Per second of output, where the seller counts seconds at a fixed frame rate. */
+  | { kind: "per_second"; usd: Partial<Record<VideoResolution, number>>; countedFps: number };
+
+export type VideoMarketPrice = Omit<MarketPrice, "model" | "billing"> & {
+  model: VideoComparable;
+  billing: VideoBilling;
+};
+
+export const VIDEO_MARKET_PRICES: VideoMarketPrice[] = [
+  {
+    competitor: "Replicate",
+    model: "wan2.2-a14b-t2v",
+    product: "wan-video/wan-2.2-t2v-fast",
+    billing: { kind: "per_video", usd: { "480p": 0.05, "720p": 0.1 } },
+    source: "https://replicate.com/wan-video/wan-2.2-t2v-fast",
+    verifiedOn: "2026-10-19",
+    note: "Read off the model page's pricing table (rendered client-side). A distilled, fast build of Wan 2.2 A14B.",
+  },
+  {
+    competitor: "fal",
+    model: "wan2.2-a14b-t2v",
+    product: "fal-ai/wan/v2.2-a14b/text-to-video",
+    billing: { kind: "per_second", usd: { "480p": 0.04, "720p": 0.08 }, countedFps: 16 },
+    source: "https://fal.ai/models/fal-ai/wan/v2.2-a14b/text-to-video",
+    verifiedOn: "2026-10-19",
+    note: "Seconds are counted at 16 frames per second, so 81 frames bill as 5.06 s.",
+  },
+  {
+    competitor: "Replicate",
+    model: "wan2.2-a14b-i2v",
+    product: "wan-video/wan-2.2-i2v-fast",
+    billing: { kind: "per_video", usd: { "480p": 0.05, "720p": 0.11 } },
+    source: "https://replicate.com/wan-video/wan-2.2-i2v-fast",
+    verifiedOn: "2026-10-19",
+    note:
+      "The base variant. The page also lists an interpolated variant ($0.065 at 480p, $0.145 at 720p); " +
+      "the cheaper base price is the reference.",
+  },
+  {
+    competitor: "Replicate",
+    model: "wan2.2-5b",
+    product: "wan-video/wan-2.2-5b-fast",
+    billing: { kind: "per_video", usd: { "480p": 0.0125, "720p": 0.025 } },
+    source: "https://replicate.com/wan-video/wan-2.2-5b-fast",
+    verifiedOn: "2026-10-19",
+  },
+  {
+    competitor: "fal",
+    model: "wan2.2-5b",
+    product: "fal-ai/wan/v2.2-5b/text-to-video",
+    billing: { kind: "per_video", usd: { "720p": 0.15 } },
+    source: "https://fal.ai/models/fal-ai/wan/v2.2-5b/text-to-video",
+    verifiedOn: "2026-10-19",
+    note: "One price per video; the page states no resolution tiers.",
+  },
+];
+
+export type ClipSpec = { resolution: VideoResolution; frames: number };
+
+/** One clip's price under a seller's billing, in USD; null when they do not sell that resolution. */
+export function clipPriceFor(billing: VideoBilling, clip: ClipSpec): number | null {
+  const rate = billing.usd[clip.resolution];
+  if (rate === undefined) return null;
+  return billing.kind === "per_video" ? rate : rate * (clip.frames / billing.countedFps);
+}
+
+export type VideoMarketReference = { price: VideoMarketPrice; usd: number };
+
+/** The cheapest fresh price for a comparable clip, or null when nothing fresh is on file. */
+export function videoMarketReference(
+  model: VideoComparable,
+  clip: ClipSpec,
+  now: Date = new Date(),
+): VideoMarketReference | null {
+  const candidates = VIDEO_MARKET_PRICES.filter((p) => p.model === model && isFresh(p, now))
+    .flatMap((price) => {
+      const usd = clipPriceFor(price.billing, clip);
+      return usd === null ? [] : [{ price, usd }];
+    })
+    .sort((a, b) => a.usd - b.usd);
+  return candidates[0] ?? null;
+}
+
