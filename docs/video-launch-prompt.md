@@ -115,7 +115,12 @@ ships, 11.3 of the frontend prompt):
 | fal | `wan/v2.2-5b/text-to-video` | | $0.15 a clip |
 
 So the lines to beat are **$0.10 for Cinema T2V, $0.11 for Cinema I2V, and $0.025 for
-Quick**. Quick's is the hard one: under two and a half cents for a 720p clip.
+Quick**. Quick's is the hard one: under two and a half cents for a 720p clip is about **22
+GPU-seconds in total** at $4 an H200-hour, and A14B's VAE decode alone takes 11.7 s. If
+TI2V-5B's decode is anywhere near that, no step count rescues the price. So the **first**
+measurement of TI2V-5B's Phase 0 is one timed VAE decode at 1280 x 704 x 121 (about two
+minutes of H200), before anything else is spent on it; if it fails, Quick does not launch
+under decision 4, and the founder decides what Quick becomes.
 
 The cheap sellers run **distilled** models. So do we, or video is the one thing on
 Centshot that is not cheap. That is why decision 4 exists.
@@ -131,9 +136,10 @@ by call count; the engine gate must replace them with a measurement.
 
 Two more engine-track findings shape the product:
 
-- **Cold start**: 642 s for the first pull of about 70 GB of A14B weights, then 102 s from a
-  Modal cache volume. The cache volume is a precondition of the serving app, and Cinema's
-  `wakeSeconds` starts from 102 s.
+- **Cold start**: 642 s for the first pull of about 70 GB of A14B weights, then 102 s to load
+  them from a Modal cache volume inside a running container. Scheduling, image pull and
+  CUDA init add about 30 to 40 s, so Cinema's `wakeSeconds` is provisionally 140 s and must
+  be measured end to end from spawn. The cache volume is a precondition of the serving app.
 - **Wan is not reproducible across containers**: one container in four diverges by about
   10/255. A seed makes a clip *again*, not *identically*; copy must not promise a
   bit-identical re-render, and the temporal gate for Wan is coarse (about ±24% on flicker,
