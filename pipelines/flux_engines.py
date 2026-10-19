@@ -336,9 +336,29 @@ FLUX_KEEP_EXACT = FLUX1_SCHNELL.keep_exact
 FLUX_KEEP_CONTAINS = FLUX1_SCHNELL.keep_contains
 
 
+def keep_list_param_share(transformer, exact=(), contains=()) -> dict:
+    """What fraction of the model's *weight* this keep-list holds out of FP8.
+
+    The module count that disable_fp8_on_fragile_layers returns answers "did the
+    patterns match anything". This answers the question that decides whether FP8
+    pays at all, and the two can disagree completely: FLUX.2's keep-list matches
+    four modules and holds back 2.5% of the weight, FLUX.1's matches 115 and holds
+    back 18.5%, and FP8 was faster on the first and slower on the second.
+
+    Delegates to model_probe so the number computed here at build time is the same
+    number Phase 0 predicted from a meta-device model, by the same code. If the two
+    ever disagree, that is a finding and not a rounding difference.
+    """
+    from model_probe import param_rows, quantised_param_share
+
+    return quantised_param_share(param_rows(transformer), exact=exact,
+                                 contains=contains)
+
+
 def disable_fp8_on_fragile_layers(transformer, exact=None, contains=None,
                                   spec: FluxSpec = FLUX1_SCHNELL,
-                                  min_expected: int = 1) -> int:
+                                  min_expected: int = 1,
+                                  warn_share: bool = True) -> int:
     """Turn the quantizers off on the fragile modules. Returns how many.
 
     Called after mtq.quantize and before the export. The keep-list comes from the
@@ -373,6 +393,27 @@ def disable_fp8_on_fragile_layers(transformer, exact=None, contains=None,
             f"image with nothing failing at build time. exact={exact} contains={contains} "
             "-- check these against this checkpoint's named_modules()."
         )
+    # The other end of the same mistake, and the one that is silent. Matching too
+    # little raises above; matching too *much* builds a perfectly valid engine that
+    # is mostly not quantised, and the only symptom is latency -- which is why it
+    # went unnoticed on FLUX.1 for an entire bring-up. Warn, never raise: a heavy
+    # keep-list is sometimes the deliberate choice, and the response is to argue
+    # with the keep-list rather than to abort a build that will still run.
+    if warn_share:
+        try:
+            from model_probe import keep_list_warning
+            report = keep_list_param_share(transformer, exact=exact,
+                                           contains=contains)
+        except Exception as exc:                      # never block a build on a diagnostic
+            log.warning("could not compute the keep-list parameter share: %s", exc)
+        else:
+            log.info("%s keep-list: %d modules, %.1f%% of parameters held out of FP8, "
+                     "plan-size ratio floor %.3f", spec.name, n,
+                     100 * report["kept_by_keeplist_share"],
+                     1.0 - report["quantised_share"] / 2.0)
+            warning = keep_list_warning(report)
+            if warning:
+                log.warning("%s: %s", spec.name, warning)
     log.info("kept %d fragile modules out of FP8 (%s)", n, spec.name)
     return n
 
