@@ -488,17 +488,50 @@ def flow_sigmas(steps: int, shift: float, num_train_timesteps: int = 1000):
     `use_dynamic_shifting: false`, which is what Wan 2.2's scheduler config
     selects. Reproducing it here means the expert split is checkable without a
     GPU, a checkpoint, or diffusers installed.
+
+    Verified against the live scheduler at 40 steps and shift 3.0: the sigmas
+    agree to 1.0e-6, which is float32 resolution.
     """
     import numpy as np
 
     if steps < 1:
         raise ValueError(f"steps must be >= 1, got {steps}")
-    alphas = np.linspace(1.0, 1.0 / num_train_timesteps, steps + 1)
-    sigmas = 1.0 - alphas
-    return np.flip(shift * sigmas / (1.0 + (shift - 1.0) * sigmas))[:-1].copy()
+    if shift < 1.0:
+        raise ValueError(f"shift must be >= 1, got {shift}")
+    raw = np.linspace(1.0, 1.0 / num_train_timesteps, steps + 1)[:-1]
+    return shift * raw / (1.0 + (shift - 1.0) * raw)
 
 
-def expert_step_split(steps: int, boundary_ratio: float, shift: float) -> dict:
+def flow_timesteps(steps: int, shift: float, num_train_timesteps: int = 1000):
+    """The integer timesteps the pipeline actually compares against the boundary.
+
+    This is not cosmetic rounding. `WanPipeline.__call__` selects the expert with
+
+        boundary_timestep = boundary_ratio * num_train_timesteps
+        if boundary_timestep is None or t >= boundary_timestep:   # high noise
+
+    where `t` comes from `scheduler.timesteps`, which are **integers**. At 40
+    steps the ladder runs 999, 991, 982, ... 887, 875, 861, and that 875 is the
+    boundary exactly, so it selects the high-noise expert. In continuous sigma
+    space the same step is 874.635 and falls the other way.
+
+    Comparing in sigma space cost one step out of 40 and was only caught by
+    rendering at a second step count: 8 steps put no step near the boundary, so
+    it agreed, and 40 steps disagreed by exactly the rounding.
+    """
+    import numpy as np
+
+    # Truncation, not rounding. Checked against the live scheduler at 40 steps:
+    # truncation reproduces all 40 timesteps (bar index 0, where sigma is 1.0 in
+    # exact arithmetic and 0.99999899 in the scheduler's float32, giving 1000
+    # against 999 - far above any boundary). Rounding disagrees at 9 of the
+    # first 16, including the boundary step itself.
+    return np.trunc(flow_sigmas(steps, shift, num_train_timesteps)
+                    * num_train_timesteps)
+
+
+def expert_step_split(steps: int, boundary_ratio: float, shift: float,
+                      num_train_timesteps: int = 1000) -> dict:
     """How many steps each expert runs, and how many forward calls that is.
 
     Calls are double the steps under true CFG, which both video models use: the
@@ -506,11 +539,13 @@ def expert_step_split(steps: int, boundary_ratio: float, shift: float) -> dict:
     8-step render makes 16 transformer calls. That is the number a timing log
     shows, so it is the number this reports.
     """
-    sigmas = flow_sigmas(steps, shift)
-    high = int((sigmas >= boundary_ratio).sum())
+    timesteps = flow_timesteps(steps, shift, num_train_timesteps)
+    boundary = boundary_ratio * num_train_timesteps
+    high = int((timesteps >= boundary).sum())
     return {
         "steps": steps,
         "shift": shift,
+        "boundary_timestep": boundary,
         "boundary_ratio": boundary_ratio,
         "high_noise_steps": high,
         "low_noise_steps": steps - high,

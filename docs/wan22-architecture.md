@@ -204,24 +204,59 @@ so the expert boundary `b` in shifted space corresponds to an unshifted sigma of
     x >= b / (s - b*(s-1))
 
 With `b = 0.875` and `s = 3.0` that threshold is **0.70**, not 0.875, so the
-high-noise expert owns **30% of the trajectory**, not 12.5%. At `s = 1` the
-formula returns 0.875 and 12.5% exactly - which is the prediction, and confirms
-the error was precisely "assumed no shift" rather than an arithmetic slip.
+high-noise expert owns roughly **30% of the trajectory**, not 12.5%. At `s = 1`
+the formula returns 0.875 and 12.5% exactly - which is the prediction, and
+confirms the error was precisely "assumed no shift" rather than an arithmetic
+slip.
 
-`pipelines/model_probe.py::expert_step_split` reproduces the scheduler's own
-sigma ladder from config alone, and agrees with the one measurement available:
+### And then the closed form was wrong by one step
 
-| steps | high-noise steps | share | CFG calls |
-|---|---|---|---|
-| 8 | 3 | 37.5% | **6 / 10** - matches the render exactly |
-| 40 | **12** | 30.0% | 24 / 56 |
-| 50 | 15 | 30.0% | 30 / 70 |
+The sigma-space form above predicted **12** high-noise steps of 40. The 720p
+envelope render measured **13**. The gap is the boundary step, and it is not a
+rounding nicety:
 
-The measured *time* share, 42.1%, runs above the 37.5% call share because the
-high-noise expert runs first and absorbs cold-start cost: 913 ms per call against
-the low-noise expert's 753 ms for identical shapes and identical configs. That
-gap is warm-up, not architecture, and it is the reason a timing run must discard
-its first steps before any per-expert claim.
+| | sigma | timestep |
+|---|---|---|
+| step 11 | 0.887892 | 887 |
+| **step 12** | **0.875156** | **875** |
+| step 13 | 0.861879 | 861 |
+
+The pipeline does not compare sigmas. `WanPipeline.__call__` computes
+`boundary_timestep = boundary_ratio * num_train_timesteps` and selects the
+high-noise expert when `t >= boundary_timestep`, where `t` comes from
+`scheduler.timesteps` - **integers**. Step 12 truncates to exactly 875, which is
+the boundary, so `>=` puts it on the high-noise side. In continuous sigma space
+0.875156 against 0.875 is a margin of 0.000156 and the comparison went the other
+way for the same reason it should not have been made there at all.
+
+Getting the ladder right mattered too. The raw sigmas run `linspace(1, 1/1000,
+steps+1)[:-1]`, starting at 1.0 rather than 0.999, and timesteps are
+**truncated**, not rounded. Checked against the live scheduler at 40 steps:
+sigmas agree to 1.0e-6, and truncation reproduces every timestep (bar index 0,
+where exact arithmetic gives 1000 and the scheduler's float32 gives 999 - far
+above any boundary). **Rounding disagrees at 9 of the first 16, including the
+boundary step itself.**
+
+This was only caught by rendering at a second step count. At 8 steps no step
+lands near the boundary, so the wrong comparison agreed with the measurement and
+looked confirmed.
+
+`pipelines/model_probe.py::expert_step_split` now reproduces both renders:
+
+| steps | high-noise steps | share | CFG calls | measured |
+|---|---|---|---|---|
+| 8 | 3 | 37.5% | 6 / 10 | **6 / 10** |
+| 40 | **13** | 32.5% | 26 / 54 | **26 / 54** |
+| 50 | 16 | 32.0% | 32 / 68 | - |
+
+The 480p smoke render's *time* share, 42.1%, ran well above its 37.5% call share
+because the high-noise expert goes first and absorbs cold-start cost: 913 ms per
+call against the low-noise expert's 753 ms, for identical shapes and identical
+configs. At 720p, with the warm-up amortised over longer calls, the two agree -
+12189 ms against 12106 ms, a 0.7% gap, and a 32.6% time share against a 32.5%
+call share. **The experts are the same cost per call, as identical configs
+imply**, and a timing run must discard its first steps before any per-expert
+claim.
 
 ### What the correction costs
 
@@ -236,7 +271,7 @@ downstream conclusions change:
   co-resident at 57.2 GB of 141 GB was previously a convenience; with 30% of the
   work on the other side of the boundary it is the only sensible plan.
 - **The solver boundary matters more.** UniPC is second-order and carries state
-  across the switch, which now happens at step 12 of 40 rather than step 5.
+  across the switch, which now happens at step 13 of 40 rather than step 5.
 
 ## Phase 2: measured, bf16, single H200
 
@@ -261,3 +296,24 @@ sequence length, so the transformer's share rises with resolution and frame
 count while the VAE's falls. Wan at the locked 720p envelope will look like
 Hunyuan's 99%, not like this. The honest reading of this table is that **the VAE
 decoder's 6.8% is an upper bound, measured at the smallest shape in the plan.**
+
+## Phase 2: the 720p envelope
+
+1280x720, 81 frames, 40 steps, seed 20261019, fp32 VAE, tiling on. Wan runs at
+16 fps, so five seconds is 81 frames where HunyuanVideo 1.5 needs 121 at 24.
+
+| bucket | calls | ms per call | share |
+|---|---|---|---|
+| transformer_low_noise | 54 | 12106 | 66.4% |
+| transformer_high_noise | 26 | 12189 | 32.2% |
+| vae_decode | 1 | 11690 | 1.2% |
+| text_encode | 1 | 1264 | 0.1% |
+| unaccounted | | | 0.1% |
+
+Total **984 s per clip**, peak VRAM **77.9 GB**, weights load in 102 s from the
+cache volume against 642 s cold.
+
+Transformer share is **98.6%**, which settles the question the 480p smoke render
+left open: its 84.5% was an artefact of the small shape, exactly as predicted
+above. The VAE decoder is 1.2% here and Decision 3's premise does not hold for
+either model.

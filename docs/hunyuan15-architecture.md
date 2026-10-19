@@ -375,3 +375,37 @@ shift 9.0 smears them into the body.
 Tencent config; the conversion's 9.0 is a conversion choice. Every later
 reference render and every FP8 comparison uses 7.0, and the `floor720` clips
 rendered at 9.0 are kept only as the determinism evidence above.
+
+
+## Phase 2: the 121-frame envelope, with tiling
+
+1280x720, 121 frames, 50 steps, shift 9.0, tiling on - the locked envelope, and
+the render that OOMed without tiling.
+
+| bucket | calls | ms per call | share |
+|---|---|---|---|
+| transformer | 100 | 36176 | **99.5%** |
+| vae_decode | 1 | 15956 | 0.4% |
+| text_encode | 2 | 578 | 0.0% |
+
+Total **3636 s per clip**, 60.6 minutes, peak VRAM **88.4 GB**.
+
+The transformer cost scales far worse than the frame count. 49 frames to 121 is
+2.47x more frames and **2.38x more tokens** (46,800 to 111,600), but the per-call
+cost went from 7105 ms to 36176 ms - **5.09x**. Pure quadratic attention would
+predict 5.69x and a purely linear cost 2.38x, so the measured exponent is
+
+    log(5.0916) / log(2.3846) = **1.87**
+
+Attention dominates but has not quite swallowed everything; the remaining 0.13
+is the feed-forward and projection work that scales linearly. Two points fix a
+line through two unknowns and no more, so this is an estimate from the only two
+shapes measured, not a law - but it is enough to say which term is in charge.
+
+That is the single most consequential number in Phase 2, and it points away from
+quantisation. Weight precision attacks the linear part of the cost; at 111,600
+tokens the pipeline is spending its time in attention, which FP8 weights do not
+shrink. **Phase 3's cheap wins - fewer steps through distillation, and caching -
+attack the step count and the sequence directly**, which is why Decision 6
+sequenced them first and why that decision now looks better than when it was
+made.

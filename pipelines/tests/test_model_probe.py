@@ -337,7 +337,12 @@ def test_unshifted_schedule_reproduces_the_prediction_the_doc_got_wrong():
 
 
 def test_the_real_shift_puts_two_and_a_half_times_more_work_on_the_high_expert():
-    """Wan 2.2's own `flow_shift: 3.0` gives 30%, not 12.5%."""
+    """Wan 2.2's own `flow_shift: 3.0` gives 30%, not 12.5%.
+
+    This is the continuous limit. The measured split is a point higher, at
+    32.5%, because the boundary step lands exactly on the boundary timestep -
+    see `test_the_boundary_is_decided_in_integer_timesteps_not_in_sigma_space`.
+    """
     assert mp.high_noise_sigma_threshold(0.875, 3.0) == pytest.approx(0.70)
     assert mp.high_noise_step_share(0.875, 3.0) == pytest.approx(0.30)
 
@@ -354,16 +359,49 @@ def test_closed_form_matches_the_measured_eight_step_render():
     assert split["high_noise_steps"] == 3
 
 
-@pytest.mark.parametrize("steps,expected_high", [(40, 12), (50, 15)])
+@pytest.mark.parametrize("steps,expected_high", [(40, 13), (50, 16)])
 def test_the_share_is_stable_once_the_grid_is_fine_enough(steps, expected_high):
-    """30% of the trajectory, whatever the step count - 12 steps of 40.
+    """About 32% of the trajectory, whatever the step count - 13 steps of 40.
 
-    The doc's "about 5 steps of 40" was wrong by a factor of 2.4, and the error
-    compounds: at 12% a swap strategy pays for itself, at 30% it does not.
+    The doc's "about 5 steps of 40" was wrong by a factor of 2.6, and the error
+    compounds: at 12% a swap strategy pays for itself, at 32% it does not.
     """
     split = mp.expert_step_split(steps, boundary_ratio=0.875, shift=3.0)
     assert split["high_noise_steps"] == expected_high
-    assert split["high_noise_share"] == pytest.approx(0.30, abs=0.005)
+    assert split["high_noise_share"] == pytest.approx(0.32, abs=0.01)
+
+
+def test_the_boundary_is_decided_in_integer_timesteps_not_in_sigma_space():
+    """The one-step miss that only a second measurement could catch.
+
+    At 40 steps the boundary step's sigma is 0.875156, which the scheduler
+    truncates to timestep 875 - exactly `boundary_ratio * 1000`, so
+    `t >= boundary_timestep` selects the high-noise expert. Comparing sigmas
+    against 0.875 in continuous space put it on the other side and predicted 12
+    steps where the render measured 13.
+    """
+    timesteps = mp.flow_timesteps(40, shift=3.0)
+    assert timesteps[12] == 875.0
+    assert timesteps[11] == 887.0 and timesteps[13] == 861.0
+
+
+def test_the_sigma_ladder_matches_the_live_scheduler():
+    """Spot values pulled from UniPCMultistepScheduler on the real repo config.
+
+    These are the numbers the reconstruction is only useful if it reproduces;
+    without them the closed form is an assertion about diffusers, untested.
+    """
+    sigmas = mp.flow_sigmas(40, shift=3.0)
+    for index, value in ((1, 0.99153405), (11, 0.88789248),
+                         (12, 0.87515622), (15, 0.83355546)):
+        assert sigmas[index] == pytest.approx(value, abs=2e-6)
+
+
+def test_the_measured_forty_step_render_is_reproduced_exactly():
+    """The 720p envelope render logged 26 high-noise and 54 low-noise calls."""
+    split = mp.expert_step_split(steps=40, boundary_ratio=0.875, shift=3.0)
+    assert split["high_noise_calls_cfg"] == 26
+    assert split["low_noise_calls_cfg"] == 54
 
 
 def test_sigma_schedule_descends_from_one_and_stays_in_range():
