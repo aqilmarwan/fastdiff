@@ -37,22 +37,67 @@ remainder. Across the two models, Hunyuan has 1.476x Wan's tokens and costs
 2.99x per call, an exponent of **2.81**. Sequence length does not account for
 it, and neither does parameter count, which points the other way.
 
-So something structural is costing HunyuanVideo 1.5 roughly 2x beyond its
-sequence length. Candidates, none yet tested:
+## It is not arithmetic. It is hardware utilisation.
 
-- **The 65-channel input.** `latent_model_input` concatenates
-  `[latents, cond_latents_concat, mask_concat]` at 32 + 32 + 1, and on the T2V
-  path the last 33 channels are **zeros** - `prepare_cond_latents_and_mask` says
-  so itself. That is the patch embedder only, so it should not cost 2x, but it
-  is free to remove and worth eliminating before measuring anything else.
-- **Two text encoders.** Qwen2.5-VL plus a byT5 glyph stream, against Wan's
-  single umT5, and the conditioning tokens join the attention sequence. The
-  token counts above are video tokens only.
-- **Attention structure.** Whether either model factorises spatial and temporal
-  attention rather than running full 3D over the whole sequence.
+Pricing the FLOPs settles it. Counting a multiply-add as two FLOPs, over the
+video stream only, with modulation excluded because it maps one vector per block
+rather than one per token:
 
-This is the first question Phase 3 should answer, because 2x of unexplained cost
-is larger than anything Phase 4 can win.
+| | HunyuanVideo 1.5 | Wan 2.2 A14B |
+|---|---|---|
+| tokens | 111,600 | 75,600 |
+| params applied **per video token** | 2.72B | **11.95B** |
+| linear FLOPs | 6.07e14 | 1.81e15 |
+| attention FLOPs | 5.51e15 | 4.68e15 |
+| attention share | 90% | 72% |
+| **total FLOPs** | **6.12e15** | **6.49e15** |
+| measured per call | 36.18 s | 12.11 s |
+| **achieved** | **169 TFLOP/s** | **536 TFLOP/s** |
+| **H200 utilisation** | **17.1%** | **54.1%** |
+
+**The two models do the same arithmetic - within 6% - and one takes three times
+as long.** Hunyuan is not doing more work; it is using the card three times
+worse. The whole gap is utilisation.
+
+That also explains the 2.81 exponent, which was never a real scaling law: it was
+two different utilisation regimes being fitted as though they were one curve.
+
+Note what the per-token column says about parameter count. HunyuanVideo 1.5 has
+8.33B parameters but applies only **2.72B** to each video token: 32.85% of its
+weight is modulation, which runs once per block, and most of the rest is the
+text stream, which runs over a few hundred conditioning tokens. Wan applies
+11.95B per video token, 4.4x more, and is still 3x faster. **Parameter count is
+close to meaningless as a cost model for these architectures**, which is worth
+remembering before any FP8 speed-up is projected from weight size.
+
+### Why 17%, and what to test
+
+Hypotheses, in the order Phase 3 should try them:
+
+1. **Attention masks force a slow path.** Hunyuan's forward takes
+   `encoder_attention_mask` *and* `encoder_attention_mask_2`, one per
+   conditioning stream, and joins text to video in double-stream blocks. A
+   masked attention call commonly falls out of the flash path onto a kernel that
+   materialises scores - at 111,600 tokens that is catastrophic and would look
+   exactly like this. Wan keeps text in **cross-attention** and leaves video
+   self-attention unmasked. This is the first thing to check and the cheapest.
+2. **Shape.** 16 heads at dim 2048 against 40 heads at 5120. Fewer heads is less
+   parallelism to spread over an H200's SMs, and a narrower model makes every
+   GEMM smaller in two of three dimensions while the sequence carries the rest.
+3. **Block count.** 54 double-stream blocks is 108 attention-and-FFN pairs
+   against Wan's 40, so roughly 2.7x the kernel launches for 0.94x the work.
+4. **The 65-channel input**, whose last 33 channels are structurally zero on the
+   T2V path - `prepare_cond_latents_and_mask` says so itself. Patch embedder
+   only, so it cannot be 3x, but it is free to remove.
+
+Hypothesis 1 is worth stating as a prediction before it is tested, in this doc's
+own spirit: **if Hunyuan's video self-attention is running masked, forcing it
+onto an unmasked flash path is worth more than FP8 and distillation combined.**
+If it is already unmasked, the cause is shape, and shape is not fixable - in
+which case Wan is simply the better engine and the catalog should say so.
+
+Either way this is the first question Phase 3 should answer, because 3x of
+utilisation is larger than anything Phase 4 can win.
 
 ## What this does to the FP8 case
 

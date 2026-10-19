@@ -555,3 +555,66 @@ def expert_step_split(steps: int, boundary_ratio: float, shift: float,
         "continuous_share": high_noise_step_share(boundary_ratio, shift),
         "unshifted_share": high_noise_step_share(boundary_ratio, 1.0),
     }
+
+
+# --------------------------------------------------------------------------
+# Where the time actually goes: FLOPs against measured latency
+#
+# Phase 2 measured Wan 2.2 delivering the same five seconds 3.69x faster than
+# HunyuanVideo 1.5 while running a larger transformer. Sequence length does not
+# explain it (1.48x) and parameter count points the other way. Before chasing
+# architecture, price the arithmetic: if the FLOPs are comparable and the
+# latency is not, the gap is efficiency, which is a different problem with
+# different fixes.
+
+H200_BF16_TFLOPS = 990.0  #: dense bf16 peak, NVIDIA's figure, no sparsity
+
+
+def transformer_flops(tokens: int, dim: int, layers: int, ffn_dim: int,
+                      streams: int = 1, extra_proj_per_layer: int = 0) -> dict:
+    """Forward FLOPs for one transformer call, split into linear and attention.
+
+    Counts a multiply-add as 2 FLOPs. Only the **video** stream is counted
+    against `tokens`: a second text stream, and cross-attention's key and value
+    projections, run over a few hundred conditioning tokens and round to nothing
+    beside 75,600.
+
+    `extra_proj_per_layer` is for cross-attention's query and output projections,
+    which do run per video token. `streams` is for double-stream (MMDiT) blocks
+    where the video half carries its own attention and feed-forward.
+
+    Deliberately omits layer norms, modulation, RoPE and the patch embedder.
+    Modulation is the largest of these and is genuinely free per token - it maps
+    one conditioning vector per block, not one per token, which is why
+    HunyuanVideo 1.5 can hold 32.85% of its parameters in modulation and still
+    apply only 2.72B of 8.33B to each video token.
+    """
+    for name, value in (("tokens", tokens), ("dim", dim), ("layers", layers),
+                        ("ffn_dim", ffn_dim)):
+        if value < 1:
+            raise ValueError(f"{name} must be >= 1, got {value}")
+    attn_proj = 4 * dim * dim                      # q, k, v, out
+    ffn = 2 * dim * ffn_dim                        # up and down
+    per_layer = streams * (attn_proj + ffn) + extra_proj_per_layer * dim * dim
+    linear = 2 * tokens * layers * per_layer
+    # QK^T and (softmax)V, each 2 * seq^2 * dim of multiply-adds.
+    attention = 2 * 2 * layers * tokens * tokens * dim
+    return {"tokens": tokens, "linear": float(linear),
+            "attention": float(attention), "total": float(linear + attention),
+            "params_per_token": float(layers * per_layer),
+            "attention_share": attention / (linear + attention)}
+
+
+def achieved_tflops(flops: float, seconds: float,
+                    peak_tflops: float = H200_BF16_TFLOPS) -> dict:
+    """What fraction of the card a measured call actually used.
+
+    The number that matters when two models with comparable arithmetic have
+    very different latency: it separates "this model does more work" from "this
+    model uses the hardware worse", and only the second is cheaply fixable.
+    """
+    if seconds <= 0:
+        raise ValueError(f"seconds must be positive, got {seconds}")
+    achieved = flops / seconds / 1e12
+    return {"achieved_tflops": achieved, "peak_tflops": peak_tflops,
+            "utilisation": achieved / peak_tflops}

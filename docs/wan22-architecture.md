@@ -317,3 +317,38 @@ Transformer share is **98.6%**, which settles the question the 480p smoke render
 left open: its 84.5% was an artefact of the small shape, exactly as predicted
 above. The VAE decoder is 1.2% here and Decision 3's premise does not hold for
 either model.
+
+
+## Phase 2: the noise floor, also exactly zero
+
+720x1280, 49 frames, 40 steps, fp32 VAE, tiling on, four identical runs.
+
+| metric | mean | tolerance |
+|---|---|---|
+| warp_residual | 10.0079 | **0.0000** |
+| flicker | 3.8980 | **0.0000** |
+| jerk | 7.9647 | **0.0000** |
+| motion_energy | 8.7623 | - |
+| pixel_delta | 0.0000 | **0.0000** |
+
+Byte-identical: one checksum across four runs, 44,690,264 bytes each. This was
+not safe to assume from HunyuanVideo 1.5's result, because Wan decodes through
+an **fp32** VAE with tiling on and runs a **second-order multistep** solver that
+carries state across steps - three more chances to be non-reproducible than
+Hunyuan had, and it took none of them.
+
+Run-to-run timing is as tight as the pixels: 471.1, 470.7 s and the same peak
+VRAM of 74.6 GB on every run, with the expert split landing on 26/54 calls each
+time, exactly as `expert_step_split` predicts.
+
+### Against HunyuanVideo 1.5, with the usual caveat
+
+At matched resolution and length, Wan's clip **moves 26% more** (motion energy
+8.76 against 6.93) while scoring **40% lower warp residual** and **61% lower
+flicker**. Jerk is 15% higher.
+
+That is the direction that cannot be faked by stillness - a clip that moves more
+has more opportunity to flicker, not less - but these are two different videos,
+not one video rendered two ways, so content confounds it. The harness is built
+for within-model comparison, where seed and prompt are held fixed and the only
+variable is precision. Read this as suggestive and not as a ranking.

@@ -422,3 +422,70 @@ def test_a_bigger_shift_hands_the_high_noise_expert_more_work():
 def test_impossible_schedules_are_refused_rather_than_silently_wrong(boundary, shift):
     with pytest.raises(ValueError):
         mp.high_noise_sigma_threshold(boundary, shift)
+
+
+# ---------------------------------------------------------------------------
+# FLOPs against measured latency
+
+
+def test_flops_reproduce_hunyuan_parameters_applied_per_video_token():
+    """2.72B of 8.33B, which is what makes the modulation share affordable.
+
+    54 layers at dim 2048 with mlp_ratio 4. The other 5.6B are the text stream,
+    which runs over a few hundred tokens, and modulation, which runs once per
+    block rather than once per token.
+    """
+    f = mp.transformer_flops(tokens=111_600, dim=2048, layers=54, ffn_dim=8192)
+    assert f["params_per_token"] == pytest.approx(2.718e9, rel=0.01)
+
+
+def test_flops_reproduce_wan_parameters_applied_per_video_token():
+    """11.95B, 4.4x Hunyuan's, from a wider model with cross-attention."""
+    f = mp.transformer_flops(tokens=75_600, dim=5120, layers=40, ffn_dim=13824,
+                             extra_proj_per_layer=2)
+    assert f["params_per_token"] == pytest.approx(11.95e9, rel=0.01)
+
+
+def test_the_two_models_do_the_same_arithmetic_at_the_envelope():
+    """Within 6%, which is the finding: the 3x latency gap is not FLOPs."""
+    hy = mp.transformer_flops(111_600, dim=2048, layers=54, ffn_dim=8192)
+    wan = mp.transformer_flops(75_600, dim=5120, layers=40, ffn_dim=13824,
+                               extra_proj_per_layer=2)
+    assert hy["total"] / wan["total"] == pytest.approx(0.94, abs=0.03)
+    # And both are attention-dominated, so neither is a weight-bound workload.
+    assert hy["attention_share"] > 0.85
+    assert wan["attention_share"] > 0.70
+
+
+def test_utilisation_separates_more_work_from_worse_hardware_use():
+    """The measured calls: 17% of an H200 against 54%."""
+    hy = mp.transformer_flops(111_600, dim=2048, layers=54, ffn_dim=8192)
+    wan = mp.transformer_flops(75_600, dim=5120, layers=40, ffn_dim=13824,
+                               extra_proj_per_layer=2)
+    hy_u = mp.achieved_tflops(hy["total"], 36.176)
+    wan_u = mp.achieved_tflops(wan["total"], 12.106)
+    assert hy_u["utilisation"] == pytest.approx(0.17, abs=0.02)
+    assert wan_u["utilisation"] == pytest.approx(0.54, abs=0.02)
+    assert wan_u["achieved_tflops"] / hy_u["achieved_tflops"] > 3.0
+
+
+def test_attention_grows_quadratically_and_linear_work_does_not():
+    small = mp.transformer_flops(1000, dim=512, layers=2, ffn_dim=2048)
+    big = mp.transformer_flops(2000, dim=512, layers=2, ffn_dim=2048)
+    assert big["attention"] / small["attention"] == pytest.approx(4.0)
+    assert big["linear"] / small["linear"] == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"tokens": 0, "dim": 512, "layers": 2, "ffn_dim": 2048},
+    {"tokens": 10, "dim": 0, "layers": 2, "ffn_dim": 2048},
+    {"tokens": 10, "dim": 512, "layers": 0, "ffn_dim": 2048},
+])
+def test_degenerate_shapes_are_refused(kwargs):
+    with pytest.raises(ValueError):
+        mp.transformer_flops(**kwargs)
+
+
+def test_zero_seconds_is_refused_rather_than_reported_as_infinite_speed():
+    with pytest.raises(ValueError):
+        mp.achieved_tflops(1e15, 0.0)
