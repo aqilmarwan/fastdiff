@@ -10,6 +10,10 @@ import { signInErrorMessage } from "@/lib/auth/errors";
 import { PROVIDERS, PROVIDER_LABELS } from "@/lib/auth/providers";
 import { requireActor } from "@/lib/console/session";
 import { listConnections } from "@/lib/repo/accounts";
+import { clipEmailsOn } from "@/lib/repo/settings";
+import { videoAllowed } from "@/lib/video/service";
+
+import { setClipEmailsAction } from "./actions";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -23,7 +27,7 @@ export default async function SettingsPage({
   const session = await auth();
   const user = session?.user;
 
-  const connections = await listConnections(actor);
+  const [connections, video, clipEmails] = await Promise.all([listConnections(actor), videoAllowed(actor), clipEmailsOn(actor)]);
   const connected = new Set(connections.map((connection) => connection.provider));
   const message = signInErrorMessage(error);
 
@@ -73,6 +77,19 @@ export default async function SettingsPage({
             ))}
           </ul>
         </Panel>
+
+        {video ? (
+          <Panel title="Notifications" hint="Clips take a minute or more. Leave the studio while one renders, and hear when it lands.">
+            <form action={setClipEmailsAction} className="flex items-center gap-3 py-1">
+              <input type="hidden" name="on" value={String(!clipEmails)} />
+              <p className="flex-1 text-sm text-fg">
+                Email me when a clip is ready
+                <span className="block text-xs text-muted">{clipEmails ? `On, to ${user?.email ?? "your email"}.` : "Off."}</span>
+              </p>
+              <Button type="submit">{clipEmails ? "Turn off" : "Turn on"}</Button>
+            </form>
+          </Panel>
+        ) : null}
 
         <Panel
           title="Limits"

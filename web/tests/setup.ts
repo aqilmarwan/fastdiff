@@ -6,9 +6,11 @@
  * aggregate FILTER clauses, so testing against SQLite or a mock would prove
  * nothing about whether they work. Same migrations as production, no container.
  *
- * Two things are stubbed, both because they reach outside the process:
+ * Three things are stubbed, all because they reach outside the process:
  *   * `after()` from next/server, which throws outside a request scope;
- *   * the inference client, so tests never dial a GPU.
+ *   * the inference client, so tests never dial a GPU;
+ *   * private storage, an in-memory store whose signed URLs fetch() answers
+ *     (tests/memory-storage.ts), so presigned uploads run for real.
  */
 
 import { PGlite } from "@electric-sql/pglite";
@@ -18,6 +20,9 @@ import { afterAll, beforeAll, vi } from "vitest";
 
 import { setDb } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
+import { setStorage } from "@/lib/storage";
+
+import { testStore } from "./memory-storage";
 
 // Deferred `after()` work starts inline, so assertions can observe its effects,
 // and is tracked: a test can end while it is still writing (a route queues a
@@ -77,6 +82,9 @@ vi.mock("@/lib/api/inference", () => ({
 }));
 
 let client: PGlite;
+
+setStorage(testStore);
+globalThis.fetch = testStore.intercept(globalThis.fetch);
 
 beforeAll(async () => {
   client = new PGlite();

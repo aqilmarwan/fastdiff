@@ -227,8 +227,8 @@ describe("colour utilities name a real token", () => {
   // border + "b-2"), styles, offsets.
   const NOT_COLOUR =
     /^(xs|sm|base|lg|xl|[2-9]xl|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|x|y|t|r|b|l|s|e|[trblxyse]-\d+|solid|dashed|dotted|double|wavy|none|hidden|collapse|separate|inset|cover|contain|fixed|local|scroll|repeat|no-repeat|auto|from-font|clone|slice|offset-.*|origin-.*|blend-.*|gradient-.*|linear-.*|radial-.*|conic-.*|repeat-.*|clip-.*)$/;
-  // Prose that happens to look like a utility: the model task label.
-  const PROSE = new Set(["text-to-image"]);
+  // Prose that happens to look like a utility: the model task labels.
+  const PROSE = new Set(["text-to-image", "text-to-video"]);
 
   const UTILITY =
     /(?<![\w-])(?:[a-z0-9-]+:)*(text|bg|border(?:-[trblxyse])?|divide|outline|ring|fill|stroke|from|to|via|accent|decoration|caret|placeholder)-([a-z][a-z0-9-]*)(?:\/\d+)?(?![\w-])/g;
@@ -236,8 +236,9 @@ describe("colour utilities name a real token", () => {
   // Exempt: the brand lab, which carries its own palettes, and email templates,
   // which are inline CSS for mail clients -- no Tailwind, no custom properties,
   // so `text-decoration:none` there is CSS, not a utility.
+  const EMAIL_TEMPLATES = new Set(["lib/auth/email.ts", "lib/video/notify.ts"]);
   const files = SOURCES.filter(
-    (file) => !file.includes("%5Fbrand") && !file.startsWith("lib/brand-lab") && file !== "lib/auth/email.ts",
+    (file) => !file.includes("%5Fbrand") && !file.startsWith("lib/brand-lab") && !EMAIL_TEMPLATES.has(file),
   );
 
   it.each(files)("%s uses only declared colours", (file) => {

@@ -10,6 +10,7 @@
 import { authenticated, ok } from "@/lib/api/handler";
 import { notFound, conflict } from "@/lib/api/errors";
 import { serializeGeneration } from "@/lib/api/serialize";
+import { withImageUrl } from "@/lib/storage/images";
 import { preflight } from "@/lib/api/cors";
 import { cancelGeneration, getGeneration } from "@/lib/repo/generations";
 
@@ -22,8 +23,9 @@ export const GET = authenticated<Params>(
   async ({ actor }, { params }) => {
     const { id } = await params;
     const row = await getGeneration(actor, id);
-    if (!row) throw notFound("generation");
-    return ok(serializeGeneration(row));
+    // Clips are /v1/videos; this endpoint is images, as it always was.
+    if (!row || row.kind !== "image") throw notFound("generation");
+    return ok(serializeGeneration(await withImageUrl(row)));
   },
 );
 
@@ -38,7 +40,7 @@ export const DELETE = authenticated<Params>(
     // Nothing was updated. Distinguish "not yours / not real" from "already
     // finished", since only the second is a conflict rather than a 404.
     const existing = await getGeneration(actor, id);
-    if (!existing) throw notFound("generation");
+    if (!existing || existing.kind !== "image") throw notFound("generation");
     throw conflict(`Generation is already ${existing.status} and cannot be canceled.`);
   },
 );

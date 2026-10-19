@@ -31,7 +31,7 @@ export const POST = authenticated<Params>(
     const { id } = await params;
     const source = await getGeneration(actor, id);
     if (!source) throw notFound("generation");
-    if (source.status !== "succeeded" || !source.imageUrl) {
+    if (source.status !== "succeeded" || source.kind !== "image" || !(source.imageUrl || source.mediaKey)) {
       throw invalidRequest("Only a finished image can be upscaled.");
     }
     if (source.sourceId || Math.max(source.width, source.height) > MAX_SOURCE_SIDE) {

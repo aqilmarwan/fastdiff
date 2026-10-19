@@ -24,6 +24,7 @@ import { paginate, serializeGeneration } from "@/lib/api/serialize";
 import { parseBody, parseQuery } from "@/lib/api/validate";
 import { preflight } from "@/lib/api/cors";
 import { createGeneration, listGenerations } from "@/lib/repo/generations";
+import { withImageUrl } from "@/lib/storage/images";
 
 export const OPTIONS = preflight;
 
@@ -58,5 +59,6 @@ export const POST = authenticated("/v1/generations", async ({ request, actor, lo
 export const GET = authenticated("/v1/generations", async ({ request, actor }) => {
   const query = parseQuery(request, listGenerationsQuery);
   const { items, total } = await listGenerations(actor, query);
-  return ok(paginate(items.map(serializeGeneration), total, query.limit, query.offset));
+  const rows = await Promise.all(items.map(withImageUrl));
+  return ok(paginate(rows.map(serializeGeneration), total, query.limit, query.offset));
 });

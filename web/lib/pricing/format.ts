@@ -20,6 +20,16 @@ export function formatUsd(value: number): string {
   return `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+/**
+ * A clip's price. Clips cost cents, not fractions of one, so the four places
+ * that keep image prices in a column would only pad them: "$0.09", "$0.025".
+ * Never fewer than two places, and never rounded.
+ */
+export function formatClipUsd(value: number): string {
+  if (value <= 0 || value >= 0.1) return formatUsd(value);
+  return formatUsd(value).replace(/(\.\d\d\d*?)0+$/, "$1");
+}
+
 /** 0.6667 -> "67%". Savings are shown whole: a decimal point implies precision we do not claim. */
 export function formatPercent(fraction: number): string {
   return `${Math.round(fraction * 100)}%`;

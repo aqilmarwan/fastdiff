@@ -84,3 +84,8 @@ export function stageShots(): { id: string; wide: MediaItem; tall: MediaItem | n
     return { id: shot, wide, tall: resolves.find((item) => item.id === `${shot}-vert`) ?? null };
   });
 }
+
+/** Video model clips (kind "clip"), by their shot in scripts/media/video-shots.json. Empty until snippets are rendered. */
+export function clipsForShots(ids: readonly string[]): MediaItem[] {
+  return ids.flatMap((id) => ITEMS.filter((item) => item.kind === "clip" && item.shot?.id === id));
+}

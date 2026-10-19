@@ -183,12 +183,12 @@ export async function createUpscale(actor: Actor, source: Generation): Promise<G
 }
 
 /** The finished image an upscale job was made from, or null if it is gone. */
-export async function sourceImage(sourceId: string): Promise<string | null> {
+export async function sourceImage(sourceId: string): Promise<Pick<Generation, "kind" | "imageUrl" | "mediaKey"> | null> {
   const [row] = await db
-    .select({ imageUrl: generations.imageUrl })
+    .select({ kind: generations.kind, imageUrl: generations.imageUrl, mediaKey: generations.mediaKey })
     .from(generations)
     .where(and(eq(generations.id, sourceId), eq(generations.status, "succeeded")));
-  return row?.imageUrl ?? null;
+  return row ?? null;
 }
 
 /** Queue one job, paying for it. Null when the balance does not cover it. */
@@ -232,7 +232,8 @@ export async function listGenerations(
   actor: Actor,
   params: ListParams,
 ): Promise<{ items: Generation[]; total: number }> {
-  const filters: SQL[] = [eq(generations.ownerId, actor.userId)];
+  // Images only: clips have their own list (lib/repo/videos.ts, /v1/videos).
+  const filters: SQL[] = [eq(generations.ownerId, actor.userId), eq(generations.kind, "image")];
   if (params.status) filters.push(eq(generations.status, params.status));
   if (params.variantId) filters.push(eq(generations.variantId, params.variantId));
   const where = and(...filters);
@@ -261,7 +262,7 @@ export async function listGenerations(
  * ended cannot be settled again, and the refund's idempotency key
  * ("refund:<id>") makes a second refund impossible even if it could.
  */
-async function settleWithRefund(
+export async function settleWithRefund(
   where: SQL,
   status: "failed" | "canceled",
   error: string | null,
@@ -298,7 +299,7 @@ export async function cancelGeneration(
   id: string,
 ): Promise<Generation | null> {
   const settled = await settleWithRefund(
-    sql`id = ${id} AND owner_id = ${actor.userId}`,
+    sql`id = ${id} AND owner_id = ${actor.userId} AND kind = 'image'`,
     "canceled",
     null,
     "Refund: generation canceled",
@@ -314,23 +315,28 @@ export async function markRunning(id: string): Promise<void> {
 }
 
 /**
- * Record the image. Only a job still in flight can succeed: one canceled (and
- * refunded) while the GPU was busy stays canceled, rather than becoming an
- * image the customer was given their money back for.
+ * Record the image: as a data URL, or as the key it was kept under in private
+ * storage (lib/storage/images.ts). Only a job still in flight can succeed: one
+ * canceled (and refunded) while the GPU was busy stays canceled, rather than
+ * becoming an image the customer was given their money back for. Returns
+ * whether it was recorded.
  */
 export async function markSucceeded(
   id: string,
-  result: { imageUrl: string; metrics: GenerationMetrics },
-): Promise<void> {
-  await db
+  result: { imageUrl: string | null; mediaKey?: string | null; metrics: GenerationMetrics },
+): Promise<boolean> {
+  const updated = await db
     .update(generations)
     .set({
       status: "succeeded",
       imageUrl: result.imageUrl,
+      mediaKey: result.mediaKey ?? null,
       metrics: result.metrics,
       completedAt: new Date(),
     })
-    .where(and(eq(generations.id, id), inArray(generations.status, ["queued", "running"])));
+    .where(and(eq(generations.id, id), inArray(generations.status, ["queued", "running"])))
+    .returning({ id: generations.id });
+  return updated.length > 0;
 }
 
 /** The GPU could not make it: fail the job and refund it. */
@@ -349,14 +355,16 @@ export async function countSince(actor: Actor, since: Date): Promise<number> {
 }
 
 /**
- * Fail jobs left in flight past `staleBefore`.
+ * Fail image jobs left in flight past `staleBefore`.
  *
  * Cron-only, hence unscoped. A serverless function that dies mid-dispatch would
  * otherwise leave a row queued forever, which reads to the user as a hung job.
+ * Images only: a clip legitimately runs for minutes, and is settled by its own
+ * deadline (lib/video/reconcile.ts).
  */
 export async function reconcileStranded(staleBefore: Date): Promise<number> {
   const settled = await settleWithRefund(
-    sql`created_at < ${staleBefore.toISOString()}`,
+    sql`kind = 'image' AND created_at < ${staleBefore.toISOString()}`,
     "failed",
     "Generation did not complete in time and was reconciled.",
     "Refund: generation timed out",

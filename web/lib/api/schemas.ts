@@ -15,6 +15,8 @@ import { z } from "zod";
 
 import { ASPECT_IDS } from "@/lib/aspects";
 import { MODE_IDS } from "@/lib/pricing/config";
+import { VIDEO_FORMAT_IDS, VIDEO_MODE_IDS } from "@/lib/pricing/video";
+import { PRESET_IDS } from "@/lib/video/presets";
 
 export const GENERATION_STATUSES = [
   "queued",
@@ -61,6 +63,52 @@ export const studioGenerationBody = z.object({
   n: z.int().min(1).max(8).default(4),
   aspect: z.enum(ASPECT_IDS).default("1:1"),
 });
+
+/** The part of a start image to use, as fractions of its width and height. */
+export const cropBox = z
+  .object({
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    width: z.number().gt(0).max(1),
+    height: z.number().gt(0).max(1),
+  })
+  .refine((box) => box.x + box.width <= 1.000001 && box.y + box.height <= 1.000001, {
+    message: "The crop must lie inside the image.",
+  })
+  .meta({ id: "CropBox", description: "Fractions of the start image's width and height." });
+
+/** A clip: from a prompt, or from a start image and a prompt describing the motion (docs/video-launch-prompt.md, 7.3). */
+export const createVideoBody = z
+  .object({
+    prompt: z.string().trim().min(1).max(2000).meta({
+      description: "What to make, or with a start image, how it should move.",
+      example: "A slow push-in on a lone lighthouse at blue hour, its beam sweeping the dark sky, one continuous shot.",
+    }),
+    mode: z.enum(VIDEO_MODE_IDS).default("cinema").meta({ description: "quick (Wan 2.2 TI2V-5B) or cinema (Wan 2.2 A14B)." }),
+    format: z.enum(VIDEO_FORMAT_IDS).default("16:9"),
+    preset: z.enum(PRESET_IDS).nullable().default(null).meta({ description: "A camera move to start the prompt with. See GET /v1/videos/presets." }),
+    seed: z.int().min(0).max(2_147_483_647).default(0).meta({ description: "0 picks one, recorded on the job." }),
+    image: z
+      .union([z.object({ generationId: z.string().min(1) }), z.object({ uploadId: z.string().min(1) })])
+      .optional()
+      .meta({ description: "Start from a finished image of yours, or an approved upload." }),
+    crop: cropBox.optional(),
+  })
+  .meta({ id: "CreateVideoBody" });
+
+export const beginUploadBody = z
+  .object({
+    contentType: z.enum(["image/jpeg", "image/png", "image/webp"]).meta({ description: "The type you will PUT; the upload URL accepts that type and no other." }),
+  })
+  .meta({ id: "BeginUploadBody" });
+
+export const listVideosQuery = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    offset: z.coerce.number().int().min(0).default(0),
+    status: z.enum(GENERATION_STATUSES).optional(),
+  })
+  .meta({ id: "ListVideosQuery" });
 
 export const listGenerationsQuery = z
   .object({
@@ -137,6 +185,61 @@ export const generationSchema = z
     completedAt: z.string().nullable(),
   })
   .meta({ id: "Generation" });
+
+const signedUrlSchema = z
+  .object({
+    url: z.string().meta({ description: "A signed URL; fetch the job again for a fresh one once it expires." }),
+    expiresAt: z.string(),
+  })
+  .meta({ id: "SignedUrl" });
+
+export const videoMetricsSchema = z
+  .object({
+    cold: z.boolean().meta({ description: "The GPU had to wake for this clip." }),
+    coldStartSeconds: z.number(),
+    gpuSeconds: z.number().meta({ description: "How long the clip held the GPU: what it cost us to make." }),
+    renderSeconds: z.number(),
+  })
+  .meta({ id: "VideoMetrics" });
+
+export const videoSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum(GENERATION_STATUSES),
+    mode: z.enum(VIDEO_MODE_IDS),
+    model: z.string().nullable(),
+    task: z.enum(["t2v", "i2v"]).meta({ description: "From a prompt (t2v) or from a start image (i2v)." }),
+    format: z.enum(VIDEO_FORMAT_IDS),
+    width: z.int(),
+    height: z.int(),
+    frames: z.int(),
+    fps: z.int(),
+    seconds: z.number().nullable(),
+    prompt: z.string().meta({ description: "What the engine was given, the camera preset's sentence included." }),
+    preset: z.string().nullable(),
+    seed: z.int().meta({
+      description: "Makes the clip again, though not bit-identically: the engine is not reproducible across GPU containers.",
+    }),
+    priceMicros: z.int().meta({
+      description: "What it cost, in millionths of a US dollar, debited when queued. Refunded in full if it fails or is withheld.",
+    }),
+    sourceId: z.string().nullable(),
+    uploadId: z.string().nullable(),
+    crop: cropBox.nullable().meta({ description: "The part of the start image used, when it was not the whole of it." }),
+    video: signedUrlSchema.nullable().meta({ description: "The MP4, silent. Null until the job succeeds." }),
+    poster: signedUrlSchema.nullable(),
+    metrics: videoMetricsSchema.nullable(),
+    error: z.string().nullable(),
+    estimate: z.object({ renderSeconds: z.number(), coldStartSeconds: z.number() }).nullable(),
+    createdAt: z.string(),
+    startedAt: z.string().nullable(),
+    completedAt: z.string().nullable(),
+  })
+  .meta({ id: "Video" });
+
+export const cameraPresetSchema = z
+  .object({ id: z.string(), name: z.string(), line: z.string(), template: z.string() })
+  .meta({ id: "CameraPreset" });
 
 export const variantSchema = z
   .object({
