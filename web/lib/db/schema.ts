@@ -16,6 +16,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   check,
   date,
   index,
@@ -117,6 +118,9 @@ export const apiKeys = pgTable(
 
 /* ---------------------------------------------------------- Generations -- */
 
+/** What a job makes. Video jobs are asynchronous and their media lives in private storage. */
+export const generationKind = pgEnum("generation_kind", ["image", "video"]);
+
 export const generationStatus = pgEnum("generation_status", [
   "queued",
   "running",
@@ -132,6 +136,23 @@ export type GenerationMetrics = {
   throughputStepsPerSec: number;
   vramPeakGB: number;
 };
+
+/**
+ * What a video job reports when it finishes, from the GPU app's callback.
+ * `gpuSeconds` is what the clip held the GPU, which is what it cost us; the
+ * daily spend breaker sums it. A cold start is reported apart, so a receipt can
+ * say what was waiting and what was rendering.
+ */
+export type VideoMetrics = {
+  cold: boolean;
+  coldStartSeconds: number;
+  gpuSeconds: number;
+  renderSeconds: number;
+  vramPeakGB?: number;
+};
+
+/** The part of a start image a clip was made from, as fractions of its width and height. */
+export type CropBox = { x: number; y: number; width: number; height: number };
 
 export const generations = pgTable(
   "generations",
@@ -172,6 +193,26 @@ export const generations = pgTable(
     metrics: jsonb("metrics").$type<GenerationMetrics>(),
     error: text("error"),
 
+    kind: generationKind("kind").notNull().default("image"),
+    /** Where the output lives in private storage (lib/storage), when it is not in `imageUrl`. */
+    mediaKey: text("media_key"),
+    posterKey: text("poster_key"),
+    /** Video only: "16:9" or "9:16", and the clip's frames and rate as rendered. */
+    format: text("format"),
+    frames: integer("frames"),
+    fps: integer("fps"),
+    /** The camera preset the prompt was given (lib/video/presets.ts), if any. */
+    presetId: text("preset_id"),
+    /** An uploaded start image (image-to-video), when it did not come from the library (`sourceId`). */
+    uploadId: text("upload_id").references((): AnyPgColumn => uploads.id, { onDelete: "set null" }),
+    /** The part of the start image the clip was made from, when it was cropped to the format. */
+    startCrop: jsonb("start_crop").$type<CropBox>(),
+    /** The GPU provider's id for the running call, so the reconciler can ask after it. */
+    providerCallId: text("provider_call_id"),
+    /** Past this, a job still in flight is asked after and then settled (video only). */
+    deadlineAt: timestamp("deadline_at", { withTimezone: true }),
+    videoMetrics: jsonb("video_metrics").$type<VideoMetrics>(),
+
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -182,8 +223,109 @@ export const generations = pgTable(
     index("generations_owner_status_idx").on(t.ownerId, t.status),
     // Lets the reconciler find jobs stranded by a function timeout.
     index("generations_status_created_idx").on(t.status, t.createdAt),
+    // The spend breaker's and the free cap's window: one kind, recent rows.
+    index("generations_kind_created_idx").on(t.kind, t.createdAt),
   ],
 );
+
+/* -------------------------------------------------------------- Uploads -- */
+
+export const uploadStatus = pgEnum("upload_status", ["pending", "approved", "blocked"]);
+
+/**
+ * An image a user uploaded to animate (docs/video-launch-prompt.md, 10.2). It
+ * is stored privately, checked before it can be used, and never served
+ * publicly. `sha256` lets a blocked image be refused again on sight.
+ */
+export const uploads = pgTable(
+  "uploads",
+  {
+    id: id(),
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    contentType: text("content_type").notNull(),
+    bytes: integer("bytes").notNull(),
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    sha256: text("sha256").notNull(),
+    status: uploadStatus("status").notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("uploads_owner_created_idx").on(t.ownerId, t.createdAt), index("uploads_sha256_idx").on(t.sha256)],
+);
+
+/* ----------------------------------------------------------- Moderation -- */
+
+export const moderationSubject = pgEnum("moderation_subject", ["prompt", "upload", "output"]);
+export const moderationVerdict = pgEnum("moderation_verdict", ["allow", "block", "review"]);
+
+/**
+ * Every moderation check and what it decided, append-only (10.1 to 10.3). The
+ * classifier and its version are recorded with the scores, so a threshold
+ * changed later can be judged against what it would have done.
+ */
+export const moderationEvents = pgTable(
+  "moderation_events",
+  {
+    id: id(),
+    // Nullable: a check can run before there is an owner to file it under.
+    ownerId: text("owner_id").references(() => users.id, { onDelete: "cascade" }),
+    subject: moderationSubject("subject").notNull(),
+    verdict: moderationVerdict("verdict").notNull(),
+    classifier: text("classifier").notNull(),
+    version: text("version").notNull(),
+    scores: jsonb("scores").$type<Record<string, number>>().notNull(),
+    /** Which rule decided it, in words a reviewer reads. */
+    reason: text("reason"),
+    generationId: text("generation_id").references(() => generations.id, { onDelete: "set null" }),
+    uploadId: text("upload_id").references(() => uploads.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("moderation_events_owner_created_idx").on(t.ownerId, t.createdAt)],
+);
+
+/* -------------------------------------------------------------- Reports -- */
+
+export const reportReason = pgEnum("report_reason", ["likeness", "minor", "sexual", "violence", "other"]);
+export const reportStatus = pgEnum("report_status", ["open", "actioned", "dismissed"]);
+
+/**
+ * A report against a clip or image (10.5). A report alleging likeness or a
+ * minor hides the target until it is resolved; the resolution is kept.
+ */
+export const reports = pgTable(
+  "reports",
+  {
+    id: id(),
+    generationId: text("generation_id").references(() => generations.id, { onDelete: "set null" }),
+    reporterId: text("reporter_id").references(() => users.id, { onDelete: "set null" }),
+    reporterEmail: text("reporter_email"),
+    reason: reportReason("reason").notNull(),
+    details: text("details").notNull().default(""),
+    status: reportStatus("status").notNull().default("open"),
+    resolution: text("resolution"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [index("reports_status_created_idx").on(t.status, t.createdAt)],
+);
+
+/* -------------------------------------------------------------- Settings -- */
+
+/**
+ * A user's preferences, beside the Auth.js `user` table rather than in it, so
+ * the adapter's table stays the shape the adapter expects.
+ */
+export const userSettings = pgTable("user_settings", {
+  ownerId: text("owner_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  /** Email me when a clip is ready (opt-in, decision 9). */
+  notifyVideoEmail: boolean("notify_video_email").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /* ------------------------------------------------------------- Credits -- */
 
@@ -348,3 +490,6 @@ export type UsageEvent = typeof usageEvents.$inferSelect;
 export type LedgerEntry = typeof creditLedger.$inferSelect;
 export type AnonymousSession = typeof anonymousSessions.$inferSelect;
 export type Subscription = typeof subscriptions.$inferSelect;
+export type Upload = typeof uploads.$inferSelect;
+export type ModerationEvent = typeof moderationEvents.$inferSelect;
+export type Report = typeof reports.$inferSelect;

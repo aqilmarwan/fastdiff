@@ -79,6 +79,9 @@ export const VIDEO_MODES: VideoMode[] = [
     promptOnly: true,
     comparable: { t2v: "wan2.2-5b", i2v: "wan2.2-5b" },
     // Target: under Replicate's Wan 2.2 5B Fast at $0.025 a 720p clip (2026-10-19).
+    // That is about 22 GPU-seconds in all at $4 an H200-hour, and A14B's VAE decode
+    // alone takes 11.7 s: TI2V-5B's decode, unmeasured, decides whether Quick can
+    // launch at all, and is the first thing its Phase 0 times.
     priceMicros: 20_000,
     wakeSeconds: 90,
     renderSeconds: 20,
@@ -104,9 +107,11 @@ export const VIDEO_MODES: VideoMode[] = [
     // (scaled from a measured 984 s at 40 steps with CFG; 8 steps would be $0.122,
     // over the line), so the price stands or falls with Lightning's 4-step quality.
     priceMicros: 90_000,
-    // Measured on the engine track: 102 s to load the A14B weights from a Modal cache
-    // volume (642 s on a cold first pull, which the volume exists to prevent).
-    wakeSeconds: 120,
+    // The engine track measured 102 s to load the A14B weights from a Modal cache
+    // volume (642 s on a cold first pull, which the volume exists to prevent), inside
+    // a running container; scheduling, image pull and CUDA init add about 30-40 s.
+    // To be measured end to end from spawn at the engine gate.
+    wakeSeconds: 140,
     renderSeconds: 62,
     provisional: true,
   },

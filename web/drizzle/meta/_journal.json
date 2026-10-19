@@ -43,6 +43,13 @@
       "when": 1792233311612,
       "tag": "0005_upscale",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1792411128580,
+      "tag": "0006_video",
+      "breakpoints": true
     }
   ]
 }
