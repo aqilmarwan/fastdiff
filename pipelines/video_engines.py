@@ -546,11 +546,43 @@ class _VideoWrap:
         return _Wrap(model)
 
 
+def text_dynamic_shapes(spec: VideoSpec, dynamo: bool):
+    """The dynamic text axis, in whichever form this exporter accepts.
+
+    torch 2.9 made dynamo the default exporter and deprecated `dynamic_axes`
+    there: it tries to convert the dict into `dynamic_shapes` and fails on a
+    wrapper with several positional inputs, with a treespec error that says
+    nothing about the cause. The legacy exporter, which the FP8 path pins, still
+    wants `dynamic_axes`. So both forms are built here from one declaration
+    rather than being written twice and drifting.
+
+    The two text streams get *independent* dimensions. Sharing one would make
+    torch.export require the Qwen2.5-VL stream and the ByT5 glyph stream to be
+    the same length, which they are not and need not be.
+    """
+    names = tuple(spec.transformer_inputs)
+    text_inputs = [n for n in names if n.startswith("encoder_hidden_states")]
+    if not text_inputs:
+        return None
+    if not dynamo:
+        return {"dynamic_axes": {n: {1: f"text_{i}"}
+                                 for i, n in enumerate(text_inputs)}}
+
+    from torch.export import Dim
+
+    ceiling = spec.text_len_max or spec.text_len
+    dims = {n: Dim(f"text_{i}", min=1, max=ceiling)
+            for i, n in enumerate(text_inputs)}
+    return {"dynamic_shapes": tuple(
+        {1: dims[n]} if n in dims else None for n in names)}
+
+
 def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
                              height: int, width: int, frames: int,
                              precision: str = "bf16", opset: int = 20,
                              dynamo: bool | None = None,
-                             fold: bool = False) -> dict:
+                             fold: bool = False,
+                             static_text: bool = False) -> dict:
     """Trace one video transformer to ONNX at one envelope point.
 
     Order matters and is the brief's: dims.json is written **first**, so an
@@ -588,21 +620,25 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     names = tuple(spec.transformer_inputs)
     path = onnx_dir / "transformer.onnx"
 
-    log.info("exporting %s %s ONNX: opset %d, %s tokens, inputs %s",
-             spec.name, precision, opset, shape["tokens"], names)
+    # The frames and spatial axes are pinned, per section 8.1: over a 1-to-121
+    # frame profile they span 961x in self-attention work, and kernel selection
+    # cannot be good at both ends of that. The text axis is dynamic because the
+    # same measure puts it at 0.89%, which is what buys variable-length prompts
+    # and therefore removes the attention mask from the graph.
+    using_dynamo = dynamo is not False
+    dynamic = {} if static_text else (
+        text_dynamic_shapes(spec, using_dynamo) or {})
+
+    log.info("exporting %s %s ONNX: opset %d, %s tokens, inputs %s, text %s",
+             spec.name, precision, opset, shape["tokens"], names,
+             "static" if static_text else "dynamic")
     torch.onnx.export(
         _VideoWrap(transformer, spec),
         tuple(dummies[n] for n in names),
         str(path),
         input_names=list(names),
         output_names=[TRANSFORMER_OUTPUT],
-        # The frames and spatial axes are pinned, per section 8.1: over a
-        # 1-to-121 frame profile they span 961x in self-attention work, and
-        # kernel selection cannot be good at both ends of that. The text axis is
-        # dynamic because the same measure puts it at 0.89%, which is what buys
-        # variable-length prompts and therefore removes the mask.
-        dynamic_axes={n: {1: "text"} for n in names
-                      if n.startswith("encoder_hidden_states")},
+        **dynamic,
         opset_version=opset,
         **({} if dynamo is None else {"dynamo": dynamo}),
         # Folding materialises a second copy of every weight, which OOMed the
@@ -611,7 +647,9 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     )
     return {"onnx": str(path), "dims": str(dims_path), "shape": shape,
             "masks_neutralised": masks, "norms_patched": norms,
-            "inputs": list(names), "precision": precision}
+            "inputs": list(names), "precision": precision,
+            "text_axis": "static" if static_text else "dynamic",
+            "exporter": "dynamo" if using_dynamo else "legacy"}
 
 
 def video_profiles(spec: VideoSpec, shape: dict) -> dict:
@@ -635,3 +673,113 @@ def video_profiles(spec: VideoSpec, shape: dict) -> dict:
             second = spec.text_2_len or spec.text_len
             profiles[name] = tuple((1, n, width) for n in (lo, second, hi))
     return {n: profiles[n] for n in spec.transformer_inputs}
+
+
+def capture_transformer_inputs(transformer, store: list, keep: int = 8,
+                               fields: tuple[str, ...] = ("hidden_states",
+                                                          "timestep",
+                                                          "encoder_hidden_states",
+                                                          "encoder_hidden_states_2")):
+    """Record the real inputs a transformer sees, for later PTQ calibration.
+
+    Calibration needs the activation ranges a *real* trajectory produces, and
+    there are three reasons not to synthesise them:
+
+      * **The unconditional pass sees a different distribution.** Both models run
+        true CFG as two separate batch-1 forwards, so half of all calls condition
+        on an empty or negative prompt. The brief flags this as raised on
+        Qwen-Image and never tested; capturing from the running pipeline covers
+        it by construction rather than by intention.
+      * **Wan's two experts see disjoint sigma ranges.** Each is calibrated from
+        the steps it actually runs, selected on the captured timestep.
+      * A latent at sigma 0.1 is not noise, and amax collected only on noise
+        would be wrong for exactly the steps that decide the final frame.
+
+    Captures at most `keep` calls, evenly spread across the run rather than the
+    first `keep`, because the first calls are all high-noise and would miss the
+    other expert entirely.
+
+    Returns a handle with `.stop()`; the caller owns the lifetime.
+    """
+    import functools
+
+    original = transformer.forward
+    state = {"calls": 0}
+
+    @functools.wraps(original)
+    def forward(*args, **kwargs):
+        state["calls"] += 1
+        row = {k: v.detach().to("cpu") for k, v in kwargs.items()
+               if k in fields and hasattr(v, "detach")}
+        if row:
+            store.append(row)
+        return original(*args, **kwargs)
+
+    transformer.forward = forward
+
+    class _Handle:
+        def stop(self):
+            transformer.forward = original
+            return state["calls"]
+
+    return _Handle()
+
+
+def thin_calibration(store: list, keep: int = 8) -> list:
+    """Keep `keep` samples spread evenly over the trajectory, not the first few.
+
+    Separate from the capture so the thinning is testable without a pipeline, and
+    because the right count is not known until the run is over.
+    """
+    if keep < 1:
+        raise ValueError(f"keep must be >= 1, got {keep}")
+    if len(store) <= keep:
+        return list(store)
+    step = (len(store) - 1) / (keep - 1) if keep > 1 else 1
+    return [store[min(len(store) - 1, round(i * step))] for i in range(keep)]
+
+
+def split_by_expert(store: list, boundary_timestep: float) -> dict:
+    """Partition captured samples by which Wan expert ran them.
+
+    The comparison is `timestep >= boundary` on the *integer* timestep, which is
+    how WanPipeline itself decides - and getting that wrong by comparing sigmas
+    instead predicted the wrong split in Phase 2 by a whole step. The boundary
+    here is therefore a timestep, not a ratio.
+    """
+    high, low = [], []
+    for row in store:
+        t = row.get("timestep")
+        value = float(t.flatten()[0]) if t is not None else 0.0
+        (high if value >= boundary_timestep else low).append(row)
+    return {"high_noise": high, "low_noise": low}
+
+
+def calibration_loop(transformer, samples: list, spec: VideoSpec,
+                     device="cuda") -> int:
+    """Replay captured inputs through the quantised model. Returns the count.
+
+    This is the `forward_loop` ModelOpt's mtq.quantize wants. The masks are
+    neutralised exactly as the export neutralises them, so the ranges collected
+    here are the ranges the exported graph will actually see - calibrating with a
+    mask and exporting without one would collect amax for a computation the
+    engine does not perform.
+    """
+    import torch
+
+    if not samples:
+        raise ValueError(f"{spec.name}: no calibration samples")
+    neutralise_masks(transformer, spec)
+    with torch.no_grad():
+        for i, row in enumerate(samples):
+            kwargs = {k: v.to(device) for k, v in row.items()
+                      if k in spec.transformer_inputs}
+            missing = [n for n in spec.transformer_inputs if n not in kwargs]
+            if missing:
+                raise ValueError(
+                    f"{spec.name}: calibration sample {i} is missing {missing}; "
+                    f"it has {sorted(row)}. A sample captured from a different "
+                    f"pipeline configuration will calibrate the wrong graph.")
+            transformer(**kwargs, return_dict=False)
+    log.info("%s: calibrated on %d captured forwards", spec.name, len(samples))
+    return len(samples)

@@ -29,6 +29,7 @@ from video_engines import (  # noqa: E402
     WAN22_A14B,
     attention_cost_ratio,
     latent_shape,
+    text_dynamic_shapes,
     video_profiles,
     write_dims,
 )
@@ -194,6 +195,42 @@ def test_profiles_pin_the_latent_and_open_only_the_text():
               f"{prof['encoder_hidden_states'][0][1]}..{hi[1]}")
 
 
+def test_dynamic_text_axis_is_built_for_both_exporters():
+    """torch 2.9 deprecated dynamic_axes under dynamo; the FP8 path still needs it.
+
+    The first export attempt died here, with a treespec error that named nothing
+    useful: `dynamic_axes` under the dynamo exporter is converted to
+    `dynamic_shapes` internally and the conversion fails on a wrapper with
+    several positional inputs. So both forms come from one declaration, and the
+    dynamo form's positional alignment is what this test is really checking -
+    getting it wrong makes the *latent* axis dynamic, which is the opposite of
+    section 8.1's decision and would not raise.
+    """
+    legacy = text_dynamic_shapes(HUNYUAN_15_720P, dynamo=False)
+    assert set(legacy["dynamic_axes"]) == {"encoder_hidden_states",
+                                           "encoder_hidden_states_2"}
+    assert all(axes == {1: f"text_{i}"} for i, axes
+               in enumerate(legacy["dynamic_axes"].values()))
+
+    shapes = text_dynamic_shapes(HUNYUAN_15_720P, dynamo=True)["dynamic_shapes"]
+    names = HUNYUAN_15_720P.transformer_inputs
+    assert len(shapes) == len(names), \
+        f"FAIL: {len(shapes)} dynamic entries for {len(names)} inputs"
+    for name, entry in zip(names, shapes):
+        if name.startswith("encoder_hidden_states"):
+            assert entry is not None and set(entry) == {1}, \
+                f"FAIL: {name} must be dynamic on axis 1, got {entry}"
+        else:
+            assert entry is None, \
+                f"FAIL: {name} must be fully static, got {entry}"
+    # The two streams must not share a dimension: Qwen2.5-VL and the ByT5 glyph
+    # encoder have no reason to be the same length.
+    dims = [next(iter(e.values())) for e in shapes if e]
+    assert dims[0] is not dims[1], "FAIL: the two text streams share a Dim"
+    print(f"[vid]   OK the text axis is dynamic in both exporter dialects, and "
+          f"only the text axis ({len(dims)} independent dims)")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -205,4 +242,5 @@ if __name__ == "__main__":
     test_dims_json_is_written_before_anything_and_is_readable()
     test_only_wan_is_moe()
     test_profiles_pin_the_latent_and_open_only_the_text()
+    test_dynamic_text_axis_is_built_for_both_exporters()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
