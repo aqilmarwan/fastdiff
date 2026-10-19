@@ -44,8 +44,37 @@ of the later phases:
 - Both models run true CFG as two separate batch-1 forwards, so section 8.3's
   unconditional-coverage question applies to both and batch stays 1.
 
-Phase 1, the temporal quality harness, is the next CPU-only phase and needs no
-further approval. Phase 2 onwards needs a green-light.
+**Phase 1 is complete, 2026-10-19,** also with no GPU. `inference/video_score.py`
+holds the metrics and the verdict in plain numpy; `inference/video_backends.py`
+holds clip loading, optical flow and CLIP, plus a CLI that scores a candidate
+against a set of reference runs. 25 tests, and the acceptance gate runs end to
+end on real frame directories with Farneback flow on a laptop.
+
+What it establishes, and what it cost to get right:
+
+- **Warp residual does the job the image path has no metric for.** On synthetic
+  clips, a naive frame difference rates a cleanly *moving* clip as more changed
+  (36.3) than a *flickering* one (22.8), so it would rank the healthy clip worse.
+  The warp residual scores them 0.000 and 21.8.
+- **The tolerance is a t-based prediction interval, after two wrong answers.**
+  Using the observed range of the reference runs rejected clean reruns outright;
+  a flat three sigma still rejected 3 in 30. `t(n-1) * s * sqrt(1 + 1/n)` gives
+  **0 false failures in 30 and 0 missed injections in 120**, at four, six and
+  eight reference runs, down to a flicker amplitude equal to the run-to-run
+  noise.
+- **Four reference runs is the minimum,** because pixel delta is measured against
+  the first run and so yields only n-1 samples. A metric that cannot be floored
+  is reported as unfloored and **fails**, rather than passing by omission.
+- Section 5.1's "VBench subset" is **not** implemented and is not claimed. VBench
+  numbers need its own package, DINO and an interpolation model; what exists here
+  is four metrics of our own with stated definitions. Calling a proxy by a
+  benchmark's name would make the catalogs unreadable against published figures.
+
+The one part of section 5 still outstanding is the **measured** noise floor,
+which needs real clips and therefore a GPU. It is the first thing Phase 2 should
+produce, before any FP8 engine exists.
+
+Phase 2 onwards needs a green-light.
 
 ---
 

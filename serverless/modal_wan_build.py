@@ -329,7 +329,7 @@ def wan_config(repo: str = WAN_CANDIDATES[0], with_anchors: bool = True) -> dict
             out["anchors"] = anchors
             findings["fp8_outlook"] = fp8_outlook(
                 experts["transformer"]["quantised_share"], anchors)
-            print(f"\n[wan] === anchors (measured architectures) ===", flush=True)
+            print("\n[wan] === anchors (measured architectures) ===", flush=True)
             for a in anchors:
                 print(f"[wan]   {a['name']:16s} {a['params_b']}B  "
                       f"quantised {a['quantised_share']:.1%}  "
