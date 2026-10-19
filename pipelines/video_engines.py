@@ -79,6 +79,15 @@ class VideoSpec:
     # and it has its own width and its own mask.
     text_2_dim: int = 0
     text_2_len: int = 0
+    # HunyuanVideo 1.5 takes a third conditioning stream from a vision encoder
+    # and decides which task it is running by inspecting the *value*:
+    # `is_t2v = torch.all(image_embeds == 0)`. A T2V engine therefore bakes zeros
+    # in, which is correct for T2V and wrong for I2V - so the two need separate
+    # engines, which is what locked decision 8 ("T2V first, I2V after") already
+    # implies. Recorded in dims.json, because feeding a real image to a T2V
+    # engine would take the T2V branch and silently ignore it.
+    image_tokens: int = 0
+    image_dim: int = 0
     # One entry per FP8 build of this model: label -> {"exact", "contains"}.
     # A dict rather than a single pair because on Hunyuan the keep-list is not a
     # detail to inherit, it is the decision - its modulation is 32.85% of its
@@ -145,7 +154,9 @@ def latent_shape(spec: VideoSpec, height: int, width: int, frames: int) -> dict:
         "tokens": tokens,
         "text": [1, spec.text_len, spec.text_dim],
         "text_len_max": spec.text_len_max or spec.text_len,
-        "joint_sequence": tokens + spec.text_len,
+        # Every stream that carries real tokens, which on T2V excludes the image
+        # stream entirely. The shipped pipeline's figure is text_len_padded.
+        "joint_sequence": tokens + spec.text_len + (spec.text_2_len or 0),
     }
 
 
@@ -229,8 +240,10 @@ HUNYUAN_15_720P = VideoSpec(
     text_len_padded=1985,          # measured in Phase 2; 19 real, 1,966 padding
     text_2_dim=1472,               # ByT5 glyph encoder, the legible-text stream
     text_2_len=256,
+    image_tokens=729,              # vision_num_semantic_tokens, all masked on T2V
+    image_dim=1152,                # image_embed_dim
     transformer_inputs=("hidden_states", "timestep", "encoder_hidden_states",
-                        "encoder_hidden_states_2"),
+                        "encoder_hidden_states_2", "image_embeds"),
     neutralised_inputs=("encoder_attention_mask", "encoder_attention_mask_2"),
     notes={
         "trim": "exported with a dynamic text axis and all-ones masks folded "
@@ -461,11 +474,102 @@ def video_dummies(spec: VideoSpec, shape: dict, device="cpu", dtype=None,
         "encoder_hidden_states": lambda: torch.randn(1, tlen, spec.text_dim, **kw),
         "encoder_hidden_states_2": lambda: torch.randn(
             1, spec.text_2_len or tlen, spec.text_2_dim, **kw),
+        # Zeros, deliberately: this is what selects the text-to-video path.
+        "image_embeds": lambda: torch.zeros(1, spec.image_tokens,
+                                            spec.image_dim, **kw),
     }
     missing = [n for n in spec.transformer_inputs if n not in available]
     if missing:
         raise ValueError(f"{spec.name}: no dummy defined for {missing}")
     return {n: available[n]() for n in spec.transformer_inputs}
+
+
+def trim_joint_text(transformer, keep: int) -> int:
+    """Drop the masked tail of the joint text stream, and the mask with it.
+
+    This is the proper home of Phase 3's 2.00x, and reading the model was what
+    located it. HunyuanVideo 1.5's forward does not hand the blocks three
+    separate conditioning streams - it concatenates them in validity order:
+
+        [valid_image, valid_byt5, valid_mllm, invalid_image, invalid_byt5, invalid_mllm]
+
+    with a matching mask, so **every masked position is already at the tail**. On
+    the text-to-video path the image stream is 729 tokens whose mask is forced to
+    all-zero (the forward decides `is_t2v = torch.all(image_embeds == 0)` and
+    then multiplies that stream by 0.0), and 729 + 256 ByT5 + 1000 Qwen2.5-VL is
+    exactly the 1,985 text positions Phase 2 measured in the 12.45 GB attention
+    mask.
+
+    So with every supplied text token valid, the stream the blocks need is just
+    its own prefix, and truncating it is arithmetically exact rather than an
+    approximation. After the truncation there is nothing left to mask, which is
+    why the mask can be dropped entirely - and a dropped mask is the whole 2.00x.
+
+    Phase 3 achieved the same thing by patching diffusers' attention dispatcher
+    to index_select inside all 5,400 attention calls. This does it once per
+    forward, and in a form that survives into an exported graph: `keep` is
+    derived from input shapes, not from the mask's contents, so nothing here is
+    data-dependent.
+    """
+    import functools
+
+    blocks = getattr(transformer, "transformer_blocks", None)
+    if blocks is None:
+        raise AttributeError(
+            f"{type(transformer).__name__} has no transformer_blocks; the trim "
+            f"patches the blocks because that is where the mask is consumed")
+
+    # The mask's position is read off the block's own signature, not counted by
+    # hand. The transformer calls its blocks positionally
+    # (hidden_states, encoder_hidden_states, temb, encoder_attention_mask,
+    # image_rotary_emb), and a hardcoded index here would silently blank
+    # `image_rotary_emb` instead if diffusers reordered them - which is a wrong
+    # clip rather than an error, and is the exact failure mode this project has
+    # hit twice from guessing diffusers internals.
+    import inspect
+
+    params = [p for p in inspect.signature(blocks[0].forward).parameters
+              if p != "self"]
+    mask_names = [p for p in params if "mask" in p]
+    if not mask_names:
+        raise AttributeError(
+            f"{type(blocks[0]).__name__}.forward takes no mask argument "
+            f"({params}); there is nothing to drop and the trim would be a "
+            f"silent no-op")
+    text_index = params.index("encoder_hidden_states")
+    mask_indices = {params.index(n) for n in mask_names}
+
+    def patch(block):
+        original = block.forward
+
+        @functools.wraps(original)
+        def forward(*args, **kwargs):
+            args = list(args)
+            if len(args) > text_index:
+                # Idempotent: after the first block the stream is already `keep`
+                # long, and slicing to `keep` again is a no-op.
+                args[text_index] = args[text_index][:, :keep]
+            elif "encoder_hidden_states" in kwargs:
+                kwargs["encoder_hidden_states"] = \
+                    kwargs["encoder_hidden_states"][:, :keep]
+            # Dropped, not replaced with all-ones: an all-ones mask still
+            # materialises [1, 1, S, S] and still takes the masked attention
+            # path, which is the cost being removed.
+            for i in mask_indices:
+                if len(args) > i:
+                    args[i] = None
+            for name in mask_names:
+                if name in kwargs:
+                    kwargs[name] = None
+            return original(*args, **kwargs)
+
+        block.forward = forward
+
+    for block in blocks:
+        patch(block)
+    log.info("trimmed the joint text stream to %d positions in %d blocks, and "
+             "dropped the attention mask", keep, len(blocks))
+    return len(blocks)
 
 
 def neutralise_masks(model, spec: VideoSpec) -> int:
@@ -546,7 +650,7 @@ class _VideoWrap:
         return _Wrap(model)
 
 
-def text_dynamic_shapes(spec: VideoSpec, dynamo: bool):
+def text_dynamic_shapes(spec: VideoSpec, dynamo: bool, varargs: bool = True):
     """The dynamic text axis, in whichever form this exporter accepts.
 
     torch 2.9 made dynamo the default exporter and deprecated `dynamic_axes`
@@ -559,6 +663,16 @@ def text_dynamic_shapes(spec: VideoSpec, dynamo: bool):
     The two text streams get *independent* dimensions. Sharing one would make
     torch.export require the Qwen2.5-VL stream and the ByT5 glyph stream to be
     the same length, which they are not and need not be.
+
+    `varargs` describes the traced module's signature, and it has to, because
+    torch.export matches `dynamic_shapes` against the *pytree* of the inputs
+    rather than against the tensor list. `_VideoWrap.forward` takes `*args`, so
+    that pytree has a single node holding a tuple - and a flat four-element
+    dynamic_shapes against it fails with "inputs has 1 elements, but
+    dynamic_shapes has 4 elements", which is the second thing the first two
+    export attempts died on. One extra level of nesting is the whole fix; it is
+    a parameter rather than a constant so that it stays wrong-proof if the
+    wrapper ever gains an explicit signature.
     """
     names = tuple(spec.transformer_inputs)
     text_inputs = [n for n in names if n.startswith("encoder_hidden_states")]
@@ -573,8 +687,19 @@ def text_dynamic_shapes(spec: VideoSpec, dynamo: bool):
     ceiling = spec.text_len_max or spec.text_len
     dims = {n: Dim(f"text_{i}", min=1, max=ceiling)
             for i, n in enumerate(text_inputs)}
-    return {"dynamic_shapes": tuple(
-        {1: dims[n]} if n in dims else None for n in names)}
+    flat = tuple({1: dims[n]} if n in dims else None for n in names)
+    return {"dynamic_shapes": (flat,) if varargs else flat}
+
+
+def joint_text_keep(spec: VideoSpec, text_len: int | None = None) -> int:
+    """How many joint-text positions a T2V graph needs: the valid ones.
+
+    Everything the model masks sits at the tail of the concatenation, so the
+    count is the sum of the streams that carry real tokens. On T2V that is the
+    two text streams and not the image stream, whose 729 positions are masked
+    out by construction.
+    """
+    return (text_len or spec.text_len) + (spec.text_2_len or 0)
 
 
 def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
@@ -582,7 +707,8 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
                              precision: str = "bf16", opset: int = 20,
                              dynamo: bool | None = None,
                              fold: bool = False,
-                             static_text: bool = False) -> dict:
+                             static_text: bool = False,
+                             trim: bool = True) -> dict:
     """Trace one video transformer to ONNX at one envelope point.
 
     Order matters and is the brief's: dims.json is written **first**, so an
@@ -606,12 +732,17 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
                            extra={"opset": opset,
                                   "output": TRANSFORMER_OUTPUT,
                                   "neutralised_inputs": list(spec.neutralised_inputs),
-                                  "text_trim_required": bool(spec.neutralised_inputs)})
+                                  "text_trim_required": bool(spec.neutralised_inputs),
+                                  "joint_text_keep": joint_text_keep(spec),
+                                  "image_tokens": spec.image_tokens,
+                                  "task": "t2v" if spec.image_tokens else "single"})
 
     transformer = transformer.eval()
     device = next(transformer.parameters()).device
     dtype = next(transformer.parameters()).dtype
     masks = neutralise_masks(transformer, spec)
+    keep = joint_text_keep(spec)
+    trimmed = trim_joint_text(transformer, keep) if (trim and masks) else 0
     # Must happen before the trace: F.rms_norm has no ONNX lowering. Shared with
     # the FLUX path because it is a property of torch, not of an architecture.
     norms = patch_norms_for_export(transformer)
@@ -646,7 +777,8 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
         do_constant_folding=fold,
     )
     return {"onnx": str(path), "dims": str(dims_path), "shape": shape,
-            "masks_neutralised": masks, "norms_patched": norms,
+            "masks_neutralised": masks, "blocks_trimmed": trimmed,
+            "joint_text_keep": keep, "norms_patched": norms,
             "inputs": list(names), "precision": precision,
             "text_axis": "static" if static_text else "dynamic",
             "exporter": "dynamo" if using_dynamo else "legacy"}
@@ -672,6 +804,10 @@ def video_profiles(spec: VideoSpec, shape: dict) -> dict:
             width = spec.text_2_dim
             second = spec.text_2_len or spec.text_len
             profiles[name] = tuple((1, n, width) for n in (lo, second, hi))
+        elif name == "image_embeds":
+            # Pinned, and pinned at zeros by the graph: this input selects the
+            # task, and a T2V engine has exactly one task.
+            profiles[name] = ((1, spec.image_tokens, spec.image_dim),) * 3
     return {n: profiles[n] for n in spec.transformer_inputs}
 
 
@@ -783,3 +919,39 @@ def calibration_loop(transformer, samples: list, spec: VideoSpec,
             transformer(**kwargs, return_dict=False)
     log.info("%s: calibrated on %d captured forwards", spec.name, len(samples))
     return len(samples)
+
+
+def expected_keep_count(model, keep: dict) -> int:
+    """How many quantisable modules this keep-list should protect on this model.
+
+    `disable_fp8_on_fragile_layers`'s `min_expected` exists because matching
+    implausibly few is as bad as matching nothing, and on FLUX.2 the right value
+    turned out not to scale with depth - it was guessed at 20 by scaling from a
+    toy model and the real answer was 10, because FLUX.2 hoists modulation to
+    shared top-level modules. A guess was wrong there and would be wrong here for
+    the opposite reason: Hunyuan's modulation *is* per-block, so its count scales
+    with 54 layers.
+
+    So it is counted rather than guessed, on the same model that is about to be
+    quantised, before ModelOpt touches it. The guard then checks that the set
+    ModelOpt actually attached quantizers to is the set we counted - which is the
+    real question, and a number written in a source file cannot answer it.
+    """
+    import torch.nn as nn
+
+    exact = tuple(keep.get("exact", ()))
+    contains = tuple(keep.get("contains", ()))
+    n = 0
+    for name, module in model.named_modules():
+        if not isinstance(module, (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d)):
+            continue
+        if name in exact or any(k in name for k in contains):
+            n += 1
+    if n == 0:
+        raise RuntimeError(
+            f"this keep-list matches no quantisable module on "
+            f"{type(model).__name__}: exact={exact} contains={contains}. That "
+            f"builds a valid engine which renders noise, which is why it raises "
+            f"here rather than at the export.")
+    log.info("keep-list should protect %d quantisable modules", n)
+    return n

@@ -29,6 +29,9 @@ from video_engines import (  # noqa: E402
     WAN22_A14B,
     attention_cost_ratio,
     latent_shape,
+    expected_keep_count,
+    joint_text_keep,
+    trim_joint_text,
     text_dynamic_shapes,
     video_profiles,
     write_dims,
@@ -94,6 +97,63 @@ def test_neutralised_inputs_are_required_and_deliberately_unbound():
     # Wan has no mask to neutralise: its text is in cross-attention.
     assert WAN22_A14B.neutralised_inputs == ()
     print("[vid]   OK the masks are required by forward and unbound by the graph")
+
+
+def test_the_1985_text_positions_are_accounted_for_stream_by_stream():
+    """Phase 2 measured 1,985. Reading the forward says which streams they are.
+
+    729 vision semantic tokens + 256 ByT5 + 1000 Qwen2.5-VL = 1,985, and the
+    forward concatenates them in validity order with every masked position at
+    the tail. On T2V the whole 729-token image stream is masked out, because the
+    model decides the task by `torch.all(image_embeds == 0)`. That is what makes
+    truncating the stream exact rather than approximate, and the arithmetic
+    agreeing with an independent H200 measurement is the check that the reading
+    was right.
+    """
+    spec = HUNYUAN_15_720P
+    assert spec.image_tokens + spec.text_2_len + 1000 == spec.text_len_padded, (
+        f"FAIL: {spec.image_tokens} + {spec.text_2_len} + 1000 != "
+        f"{spec.text_len_padded}, so the streams do not account for what Phase "
+        f"2 measured")
+    # And what the trimmed graph keeps is the text streams, not the image one.
+    keep = joint_text_keep(spec)
+    assert keep == spec.text_len + spec.text_2_len
+    assert keep < spec.text_len_padded, "FAIL: the trim must shorten the stream"
+    print(f"[vid]   OK 1,985 = {spec.image_tokens} image + {spec.text_2_len} "
+          f"byt5 + 1000 mllm; the T2V graph keeps {keep}")
+
+
+def test_trim_reads_the_mask_position_off_the_signature():
+    """A hardcoded index would blank image_rotary_emb instead. Silently."""
+    import torch
+
+    seen = {}
+
+    class Block(torch.nn.Module):
+        def forward(self, hidden_states, encoder_hidden_states, temb,
+                    encoder_attention_mask, image_rotary_emb):
+            seen["text"] = encoder_hidden_states.shape[1]
+            seen["mask"] = encoder_attention_mask
+            seen["rope"] = image_rotary_emb
+            return hidden_states, encoder_hidden_states
+
+    class Toy(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.transformer_blocks = torch.nn.ModuleList([Block(), Block()])
+
+    model = Toy()
+    assert trim_joint_text(model, keep=12) == 2
+    rope = object()
+    model.transformer_blocks[0].forward(
+        torch.zeros(1, 4, 8), torch.zeros(1, 1985, 8), torch.zeros(1, 8),
+        torch.ones(1, 1985), rope)
+    assert seen["text"] == 12, f"FAIL: kept {seen['text']} text positions"
+    assert seen["mask"] is None, "FAIL: the mask survived the trim"
+    assert seen["rope"] is rope, \
+        "FAIL: the trim blanked image_rotary_emb instead of the mask"
+    print("[vid]   OK the trim drops the mask, keeps 12 text positions, and "
+          "leaves image_rotary_emb alone")
 
 
 def test_hunyuan_joint_sequence_matches_the_mask_phase_2_found():
@@ -212,7 +272,21 @@ def test_dynamic_text_axis_is_built_for_both_exporters():
     assert all(axes == {1: f"text_{i}"} for i, axes
                in enumerate(legacy["dynamic_axes"].values()))
 
-    shapes = text_dynamic_shapes(HUNYUAN_15_720P, dynamo=True)["dynamic_shapes"]
+    # _VideoWrap.forward takes *args, so torch.export sees one pytree node
+    # holding a tuple and the declaration needs one more level of nesting. A
+    # flat tuple here fails with "inputs has 1 elements, but dynamic_shapes has
+    # 4 elements", which is what the second export attempt died on.
+    nested = text_dynamic_shapes(HUNYUAN_15_720P, dynamo=True)["dynamic_shapes"]
+    assert len(nested) == 1 and isinstance(nested[0], tuple), \
+        f"FAIL: a *args wrapper needs ((...),), got {nested}"
+    flat = text_dynamic_shapes(HUNYUAN_15_720P, dynamo=True,
+                               varargs=False)["dynamic_shapes"]
+    # Compared by structure: each call mints fresh Dim objects, which are not
+    # equal to each other even when they describe the same axis.
+    assert len(flat) == len(nested[0]) and \
+        [e is None for e in flat] == [e is None for e in nested[0]], \
+        "FAIL: the nested and flat forms describe different inputs"
+    shapes = nested[0]
     names = HUNYUAN_15_720P.transformer_inputs
     assert len(shapes) == len(names), \
         f"FAIL: {len(shapes)} dynamic entries for {len(names)} inputs"
@@ -231,10 +305,52 @@ def test_dynamic_text_axis_is_built_for_both_exporters():
           f"only the text axis ({len(dims)} independent dims)")
 
 
+def test_expected_keep_count_is_counted_not_guessed():
+    """min_expected must come from the model. Guessing it was wrong on FLUX.2.
+
+    There the value was guessed at 20 by scaling from a toy model and the real
+    answer was 10, because FLUX.2 hoists modulation to shared modules and the
+    count is depth-independent. Hunyuan is the opposite case - per-block
+    modulation over 54 layers - so a single hardcoded number cannot serve both.
+    """
+    import torch
+
+    class Block(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.norm1 = torch.nn.Module()
+            self.norm1.linear = torch.nn.Linear(8, 48)
+            self.attn_q = torch.nn.Linear(8, 8)
+
+    class Toy(torch.nn.Module):
+        def __init__(self, depth):
+            super().__init__()
+            self.blocks = torch.nn.ModuleList(Block() for _ in range(depth))
+            self.proj_out = torch.nn.Linear(8, 4)
+            self.scale = torch.nn.LayerNorm(8)       # not quantisable
+
+    keep = {"exact": ("proj_out",), "contains": ("norm1.linear",)}
+    shallow, deep = expected_keep_count(Toy(2), keep), expected_keep_count(Toy(9), keep)
+    assert (shallow, deep) == (3, 10), f"FAIL: counted {shallow} and {deep}"
+
+    # A keep-list matching nothing raises here rather than at the export, where
+    # it would build a valid engine that renders noise.
+    try:
+        expected_keep_count(Toy(2), {"contains": ("does_not_exist",)})
+    except RuntimeError as exc:
+        assert "renders noise" in str(exc)
+        print("[vid]   OK counted 3 at depth 2 and 10 at depth 9, and a "
+              "keep-list matching nothing raises")
+    else:
+        raise AssertionError("FAIL: a keep-list matching nothing must raise")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
     test_neutralised_inputs_are_required_and_deliberately_unbound()
+    test_the_1985_text_positions_are_accounted_for_stream_by_stream()
+    test_trim_reads_the_mask_position_off_the_signature()
     test_hunyuan_joint_sequence_matches_the_mask_phase_2_found()
     test_frames_axis_is_quadratic_and_text_axis_is_not()
     test_frame_count_off_the_lattice_raises_with_the_nearest_valid_ones()
@@ -243,4 +359,5 @@ if __name__ == "__main__":
     test_only_wan_is_moe()
     test_profiles_pin_the_latent_and_open_only_the_text()
     test_dynamic_text_axis_is_built_for_both_exporters()
+    test_expected_keep_count_is_counted_not_guessed()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")

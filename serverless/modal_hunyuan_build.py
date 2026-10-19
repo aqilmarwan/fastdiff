@@ -81,7 +81,9 @@ export_image = (
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
         "PYTORCH_ALLOC_CONF": "expandable_segments:True",
     })
+    .env({"PYTHONPATH": "/root/pipelines:/root/inference"})
     .add_local_dir("pipelines", "/root/pipelines", copy=True)
+    .add_local_dir("inference", "/root/inference", copy=True)
 )
 
 onnx_cache = modal.Volume.from_name("fastdiff-video-onnx", create_if_missing=True)
@@ -1383,3 +1385,156 @@ def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
           f"{json.dumps({k: v for k, v in result.items() if k != 'profiles'}, indent=2)}",
           flush=True)
     return result
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=120_000, timeout=14400)
+def capture_hunyuan_calibration(variant: str = PRIMARY, prompts: int = 2,
+                                steps: int = 20, keep: int = 8,
+                                height: int = 720, width: int = 1280,
+                                frames: int = 121, seed: int = 20261019,
+                                trim: bool = True) -> dict:
+    """Capture what the transformer really sees, once, for every FP8 build.
+
+    Captured rather than synthesised for the three reasons in
+    `video_engines.capture_transformer_inputs`, the sharpest of which is that
+    half of all forwards are the unconditional pass and condition on a
+    distribution a conditional-only calibration set does not contain. The brief
+    records that as raised on Qwen-Image and never tested.
+
+    Captured once and reused, which is what makes section 8.4's two Hunyuan
+    builds affordable: the GPU cost is paid here, and each FP8 export then
+    replays the same tensors. It also makes the two builds *comparable* - they
+    see identical calibration data, so the only difference between them is the
+    keep-list, which is the experiment.
+
+    `steps` is deliberately below the serving 50. amax is a maximum over a
+    tensor and what it needs is coverage of the sigma range, not the exact
+    ladder; a 20-step run covers the same range at 40% of the cost. Recorded as
+    an assumption rather than a fact.
+    """
+    import json
+    import pathlib
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    import diffusers
+
+    from video_engines import (HUNYUAN_15_720P, capture_transformer_inputs,
+                               thin_calibration)
+    from video_score import CALIBRATION_PROMPTS, assert_disjoint
+
+    assert_disjoint()                      # never calibrate on the scoring set
+    spec = HUNYUAN_15_720P
+    repo = T2V_VARIANTS[variant]
+    out = pathlib.Path("/onnx") / f"{spec.name}-calibration"
+    out.mkdir(parents=True, exist_ok=True)
+
+    pipe = diffusers.DiffusionPipeline.from_pretrained(
+        repo, dtype=torch.bfloat16).to("cuda")
+    if trim:
+        _drop_trivial_attention_mask(trim=True)
+        print("[cal] text trim on: calibrating the graph the engine will be",
+              flush=True)
+
+    store: list = []
+    handle = capture_transformer_inputs(pipe.transformer, store)
+    started = time.time()
+    for i in range(prompts):
+        prompt = CALIBRATION_PROMPTS[i % len(CALIBRATION_PROMPTS)]
+        print(f"[cal] prompt {i}: {prompt[:60]}", flush=True)
+        pipe(prompt=prompt, height=height, width=width, num_frames=frames,
+             num_inference_steps=steps,
+             generator=torch.Generator("cuda").manual_seed(seed + i))
+    calls = handle.stop()
+    elapsed = time.time() - started
+
+    # Thinned after the fact, spread over the trajectory rather than taking the
+    # first few - the first calls are all high-noise.
+    samples = thin_calibration(store, keep=keep * prompts)
+    path = out / "samples.pt"
+    torch.save(samples, path)
+    timesteps = [float(s["timestep"].flatten()[0]) for s in samples]
+    meta = {
+        "repo": repo, "spec": spec.name, "prompts": prompts, "steps": steps,
+        "captured_calls": calls, "kept": len(samples),
+        "timesteps": timesteps, "trim": trim, "seconds": round(elapsed, 1),
+        "fields": sorted(samples[0]), "seed": seed,
+        "height": height, "width": width, "frames": frames,
+        "note": "captured at %d steps, which covers the sigma range the serving "
+                "50-step ladder covers without reproducing it" % steps,
+    }
+    (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+    onnx_cache.commit()
+    print(f"\n[cal] {calls} forwards in {elapsed / 60:.1f} min, kept "
+          f"{len(samples)}\n{json.dumps(meta, indent=2)}", flush=True)
+    return meta
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_image_embeds() -> dict:
+    """What `image_embeds` is, and what the T2V pipeline passes for it.
+
+    The third bf16 export died inside `self.norm_in(image_embeds)` - an argument
+    with a default of None that the forward nonetheless consumes unconditionally.
+    `forward_requires` did not catch it, because a default of None says nothing
+    about whether the body tolerates None. So the body is read here rather than
+    reasoned about, which is the third time on this project that reading beat
+    inferring.
+
+    The module is derived from the class, never from a guessed path: that guess
+    has been wrong twice.
+    """
+    import inspect
+    import re
+
+    import diffusers
+
+    cls = diffusers.HunyuanVideo15Transformer3DModel
+    module = inspect.getmodule(cls)
+    src = inspect.getsource(cls.forward)
+    out: dict = {"module": module.__name__}
+
+    lines = [(i, line) for i, line in enumerate(src.splitlines(), 1)
+             if "image_embeds" in line or "norm_in" in line]
+    out["forward_lines"] = [f"{i}: {line.strip()}" for i, line in lines]
+
+    # Where norm_in and the image path are built, in __init__.
+    init = inspect.getsource(cls.__init__)
+    out["init_lines"] = [line.strip() for line in init.splitlines()
+                         if "norm_in" in line or "image_embed" in line]
+
+    # And what the pipeline actually hands over.
+    pipe_cls = getattr(diffusers, "HunyuanVideo15Pipeline", None)
+    if pipe_cls is not None:
+        psrc = inspect.getsource(pipe_cls.__call__)
+        plines = psrc.splitlines()
+        hits = [i for i, line in enumerate(plines)
+                if re.search(r"image_embeds|self\.transformer\(", line)]
+        out["pipeline_call"] = [
+            f"{i}: {plines[i].strip()}"
+            for h in hits for i in range(max(0, h - 1), min(len(plines), h + 6))
+        ]
+        tsrc = inspect.getsource(cls.forward).splitlines()
+        out["forward_body"] = [f"{i}: {line}" for i, line
+                               in enumerate(tsrc, 1) if i >= 134]
+        out["vision_constants"] = [
+            line.strip() for line in inspect.getsource(pipe_cls).splitlines()
+            if "vision_num_semantic_tokens" in line or "vision_states_dim" in line]
+        prep = [n for n, _ in inspect.getmembers(pipe_cls, inspect.isfunction)
+                if "image" in n or "embed" in n]
+        out["pipeline_helpers"] = prep
+        for name in prep:
+            out[f"helper_{name}"] = inspect.getsource(
+                getattr(pipe_cls, name))[:1800]
+
+    for key, value in out.items():
+        print(f"\n[img] === {key} ===", flush=True)
+        print(value if isinstance(value, str) else "\n".join(map(str, value)),
+              flush=True)
+    return out
