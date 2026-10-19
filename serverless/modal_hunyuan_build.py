@@ -713,3 +713,89 @@ def compare_attention() -> dict:
                     print(f"      {lines[j].rstrip()[:160]}", flush=True)
                 break
     return out
+
+
+# compare_attention showed where the 17% utilisation comes from. Hunyuan's
+# attention processor builds its mask like this:
+#
+#     attention_mask = F.pad(attention_mask, (seq_len - attention_mask.shape[1], 0), value=True)
+#     self_attn_mask_1 = attention_mask.view(b, 1, 1, seq_len).repeat(1, 1, seq_len, 1)
+#     self_attn_mask_2 = self_attn_mask_1.transpose(2, 3)
+#     attention_mask = (self_attn_mask_1 & self_attn_mask_2).bool()
+#
+# a dense [1, 1, seq_len, seq_len] boolean - 12.5 GB at 111,600 tokens - built
+# once per attention call and 54 times per forward. Wan passes None and takes
+# the flash path. This prices the difference directly, with no checkpoint: the
+# same q, k, v, with and without the mask.
+@app.function(image=render_image, gpu="H200", timeout=2400)
+def benchmark_attention_mask(seq_lens: str = "8192,16384,32768,65536",
+                             heads: int = 16, head_dim: int = 128,
+                             warmup: int = 2, iters: int = 5) -> dict:
+    """What the dense attention mask costs, masked against unmasked.
+
+    Hunyuan's mask is all-True over the video tokens by construction - `F.pad`
+    fills them with `value=True` - and only constrains padded text positions. So
+    it is close to a no-op semantically while being the most expensive tensor in
+    the forward. If the unmasked call is several times faster here, the 3x
+    latency gap against Wan 2.2 has a cause and a fix.
+    """
+    import json
+    import time
+
+    import torch
+    import torch.nn.functional as F
+
+    results = []
+    for seq in [int(s) for s in seq_lens.split(",") if s.strip()]:
+        row: dict = {"seq": seq, "heads": heads, "head_dim": head_dim,
+                     "mask_gb": round(seq * seq / 1e9, 2)}
+        q, k, v = (torch.randn(1, heads, seq, head_dim, device="cuda",
+                               dtype=torch.bfloat16) for _ in range(3))
+
+        def timed(mask):
+            for _ in range(warmup):
+                F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+            torch.cuda.synchronize()
+            start = time.perf_counter()
+            for _ in range(iters):
+                F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+            torch.cuda.synchronize()
+            return (time.perf_counter() - start) / iters
+
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+        try:
+            row["unmasked_ms"] = round(timed(None) * 1000, 2)
+            row["unmasked_peak_gb"] = round(
+                torch.cuda.max_memory_allocated() / 1e9, 2)
+        except torch.OutOfMemoryError as exc:
+            row["unmasked_error"] = str(exc).split("\n")[0]
+
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+        try:
+            # Built exactly as the model builds it, all-True, so the comparison
+            # is the cost of the mask and not the cost of masking something out.
+            base = torch.ones(1, seq, device="cuda", dtype=torch.bool)
+            m1 = base.view(1, 1, 1, seq).repeat(1, 1, seq, 1)
+            mask = (m1 & m1.transpose(2, 3)).bool()
+            row["masked_ms"] = round(timed(mask) * 1000, 2)
+            row["masked_peak_gb"] = round(
+                torch.cuda.max_memory_allocated() / 1e9, 2)
+            del mask, m1, base
+        except torch.OutOfMemoryError as exc:
+            row["masked_error"] = str(exc).split("\n")[0]
+
+        if "masked_ms" in row and "unmasked_ms" in row:
+            row["slowdown"] = round(row["masked_ms"] / row["unmasked_ms"], 2)
+        del q, k, v
+        torch.cuda.empty_cache()
+        print(f"[attn] seq {seq:7d}  mask {row['mask_gb']:6.2f} GB  "
+              f"unmasked {row.get('unmasked_ms', '-')} ms  "
+              f"masked {row.get('masked_ms', row.get('masked_error', '-'))} ms  "
+              f"slowdown {row.get('slowdown', '-')}", flush=True)
+        results.append(row)
+
+    print("\n[attn] === SUMMARY ===", flush=True)
+    print(json.dumps(results, indent=2), flush=True)
+    return {"results": results}

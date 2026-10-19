@@ -420,3 +420,14 @@ shrink. **Phase 3's cheap wins - fewer steps through distillation, and caching -
 attack the step count and the sequence directly**, which is why Decision 6
 sequenced them first and why that decision now looks better than when it was
 made.
+
+
+### Shift 7.0 at the envelope costs nothing
+
+The envelope re-rendered at the shift that won the quality comparison: 3650.7 s
+against shift 9.0's 3635.8 s, transformer 36314 ms per call against 36176, peak
+VRAM 88.4 GB either way. **0.4% apart**, which is within the spread of two runs
+and well inside any claim this project would make.
+
+So the shift is a free choice on latency and is settled on quality alone. Every
+later reference render uses 7.0.

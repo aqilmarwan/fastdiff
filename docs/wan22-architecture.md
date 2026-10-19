@@ -370,3 +370,20 @@ has more opportunity to flicker, not less - but these are two different videos,
 not one video rendered two ways, so content confounds it. The harness is built
 for within-model comparison, where seed and prompt are held fixed and the only
 variable is precision. Read this as suggestive and not as a ranking.
+
+
+### Tiling is optional here, unlike Hunyuan
+
+At 720p and 49 frames, with everything else held fixed:
+
+| | peak VRAM | vae_decode |
+|---|---|---|
+| tiling off | 89.2 GB | 4.02 s |
+| tiling on | **74.6 GB** | 7.07 s |
+
+14.6 GB saved, against the **71.2 GB** the same flag saves HunyuanVideo 1.5.
+Wan's VAE compresses 8x spatially where Hunyuan's compresses 16x, so Wan's
+latent is 90x160 against 45x80 - four times the spatial extent - but its decoder
+is far smaller, and the untiled decode fits comfortably. For Wan tiling is a
+choice; for Hunyuan at the envelope it is the difference between rendering and
+an OOM.
