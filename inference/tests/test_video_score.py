@@ -574,3 +574,57 @@ def test_a_diagnostic_gets_an_expected_value_but_never_a_tolerance():
     assert "motion_energy" in expected
     assert "motion_energy" not in tolerance
     assert "warp_residual" in tolerance
+
+
+# ---------------------------------------------------------------------------
+# Pixel delta is a tripwire, not a bar; and bimodal spread must be visible
+
+
+def test_pixel_delta_is_reported_but_never_fails_a_candidate():
+    """A provably identical attention moved it 4.27%. It cannot be a gate.
+
+    See docs/video-amplification.md: trimming padded keys is exact to 8.87e-06
+    relative, 450x below bf16 epsilon, and the finished clip differs by 10.89
+    of 255 because the denoising trajectory amplifies everything.
+    """
+    reference = {"backends": {}, "warp_residual": 16.0, "pixel_delta": 0.0}
+    candidate = {"backends": {}, "warp_residual": 16.0, "pixel_delta": 10.89}
+    verdict = vs.judge(reference, candidate, {"warp_residual": 0.1})
+    assert verdict.passed
+    assert verdict.diagnostic["pixel_delta"] == pytest.approx(10.89)
+    assert "pixel_delta" not in verdict.worse
+
+
+def test_a_bimodal_spread_is_reported_beside_its_interval():
+    """Wan across containers: usually exact, occasionally 9.885 away.
+
+    The t-interval assumes roughly normal values and blows up to +/- 65 on a
+    mean of 3.3. The observed range makes that visible rather than leaving a
+    reader to assume a wide interval means wide, ordinary scatter.
+    """
+    runs = [{"backends": {}, "warp_residual": v}
+            for v in (10.0079, 10.0112, 10.0079, 10.0079)]
+    expected, tolerance = vs.reference_profile(runs)
+    spread = expected["observed_spread"]["warp_residual"]
+    assert spread["n"] == 4
+    assert spread["range"] == pytest.approx(0.0033, abs=1e-4)
+    # The interval is several times the range, which is the tell.
+    assert spread["interval_over_range"] > 2.0
+
+
+def test_identical_runs_report_a_zero_range_without_dividing_by_it():
+    runs = [{"backends": {}, "warp_residual": 16.5721} for _ in range(4)]
+    expected, _ = vs.reference_profile(runs)
+    spread = expected["observed_spread"]["warp_residual"]
+    assert spread["range"] == 0.0
+    assert spread["interval_over_range"] is None
+
+
+def test_observed_spread_does_not_leak_into_the_metric_comparison():
+    """`expected` gained a key; `judge` must still only look at metrics."""
+    runs = [{"backends": {}, "warp_residual": 16.0 + i * 0.01} for i in range(4)]
+    expected, tolerance = vs.reference_profile(runs)
+    candidate = {"backends": {}, "warp_residual": 16.015}
+    verdict = vs.judge(expected, candidate, tolerance)
+    assert verdict.passed
+    assert "observed_spread" not in verdict.unmeasured

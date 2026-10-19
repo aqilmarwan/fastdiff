@@ -352,8 +352,53 @@ whose kernel selection is heuristic. Hunyuan's masked attention goes down a
 chunked, deterministic route.
 
 So Wan's noise floor is **not** zero, and the four-run figure above is the floor
-for the wrong question. The usable floor is the cross-container spread, measured
-below.
+for the wrong question. The usable floor is the cross-container spread.
+
+### The cross-container floor, from four separate containers
+
+Four identical renders, each from its own `modal run`, scored against the first:
+
+| container | pixel_delta | flicker |
+|---|---|---|
+| floor720 | - | 3.8980 |
+| floor720b | **9.8855** | 4.1903 |
+| floor720c | 0.0000 | 3.8980 |
+| floor720d | 0.0000 | 3.8980 |
+
+**Three of four reproduce exactly and one diverges.** Wan's non-determinism is
+occasional rather than constant, which is worse for a gate than steady noise
+would be: the spread is a mixture of "identical" and "9.885 away", not a
+distribution scattered about a mean.
+
+The t-based prediction interval assumes roughly normal values and says so
+loudly when they are not:
+
+| metric | expected | tolerance | relative |
+|---|---|---|---|
+| warp_residual | 10.0087 | 0.0107 | 0.11% |
+| jerk | 7.9737 | 0.1169 | 1.47% |
+| flicker | 3.9711 | **0.9544** | **24.03%** |
+| pixel_delta | 3.2952 | 65.4090 | 1985% |
+
+A tolerance of +/- 65 on a 0-255 scale is not a number anyone should use, and it
+is not a bug in the interval - it is three samples of `(9.885, 0, 0)` being
+asked for a normal spread. Two things follow, both now in the harness:
+`pixel_delta` is no longer judged at all, and `reference_profile` reports the
+observed range beside the interval so a bimodal sample cannot pass for a
+wide-but-ordinary one.
+
+### What that costs Wan
+
+Hunyuan's gate is tight because Hunyuan reproduces: flicker +/- 0.17%. Wan's is
++/- 24% on the same metric, **140x wider**, because one container in four
+disagrees with the others.
+
+That is a real and measured disadvantage for this programme, and it is about
+measurement rather than video quality. Fine FP8 quality claims are simply not
+available for Wan at this level of reproducibility: a 5% flicker regression
+would sit inside its own bf16 floor. Either the source of the divergence is
+found and pinned - a fixed attention backend and a fixed kernel selection are
+the obvious suspects - or Wan's FP8 verdict has to be a coarse one.
 
 Run-to-run timing is as tight as the pixels: 471.1, 470.7 s and the same peak
 VRAM of 74.6 GB on every run, with the expert split landing on 26/54 calls each

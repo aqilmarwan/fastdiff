@@ -135,8 +135,15 @@ class Metric:
 
 METRICS: dict[str, Metric] = {
     m.name: m for m in (
+        # Reported, never judged. A change 450x below bf16 resolution - a
+        # provably identical attention, differing only in reduction order -
+        # moves this by 4.27%, because the denoising trajectory amplifies
+        # anything. See docs/video-amplification.md. It is a useful tripwire
+        # for gross failure, a black clip or a shape mismatch, and it is
+        # meaningless as a quality bar.
         Metric("pixel_delta", True,
-               "mean absolute difference from the reference clip, 0-255"),
+               "mean absolute difference from the reference clip, 0-255",
+               judged=False),
         Metric("clip_mean", False, "mean per-frame CLIP score against the prompt"),
         Metric("clip_min", False,
                "worst single frame's CLIP score, where adherence collapse starts"),
@@ -471,6 +478,7 @@ def reference_profile(reports: Sequence[dict],
             f"a clean rerun fails as often as a damaged one.")
     expected: dict = {"backends": reports[0].get("backends", {})}
     tolerance: dict[str, float] = {}
+    observed: dict[str, dict] = {}
     for report in reports[1:]:
         if report.get("backends", {}) != expected["backends"]:
             raise ValueError("reference runs used different backends; their "
@@ -495,9 +503,23 @@ def reference_profile(reports: Sequence[dict],
         spread = float(np.std(values, ddof=1))
         tolerance[name] = (_t_quantile(confidence, n - 1) * spread
                            * float(np.sqrt(1.0 + 1.0 / n)))
+        # The interval assumes the values are roughly normal around their mean.
+        # Wan 2.2 across containers is not: it reproduces exactly most of the
+        # time and occasionally diverges, so three samples of (9.885, 0, 0)
+        # give a t-interval of +/- 65 on a mean of 3.3. Recording the observed
+        # range beside the interval makes that visible instead of letting a
+        # bimodal sample masquerade as a wide-but-ordinary one.
+        observed[name] = {
+            "n": n, "std": spread,
+            "min": float(np.min(values)), "max": float(np.max(values)),
+            "range": float(np.max(values) - np.min(values)),
+            "interval_over_range": (
+                tolerance[name] / (np.max(values) - np.min(values))
+                if np.max(values) > np.min(values) else None)}
     if not tolerance:
         raise ValueError(f"no metric appeared in {MIN_SAMPLES_PER_METRIC} or "
                          f"more runs, so nothing can be floored")
+    expected["observed_spread"] = observed
     return expected, tolerance
 
 
