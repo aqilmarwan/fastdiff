@@ -1928,3 +1928,131 @@ def isolate_graph_difference(variant: str = PRIMARY, text_len: int = 32,
         verdict = "EXACT" if out[key] < 1e-6 else "DIFFERS"
         print(f"[iso] {key}: {out[key]:.3e} -> {verdict}", flush=True)
     return out
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=64_000, cpu=4.0, timeout=3600)
+def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
+    """Read the exported graph back and check it is what was intended.
+
+    An export that finishes is not an export that is right. Two specific things
+    are checked here because both have cost this project real time elsewhere:
+
+      * **No mask.** The whole point of the bespoke graph is that diffusers'
+        `mask.view(b,1,1,S).repeat(1,1,S,1)` is absent, not folded. A constant
+        the size of the joint sequence squared would be a 12.45 GB initializer
+        baked into the engine, so the largest initializers are listed and
+        anything that could be one is named.
+      * **The declared shapes.** The graph's own input shapes are compared
+        against dims.json, which was written before the trace. If they disagree,
+        the file serving reads back describes a different engine - and nothing
+        else would notice.
+    """
+    import json
+    import pathlib
+
+    import onnx
+
+    root = pathlib.Path("/onnx")
+    if not onnx_dir:
+        candidates = sorted(p for p in root.iterdir() if p.is_dir())
+        if not candidates:
+            raise RuntimeError(f"nothing under {root}")
+        onnx_dir = str(candidates[-1])
+    directory = pathlib.Path(onnx_dir)
+    path = directory / "transformer.onnx"
+    dims = json.loads((directory / "dims.json").read_text())
+
+    # Shapes and node types only: the weights stay on disk.
+    model = onnx.load(str(path), load_external_data=False)
+    graph = model.graph
+
+    def shape_of(value) -> list:
+        return [d.dim_param or d.dim_value
+                for d in value.type.tensor_type.shape.dim]
+
+    inputs = {v.name: shape_of(v) for v in graph.input}
+    outputs = {v.name: shape_of(v) for v in graph.output}
+
+    ops: dict[str, int] = {}
+    for node in graph.node:
+        ops[node.op_type] = ops.get(node.op_type, 0) + 1
+
+    # Initializers by element count, which is what a baked mask would show up as.
+    sizes = []
+    for init in graph.initializer:
+        count = 1
+        for d in init.dims:
+            count *= d
+        sizes.append((count, init.name, list(init.dims)))
+    sizes.sort(reverse=True)
+
+    joint = dims.get("tokens", 0) + dims.get("joint_text_keep", 0)
+    # A baked mask is joint *squared*, not joint. The first version of this
+    # check used `>= joint` and flagged 779 ordinary weight matrices - a
+    # 12288x2048 modulation weight is 25M elements against a joint sequence of
+    # 112,112 - which is a check that cries wolf and would be switched off
+    # within a week. The real target is 1.26e10 elements.
+    mask_size = joint * joint
+    suspects = [(c, n, d) for c, n, d in sizes if c >= mask_size // 4]
+    # And a boolean initializer of any real size is a mask by another name.
+    bool_type = onnx.TensorProto.BOOL
+    bools = [{"name": i.name, "dims": list(i.dims)} for i in graph.initializer
+             if i.data_type == bool_type
+             and (lambda d: [1] and all(d) and d)(list(i.dims))]
+
+    report = {
+        "dir": str(directory),
+        "onnx_bytes": path.stat().st_size,
+        "total_bytes": sum(f.stat().st_size for f in directory.iterdir()
+                           if f.is_file()),
+        "ir_version": model.ir_version,
+        "opset": [{"domain": o.domain, "version": o.version}
+                  for o in model.opset_import],
+        "inputs": inputs,
+        "outputs": outputs,
+        "node_count": len(graph.node),
+        "distinct_ops": len(ops),
+        "top_ops": dict(sorted(ops.items(), key=lambda kv: -kv[1])[:top]),
+        "largest_initializers": [{"name": n, "dims": d, "elements": c}
+                                 for c, n, d in sizes[:top]],
+        "joint_sequence": joint,
+        "mask_would_be_elements": mask_size,
+        # Anything within a factor of four of joint-squared is a mask or a
+        # mistake; nothing legitimate in this model is that large.
+        "mask_sized_initializers": [
+            {"name": n, "dims": d, "elements": c} for c, n, d in suspects],
+        "bool_initializers": bools,
+        "declared_inputs": dims.get("inputs"),
+        "declared_latent": dims.get("latent"),
+    }
+
+    graph_latent = inputs.get("hidden_states")
+    report["latent_agrees_with_dims"] = (
+        graph_latent is not None
+        and [x for x in graph_latent if isinstance(x, int)]
+        == [x for x in (dims.get("latent") or []) if isinstance(x, int)])
+    report["inputs_agree_with_dims"] = (
+        sorted(inputs) == sorted(dims.get("inputs") or []))
+
+    print(f"\n[onnx] {json.dumps(report, indent=2)}", flush=True)
+    problems = []
+    if not report["inputs_agree_with_dims"]:
+        problems.append(f"graph inputs {sorted(inputs)} vs dims.json "
+                        f"{sorted(dims.get('inputs') or [])}")
+    if not report["latent_agrees_with_dims"]:
+        problems.append(f"graph latent {graph_latent} vs dims.json "
+                        f"{dims.get('latent')}")
+    if suspects:
+        problems.append(f"{len(suspects)} initializers within a factor of four "
+                        f"of joint-squared ({mask_size:,} elements) - a baked "
+                        f"mask looks exactly like this: {suspects[:3]}")
+    if bools:
+        problems.append(f"boolean initializers present, which is what a mask "
+                        f"is: {bools[:3]}")
+    report["problems"] = problems
+    print("\n[onnx] " + ("PROBLEMS: " + "; ".join(problems) if problems
+                         else "the graph matches dims.json and carries no "
+                              "initializer big enough to be a mask"),
+          flush=True)
+    return report

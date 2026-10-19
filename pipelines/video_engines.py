@@ -467,10 +467,20 @@ def video_dummies(spec: VideoSpec, shape: dict, device="cpu", dtype=None,
 
     available = {
         "hidden_states": lambda: torch.randn(1, channels, lf, lh, lw, **kw),
-        # A flow-match sigma, scaled to the training range. Not 0.5: Wan's expert
-        # boundary is a comparison against an integer timestep, so a value that
-        # lands on the boundary would calibrate and trace the wrong expert.
-        "timestep": lambda: torch.tensor([500.0], **kw),
+        # float32, not the model dtype, because that is what a flow-match
+        # scheduler produces: `scheduler.timesteps` is float32 and the pipeline
+        # expands it unchanged. Tracing it as bf16 made Wan fail with "Input
+        # type (float) and bias type (c10::BFloat16)" - its embedder casts to
+        # float32 internally and then hands the result to a bf16 Linear - and
+        # would have given Hunyuan an engine whose timestep binding disagreed
+        # with its own pipeline.
+        #
+        # The value is 500.0 rather than 0.5 or 1.0 on purpose: Wan picks its
+        # expert by comparing the *integer* timestep against a boundary, so a
+        # value at the boundary would trace the wrong expert, and Phase 2's
+        # measurement of 13-of-40 steps turned on exactly that comparison.
+        "timestep": lambda: torch.tensor([500.0], device=device,
+                                         dtype=torch.float32),
         "encoder_hidden_states": lambda: torch.randn(1, tlen, spec.text_dim, **kw),
         "encoder_hidden_states_2": lambda: torch.randn(
             1, spec.text_2_len or tlen, spec.text_2_dim, **kw),
@@ -750,6 +760,7 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
                                   "neutralised_inputs": list(spec.neutralised_inputs),
                                   "text_trim_required": bool(spec.neutralised_inputs),
                                   "joint_text_keep": joint_text_keep(spec),
+                                  "timestep_dtype": "float32",
                                   "image_tokens": spec.image_tokens,
                                   "task": "t2v" if spec.image_tokens else "single"})
 
@@ -1313,7 +1324,7 @@ def verify_component_equivalence(transformer, spec: VideoSpec,
     torch.manual_seed(0)
     text = torch.randn(1, text_len, spec.text_dim, **kw)
     text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
-    timestep = torch.tensor([500.0], **kw)
+    timestep = torch.tensor([500.0], device=device, dtype=torch.float32)
 
     def relative(a, b) -> float:
         scale = a.float().abs().mean().clamp_min(1e-12)
@@ -1420,7 +1431,7 @@ def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
 
     torch.manual_seed(0)
     latent = torch.randn(1, channels, lf, lh, lw, **kw)
-    timestep = torch.tensor([500.0], **kw)
+    timestep = torch.tensor([500.0], device=device, dtype=torch.float32)
     text = torch.randn(1, text_len, spec.text_dim, **kw)
     text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
     image = torch.zeros(1, spec.image_tokens, spec.image_dim, **kw)
