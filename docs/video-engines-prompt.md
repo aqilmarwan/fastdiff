@@ -95,21 +95,40 @@ them was for:
 - `motion_energy` is new, because three temporal metrics all improve when a clip
   merely moves less and none of them could be read without it.
 
-Both models now have a measured envelope render, written up in
-`docs/video-phase2-results.md`. The headline there outranks everything above:
-**Wan delivers the same five seconds 3.69x faster than HunyuanVideo 1.5**, while
-running a larger transformer, and the best FP8 result this repo has ever measured
-is 1.35x. Model choice is worth more than quantising either model, and roughly 2x
-of Hunyuan's cost is not explained by sequence length or parameter count. That
-unexplained 2x is the first thing Phase 3 should chase, because it is larger than
-anything Phase 4 can win.
+Both models have a measured envelope render, in `docs/video-phase2-results.md`,
+and chasing the gap between them produced the two results that matter most.
 
-Still outstanding in Phase 2: Wan's noise floor and tolerance, which do not
-inherit Hunyuan's zero because Wan uses an fp32 VAE and a second-order multistep
-solver; and a re-render of Hunyuan's quality reference at shift 7.0, since the
-envelope clip was timed at 9.0 before 7.0 was shown to be better.
+**1. A 2.00x speed-up that is not quantisation at all.** At the envelope the two
+transformers do the same arithmetic within 6% and HunyuanVideo 1.5 took 3.7x as
+long, at 17% of an H200 against Wan's 54%. The cause was padded text: the prompt
+is about 19 tokens, the stream is padded to 1,985, and that padding forces a
+dense `[1, 1, 113585, 113585]` boolean mask - 12.45 GB, built once per attention
+call, 54 layers deep - which drops the call off the flash path. Trimming the
+padding is arithmetic-exact to **8.87e-06 relative, 450x below bf16 epsilon**,
+and takes the clip from 3650.7 s to **1828.6 s** with peak VRAM from 88.4 GB to
+64.0. Larger than the best FP8 result this repo has ever measured, and
+distillation has not been tried yet. **Section 7's instinct to measure the cheap
+wins before quantising was right, and underestimated how cheap they are.**
 
-Phase 3 onwards needs a green-light.
+**2. Pixel-level comparison cannot judge video quality, measured.** The trim
+above is provably the same arithmetic, and at 8 steps the finished clip differs
+by **4.27%** with 14.6% less motion. At 50 steps it is the same sample. So the
+amplification is about distance from convergence, not step count - which means a
+*distilled* model is more sensitive to numerical change than the model it came
+from, and an FP8 result measured at 8 steps will look worse than the same engine
+at 50 for reasons unrelated to quantisation. `pixel_delta` is now reported and
+never judged. Section 5's design rests on this and it is no longer theoretical.
+
+A third result constrains what the catalog can claim. Reproducibility is **not**
+a property of the model: Hunyuan is byte-identical across containers, Wan is not
+- three containers of four reproduce and one diverges by 9.885 of 255. Wan's
+flicker gate is consequently **+/- 24% against Hunyuan's +/- 0.17%**, 140x wider,
+so a 5% flicker regression would sit inside Wan's own bf16 floor. Either that
+divergence is pinned or Wan's FP8 verdict has to be a coarse one.
+
+Phase 2 is complete. Phase 3 onwards needs a green-light, and section 7 should
+be re-read first: the cheap wins are cheaper than it assumed and the measurement
+rules it hands to Phase 4 have changed.
 
 ---
 
