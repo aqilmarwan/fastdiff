@@ -826,7 +826,13 @@ Cinema, for **T2V and I2V**, at **1280 x 720 and 720 x 1280** (Quick: 1280 x 704
    runs' own spread, like every other tolerance), and the by-eye review asks "does it move
    as much as the reference?" for every gate clip. Motion energy also counts the scene
    (water, mist), so a shortfall is an upper bound on lost animation; a reviewer judges the
-   subject's motion separately.
+   subject's motion separately. **This is not a Lightning-specific risk**: on the engine
+   track, every lever that skips computation in the denoising loop cost motion roughly in
+   proportion to what it skipped (caching at 1.43x: -31.9%; CFG distillation at 1.96x:
+   -49.7%), while an arithmetic-exact speed-up cost none. Assume any lever that makes the
+   model do less work makes the clip calmer until measured otherwise. **Every gate
+   comparison uses at least four paired seeds per arm**: single pairs have been wrong in
+   both directions (a 14.6% drop that was noise, a 42-52% drop that was really 31.9%).
 5. Licence records: Wan 2.2 Apache-2.0; Lightning Apache-2.0; any other distilled
    checkpoint's licence verified and recorded.
 
