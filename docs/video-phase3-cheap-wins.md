@@ -217,3 +217,28 @@ velocity across a tenth of the trajectory, and nothing in this model's step
 deltas suggests that is safe. If it gives 1.3x within the noise floor that is a
 real result; if it gives 3x it will be because the clip stopped moving, which is
 a thing this harness now checks for by default.
+
+### The re-run, with the cap
+
+| threshold | skipped | time | speed-up | pixel delta | motion_energy |
+|---|---|---|---|---|---|
+| 0.002 | 0% | 48.2 s | 1.00x | - | - |
+| 0.005 | 0% | 48.3 s | 1.00x | - | - |
+| 0.010 | 12% | 43.2 s | 1.12x | 15.6% | **-52.0%** |
+| 0.020 | 34% | 33.8 s | **1.43x** | 15.1% | **-42.8%** |
+
+The prior was right about the magnitude: **1.43x**, not the 3x section 7.2
+hoped for, and the cap bounds the skip rate at 66% however high the threshold
+goes.
+
+It was wrong about what failure looks like. The frames are **not** destroyed -
+at 12% and 34% skipping the clips are sharp, the anatomy is correct, the gait
+is sound. They are *different* clips: calmer water, less spray, a drier-looking
+beach. That is the same chaotic divergence the trim showed, not the collapse
+the 76%-and-up sweep produced.
+
+Which leaves the question this project keeps having to answer properly. A 42-52%
+motion drop on **one sample** is exactly the shape of evidence that turned out
+to be noise for the trim, and exactly the shape that turned out to be real for
+CFG distillation. Guessing which from a single pair has been wrong twice. Four
+paired seeds each way are rendering.
