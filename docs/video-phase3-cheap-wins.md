@@ -102,3 +102,61 @@ calibration set, an ONNX export or a TensorRT build.
 
 That is the number Phase 4 has to argue against, and it is not available yet:
 the 720p checkpoint is unreleased, so today the envelope has the trim alone.
+
+
+## What CFG distillation costs: half the motion
+
+The speed-up is real and so is the price, and reading the temporal metrics
+without the diagnostic beside them would have got it exactly backwards.
+
+Three arms, 480p, 25 frames, 50 steps, shift 5, four paired seeds each, scored
+against the base model at the authors' CFG 6:
+
+| | calls | time | warp_residual | jerk | **motion_energy** |
+|---|---|---|---|---|---|
+| base, CFG 6 | 100 | 46.1 s | - | - | - |
+| **distilled, CFG 1** | 50 | 23.5 s | -33.6% (t=-5.0) | -44.8% (t=-7.7) | **-49.7% (t=-7.3)** |
+| base, CFG 1 *(control)* | 50 | 23.5 s | -74.2% (t=-7.1) | -85.4% (t=-11.6) | **-75.7% (t=-13.6)** |
+
+Every one of those is 4 seeds down of 4, and the `t` values are an order of
+magnitude past the 3.18 that three degrees of freedom need. **These are not
+noise, unlike every other comparison in Phase 2 and 3.**
+
+### The control is why this is interpretable
+
+Base weights at guidance 1 get the *identical* 1.96x - 50 calls, same per-call
+cost. If speed were the whole story the distilled weights would be pointless.
+The frames say what they actually buy:
+
+- **base at CFG 6**: sharp, wet fur, visible spray, waves breaking.
+- **distilled at CFG 1**: sharp, coherent gait, correct anatomy. A good clip.
+- **base at CFG 1**: a washed-out, semi-transparent ghost of a dog over flat
+  sand. Unusable, and the classic no-guidance collapse.
+
+So the distilled weights buy **correctness at guidance 1**, which is exactly
+what they claim, and the 2x comes from guidance being off rather than from
+them.
+
+### And the trap the harness was built for
+
+Read the first two columns alone and CFG distillation looks like a free
+*improvement*: warp residual down a third, jerk down nearly half. Both are
+"lower is better" metrics. Shipping on that reading would have been easy.
+
+`motion_energy` says what actually happened: **the clip moves half as much.** A
+clip with half the motion has less to stutter and less for optical flow to fail
+to explain, so it wins on every temporal metric by moving less. This is the
+confound `inference/video_score.py` added `motion_energy` for, after the
+HunyuanVideo shift comparison made it uninterpretable - and here it is the
+difference between a correct reading and a wrong one.
+
+**What is not settled** is how much of that 50% is worse animation and how much
+is a calmer scene. The distilled clip renders shallower, flatter water where
+the base renders breaking surf, and motion energy counts the sea as well as the
+dog. The gait itself looks sound. Distinguishing the two needs a motion measure
+restricted to the subject, which the harness does not have.
+
+**The usable claim: CFG distillation is 1.96x for a large, highly significant
+reduction in on-screen motion.** It is not free, and anything that sells
+five-second clips should know that before adopting it. The same caution applies
+to any CFG-distilled checkpoint, including Wan Lightning.
