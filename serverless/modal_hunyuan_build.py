@@ -88,6 +88,15 @@ export_image = (
 
 onnx_cache = modal.Volume.from_name("fastdiff-video-onnx", create_if_missing=True)
 
+# Modal's hard ceiling on container memory, in MiB: a request above this is
+# rejected at launch with "Function memory request out of bounds. Must be
+# between 128 and 344064 MiB." Named rather than written inline because three
+# functions here asked for more than the cap - including two FLUX.2 ones that
+# predate this work and would fail at launch today - and the error arrives after
+# the image build, so it costs a few minutes every time.
+MAX_MEMORY_MIB = 344_000
+
+
 # Two keep-lists, priced against the same model. The conservative one is what
 # both FLUX bring-ups used: modulation and the entry and exit projections held in
 # high precision. The aggressive one quantises modulation too, which is the
@@ -1552,7 +1561,7 @@ def inspect_image_embeds() -> dict:
 
 @app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
               volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
-              memory=360_000, cpu=16.0, timeout=28800)
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=28800)
 def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
                        height: int = 720, width: int = 1280, frames: int = 121,
                        force: bool = False, verify: bool = True,

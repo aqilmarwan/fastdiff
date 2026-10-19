@@ -90,6 +90,15 @@ export_image = (
 
 onnx_cache = modal.Volume.from_name("fastdiff-video-onnx", create_if_missing=True)
 
+# Modal's hard ceiling on container memory, in MiB: a request above this is
+# rejected at launch with "Function memory request out of bounds. Must be
+# between 128 and 344064 MiB." Named rather than written inline because three
+# functions here asked for more than the cap - including two FLUX.2 ones that
+# predate this work and would fail at launch today - and the error arrives after
+# the image build, so it costs a few minutes every time.
+MAX_MEMORY_MIB = 344_000
+
+
 # Two keep-lists, priced against the same model. The conservative one is what
 # both FLUX bring-ups used: modulation and the entry and exit projections held in
 # high precision. The aggressive one quantises modulation too, which is the
@@ -935,7 +944,7 @@ def capture_wan_calibration(repo: str = WAN_CANDIDATES[0], prompts: int = 2,
 
 @app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
               volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
-              memory=400_000, cpu=16.0, timeout=28800)
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=28800)
 def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
                    keep_list: str = "conservative", height: int = 720,
                    width: int = 1280, frames: int = 81,
@@ -1062,3 +1071,109 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
     print(f"\n[fp8] wrote {out}: {size / 1e9:.1f} GB\n"
           f"{json.dumps(result, indent=2, default=str)}", flush=True)
     return result
+
+
+@app.function(image=export_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
+def probe_legacy_export_cost(repo: str = WAN_CANDIDATES[0],
+                             frame_counts: str = "1,5,13",
+                             height: int = 720, width: int = 1280) -> dict:
+    """What the legacy exporter costs as a function of token count. On CPU.
+
+    The question this answers is the one that stalled Wan's bf16 export for an
+    hour with no output: the legacy exporter runs a *real* forward and retains
+    every activation, so its cost scales with the sequence while dynamo's does
+    not. The brief already knew this - FLUX.2's FP8 export needed ~74 GB on top
+    of 64.4 GB of weights and had to be traced on CPU - but FLUX.2's sequence is
+    a fraction of 75,600 tokens, so the number does not transfer.
+
+    It matters beyond Wan's bf16, which could use dynamo if it had to: **FP8
+    must use the legacy exporter on both models**, because dynamo raises
+    ConversionError on ModelOpt's Q/DQ. So if this curve says the full envelope
+    is out of reach, that is a Phase 4 blocker and not a Wan inconvenience.
+
+    Measured at small frame counts and extrapolated, rather than discovered by
+    waiting on the real one. 1, 5 and 13 frames are 1, 2 and 4 latent frames,
+    which is 3,600 / 7,200 / 14,400 tokens against the envelope's 75,600 - so a
+    quadratic term shows up as curvature and a linear one as a straight line.
+    """
+    import gc
+    import json
+    import pathlib
+    import resource
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from model_probe import read_config
+    from video_engines import (WAN22_A14B, export_video_transformer,
+                               latent_shape, model_dtype)
+
+    spec = WAN22_A14B
+    cfg = read_config(repo, "transformer/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    tf = cls.from_pretrained(repo, subfolder="transformer",
+                             dtype=torch.bfloat16).eval()
+    weights_gb = sum(p.numel() * p.element_size()
+                     for p in tf.parameters()) / 1e9
+    print(f"[cost] {cfg['_class_name']} loaded, {weights_gb:.1f} GB of weights, "
+          f"compute dtype {model_dtype(tf)}", flush=True)
+
+    def peak_gb() -> float:
+        # ru_maxrss is kilobytes on Linux and never decreases, so each row
+        # reports the high-water mark for the whole process up to that point.
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+
+    rows = []
+    for count in (int(f) for f in frame_counts.split(",") if f.strip()):
+        shape = latent_shape(spec, height, width, count)
+        scratch = pathlib.Path("/tmp") / f"legacy-{count}f"
+        before, started = peak_gb(), time.time()
+        try:
+            export_video_transformer(tf, scratch, spec, height, width, count,
+                                     precision="bf16", dynamo=False)
+            onnx_bytes = sum(f.stat().st_size for f in scratch.iterdir()
+                             if f.is_file())
+            error = None
+        except Exception as exc:                         # noqa: BLE001 - reported
+            onnx_bytes, error = 0, f"{type(exc).__name__}: {exc}"[:300]
+        elapsed = time.time() - started
+        after = peak_gb()
+        rows.append({
+            "frames": count, "tokens": shape["tokens"],
+            "seconds": round(elapsed, 1),
+            "peak_rss_gb": round(after, 1),
+            "rss_rise_gb": round(after - before, 1),
+            "onnx_bytes": onnx_bytes, "error": error,
+        })
+        print(f"[cost] {count:3d}f = {shape['tokens']:>6,} tokens: "
+              f"{elapsed:7.1f}s, peak RSS {after:6.1f} GB "
+              f"(+{after - before:.1f}), onnx {onnx_bytes / 1e9:.1f} GB"
+              + (f" ERROR {error}" if error else ""), flush=True)
+        for f in scratch.glob("*"):
+            f.unlink()
+        gc.collect()
+
+    envelope = latent_shape(spec, height, width, 81)["tokens"]
+    good = [r for r in rows if not r["error"] and r["tokens"]]
+    out = {"repo": repo, "spec": spec.name, "weights_gb": round(weights_gb, 1),
+           "rows": rows, "envelope_tokens": envelope}
+    if len(good) >= 2:
+        first, last = good[0], good[-1]
+        ratio = last["tokens"] / first["tokens"]
+        out["seconds_scaling"] = round(
+            (last["seconds"] / max(first["seconds"], 1e-9)) / ratio, 2)
+        # Linear in tokens extrapolates to this; a value well above 1 in
+        # seconds_scaling means the real cost is superlinear and this is a floor.
+        out["projected_envelope_seconds"] = round(
+            last["seconds"] * envelope / last["tokens"], 1)
+        out["projected_envelope_rss_gb"] = round(
+            weights_gb + (last["peak_rss_gb"] - weights_gb)
+            * envelope / last["tokens"], 1)
+    print(f"\n[cost] {json.dumps(out, indent=2)}", flush=True)
+    return out
