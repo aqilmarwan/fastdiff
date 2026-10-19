@@ -204,6 +204,66 @@ def compare(reference_tag: str = "floor720", candidate_tag: str = "shift7",
     return out
 
 
+@app.function(image=score_image, volumes={"/clips": clips}, memory=32_000,
+              timeout=3600)
+def check_determinism(tags: str = "floor720,floor720b", model: str = "hunyuan",
+                      limit: int | None = None) -> dict:
+    """Do these renders produce the same pixels? Across runs and across containers.
+
+    The noise floor came back exactly zero on both video models, which is the
+    foundation every FP8 quality claim here stands on: if bf16 is reproducible,
+    a difference in an FP8 candidate is the quantisation and nothing else.
+
+    A set of runs inside one `render` call shares a process, so matching digests
+    there only prove the model is deterministic given a warmed-up container -
+    kernel autotuning picks an algorithm once and every later run inherits it.
+    Passing two tags rendered by separate `modal run` invocations compares
+    across containers, which is the claim that actually matters, because an FP8
+    candidate will always be built and run in a different process from its bf16
+    reference.
+
+        modal run serverless/modal_video_score.py::check_determinism \
+            --tags floor720,floor720b --model wan
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/inference")
+    from video_backends import clip_digest
+
+    wanted = [t.strip() for t in tags.split(",") if t.strip()]
+    digests: dict[str, list[dict]] = {}
+    for tag in wanted:
+        digests[tag] = [clip_digest(run, limit=limit)
+                        for run in _runs_under(f"/clips/{model}/{tag}")]
+        for row in digests[tag]:
+            print(f"[det] {row['path']}: {row['frames']} frames "
+                  f"{row['sha256'][:16]}", flush=True)
+
+    flat = [row for rows in digests.values() for row in rows]
+    distinct = sorted({row["sha256"] for row in flat})
+    within = {tag: len({r["sha256"] for r in rows}) == 1
+              for tag, rows in digests.items() if len(rows) > 1}
+    across = len(distinct) == 1 and len(wanted) > 1
+
+    out = {"model": model, "tags": wanted, "clips": len(flat),
+           "distinct_digests": len(distinct),
+           "deterministic_within_container": within,
+           "deterministic_across_containers": across,
+           "digests": digests}
+    print(f"\n[det] {len(distinct)} distinct digest(s) across {len(flat)} clips",
+          flush=True)
+    for tag, ok in within.items():
+        print(f"[det]   within {tag}: {'identical' if ok else 'DIFFERS'}",
+              flush=True)
+    if len(wanted) > 1:
+        print(f"[det]   across containers: "
+              f"{'identical' if across else 'DIFFERS'}", flush=True)
+    print(json.dumps({k: v for k, v in out.items() if k != "digests"},
+                     indent=2), flush=True)
+    return out
+
+
 @app.function(image=score_image, volumes={"/clips": clips}, timeout=600)
 def list_clips() -> dict:
     """What has been rendered, so a scoring pass does not guess at tags."""

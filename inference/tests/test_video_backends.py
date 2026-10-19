@@ -20,6 +20,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import video_backends as vb  # noqa: E402
+
 from video_backends import (  # noqa: E402
     FLOW_BACKENDS,
     load_frames,
@@ -218,3 +220,44 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
     print("\n[vidb] all backend tests passed")
+
+
+# ---------------------------------------------------------------------------
+# Clip digests: is "identical" actually identical?
+
+
+def _write_clip(tmp_path, pixels, name="run"):
+    from PIL import Image
+    d = tmp_path / name
+    d.mkdir()
+    for i, frame in enumerate(pixels):
+        Image.fromarray(frame).save(d / f"{i:05d}.png")
+    return d
+
+
+def test_identical_pixels_give_identical_digests(tmp_path):
+    rng = np.random.default_rng(7)
+    frames = rng.integers(0, 255, (4, 12, 16, 3), dtype=np.uint8)
+    a = vb.clip_digest(_write_clip(tmp_path, frames, "a"))
+    b = vb.clip_digest(_write_clip(tmp_path, frames, "b"))
+    assert a["sha256"] == b["sha256"]
+    assert a["frames"] == 4 and a["shape"] == [4, 12, 16, 3]
+
+
+def test_a_single_changed_pixel_changes_the_digest(tmp_path):
+    rng = np.random.default_rng(7)
+    frames = rng.integers(0, 254, (4, 12, 16, 3), dtype=np.uint8)
+    nudged = frames.copy()
+    nudged[2, 5, 5, 1] += 1
+    a = vb.clip_digest(_write_clip(tmp_path, frames, "a"))
+    b = vb.clip_digest(_write_clip(tmp_path, nudged, "b"))
+    assert a["sha256"] != b["sha256"]
+
+
+def test_reordered_frames_change_the_digest(tmp_path):
+    """Shape alone would not catch it, so the frame order is hashed too."""
+    rng = np.random.default_rng(7)
+    frames = rng.integers(0, 255, (4, 12, 16, 3), dtype=np.uint8)
+    a = vb.clip_digest(_write_clip(tmp_path, frames, "a"))
+    b = vb.clip_digest(_write_clip(tmp_path, frames[::-1], "b"))
+    assert a["sha256"] != b["sha256"]

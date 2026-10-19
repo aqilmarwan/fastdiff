@@ -16,6 +16,7 @@ Two rules this module exists to enforce:
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Sequence
 
@@ -198,6 +199,27 @@ class ClipFrames:
                 scores.extend((cos * 100).cpu().tolist())
                 embeds.extend(img.cpu().numpy())
         return scores, embeds
+
+
+def clip_digest(path: str | Path, limit: int | None = None) -> dict:
+    """A content hash of a clip's decoded pixels, for asking "identical?".
+
+    Hashes the decoded frame array rather than the files, so a clip keeps its
+    digest across a re-encode, a changed PNG compression level or different file
+    metadata. Two renders that produce the same pixels agree here even if their
+    bytes on disk do not.
+
+    This exists because the measured noise floor came back exactly zero on both
+    video models, and a zero floor is only believable if "identical" has been
+    checked rather than inferred from four metrics all reading 0.0000. Every
+    quality claim downstream rests on it, so it gets its own answer.
+    """
+    frames = load_frames(path, limit=limit)
+    digest = hashlib.sha256()
+    digest.update(str(frames.shape).encode())
+    digest.update(np.ascontiguousarray(frames).tobytes())
+    return {"path": str(path), "frames": int(frames.shape[0]),
+            "shape": list(frames.shape), "sha256": digest.hexdigest()}
 
 
 def score_clip_file(path, prompt: str, reference=None, flow=None, clip=None,
