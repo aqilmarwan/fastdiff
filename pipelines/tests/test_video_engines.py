@@ -31,6 +31,7 @@ from video_engines import (  # noqa: E402
     latent_shape,
     expected_keep_count,
     joint_text_keep,
+    takes_varargs,
     trim_joint_text,
     text_dynamic_shapes,
     video_profiles,
@@ -281,6 +282,20 @@ def test_dynamic_text_axis_is_built_for_both_exporters():
         f"FAIL: a *args wrapper needs ((...),), got {nested}"
     flat = text_dynamic_shapes(HUNYUAN_15_720P, dynamo=True,
                                varargs=False)["dynamic_shapes"]
+    # And the nesting must follow the traced module's signature, not a default.
+    # The generic wrapper is *args and the bespoke T2V graph has named inputs;
+    # assuming either one produced a mismatch error, once in each direction.
+    class _Varargs:
+        def forward(self, *args):
+            return args
+
+    class _Named:
+        def forward(self, a, b, c):
+            return a
+
+    assert takes_varargs(_Varargs()) and not takes_varargs(_Named()), \
+        "FAIL: *args must be detected from the signature"
+
     # Compared by structure: each call mints fresh Dim objects, which are not
     # equal to each other even when they describe the same axis.
     assert len(flat) == len(nested[0]) and \

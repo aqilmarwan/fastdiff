@@ -650,6 +650,22 @@ class _VideoWrap:
         return _Wrap(model)
 
 
+def takes_varargs(module) -> bool:
+    """Whether the traced module's forward is `*args` rather than named inputs.
+
+    Asked rather than assumed, because the answer changed under us: the generic
+    wrapper takes `*args`, the bespoke T2V graph has five named parameters, and
+    `dynamic_shapes` needs one more level of nesting for the first and not the
+    second. Assuming the wrapper's shape produced "inputs has 5 elements, but
+    dynamic_shapes has 1 elements" on the sixth export attempt - the mirror
+    image of the error on the second.
+    """
+    import inspect
+
+    return any(p.kind is inspect.Parameter.VAR_POSITIONAL
+               for p in inspect.signature(module.forward).parameters.values())
+
+
 def text_dynamic_shapes(spec: VideoSpec, dynamo: bool, varargs: bool = True):
     """The dynamic text axis, in whichever form this exporter accepts.
 
@@ -760,14 +776,16 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     # same measure puts it at 0.89%, which is what buys variable-length prompts
     # and therefore removes the attention mask from the graph.
     using_dynamo = dynamo is not False
+    traced = build_export_module(transformer, spec)
     dynamic = {} if static_text else (
-        text_dynamic_shapes(spec, using_dynamo) or {})
+        text_dynamic_shapes(spec, using_dynamo,
+                            varargs=takes_varargs(traced)) or {})
 
     log.info("exporting %s %s ONNX: opset %d, %s tokens, inputs %s, text %s",
              spec.name, precision, opset, shape["tokens"], names,
              "static" if static_text else "dynamic")
     torch.onnx.export(
-        build_export_module(transformer, spec),
+        traced,
         tuple(dummies[n] for n in names),
         str(path),
         input_names=list(names),
