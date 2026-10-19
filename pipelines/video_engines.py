@@ -740,7 +740,10 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     transformer = transformer.eval()
     device = next(transformer.parameters()).device
     dtype = next(transformer.parameters()).dtype
-    masks = neutralise_masks(transformer, spec)
+    # The bespoke graph assembles the conditioning itself, so the dispatcher-level
+    # mask patching is only for architectures that trace as they ship.
+    bespoke = spec.name in GRAPH_BUILDERS
+    masks = 0 if bespoke else neutralise_masks(transformer, spec)
     keep = joint_text_keep(spec)
     trimmed = trim_joint_text(transformer, keep) if (trim and masks) else 0
     # Must happen before the trace: F.rms_norm has no ONNX lowering. Shared with
@@ -764,7 +767,7 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
              spec.name, precision, opset, shape["tokens"], names,
              "static" if static_text else "dynamic")
     torch.onnx.export(
-        _VideoWrap(transformer, spec),
+        build_export_module(transformer, spec),
         tuple(dummies[n] for n in names),
         str(path),
         input_names=list(names),
@@ -778,6 +781,7 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     )
     return {"onnx": str(path), "dims": str(dims_path), "shape": shape,
             "masks_neutralised": masks, "blocks_trimmed": trimmed,
+            "graph": "bespoke" if bespoke else "wrapped",
             "joint_text_keep": keep, "norms_patched": norms,
             "inputs": list(names), "precision": precision,
             "text_axis": "static" if static_text else "dynamic",
@@ -955,3 +959,200 @@ def expected_keep_count(model, keep: dict) -> int:
             f"here rather than at the export.")
     log.info("keep-list should protect %d quantisable modules", n)
     return n
+
+
+def hunyuan_t2v_graph(transformer, spec: VideoSpec):
+    """The T2V graph, assembled from the model's own submodules.
+
+    Why this exists, as a chain of forced steps rather than a preference:
+
+      1. The engine needs a **dynamic text axis**, because the alternative is a
+         static one, which needs padding, which needs a mask - and the mask is
+         the 12.45 GB tensor that made this model achieve 17% of an H200 while
+         its arithmetic said 54%.
+      2. A dynamic axis needs the **dynamo** exporter, since `dynamic_axes`
+         under the legacy exporter cannot express it on a specialised trace.
+      3. dynamo needs **no data-dependent operations**, and diffusers' forward
+         has one: it reorders the three conditioning streams with boolean
+         indexing, `image[image_mask]`, which produces an unbacked symbolic size
+         and fails with `GuardOnDataDependentSymNode: Eq(u0, 1)`.
+
+    So the conditioning assembly has to be ours. Nothing else is: the RoPE, the
+    time embedding, both context embedders, all 54 blocks, the output projection
+    and the unpatchify are the model's own modules, called in the model's own
+    order. What is replaced is the ~70 lines that pad, reorder and mask - which
+    on the text-to-video path compute, exactly:
+
+        cat([valid_byt5, valid_mllm, masked_image_729, zeroed_padding])
+
+    Every supplied text token is valid by contract, and everything after the two
+    text streams is masked out, so the stream the blocks need is `cat([byt5,
+    mllm])` with no mask. That is a truncation of the model's own output, not an
+    approximation of it, and `verify_graph_equivalence` checks it numerically
+    rather than taking this paragraph's word for it.
+
+    Pinned to diffusers' structure, deliberately and visibly: every submodule is
+    fetched by name up front, so a rename fails here with a clear message rather
+    than rendering a plausible clip.
+    """
+    import torch
+
+    needed = ("rope", "time_embed", "x_embedder", "context_embedder",
+              "context_embedder_2", "cond_type_embed", "transformer_blocks",
+              "norm_out", "proj_out")
+    missing = [n for n in needed if not hasattr(transformer, n)]
+    if missing:
+        raise AttributeError(
+            f"{type(transformer).__name__} is missing {missing}; this graph is "
+            f"pinned to diffusers' HunyuanVideo 1.5 structure and must be "
+            f"revisited rather than patched around")
+
+    cfg = transformer.config
+    p_t = cfg.patch_size_t
+    p_h = p_w = cfg.patch_size
+
+    class _Graph(torch.nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, hidden_states, timestep, encoder_hidden_states,
+                    encoder_hidden_states_2, image_embeds=None):
+            m = self.m
+            batch, _, frames, height, width = hidden_states.shape
+            post_f, post_h, post_w = frames // p_t, height // p_h, width // p_w
+
+            image_rotary_emb = m.rope(hidden_states)
+            temb = m.time_embed(timestep, timestep_r=None)
+            hidden_states = m.x_embedder(hidden_states)
+
+            # All-ones, because every supplied token is a real one. The refiner
+            # inside context_embedder reads this mask, and it is text-sized
+            # rather than joint-sized, so it costs nothing worth measuring.
+            text_mask = torch.ones(batch, encoder_hidden_states.shape[1],
+                                   dtype=torch.bool,
+                                   device=encoder_hidden_states.device)
+            text = m.context_embedder(encoder_hidden_states, timestep, text_mask)
+            text = text + m.cond_type_embed(
+                torch.zeros_like(text[:, :, 0], dtype=torch.long))
+
+            text_2 = m.context_embedder_2(encoder_hidden_states_2)
+            text_2 = text_2 + m.cond_type_embed(
+                torch.ones_like(text_2[:, :, 0], dtype=torch.long))
+
+            # ByT5 first, then Qwen2.5-VL: the model's own concatenation order
+            # is [valid_image, valid_byt5, valid_mllm, ...] and the image stream
+            # is empty-by-mask on T2V. image_embeds is accepted and ignored for
+            # exactly that reason, and the signature keeps it so the engine's
+            # bindings match the pipeline's call.
+            encoder_hidden_states = torch.cat([text_2, text], dim=1)
+
+            for block in m.transformer_blocks:
+                hidden_states, encoder_hidden_states = block(
+                    hidden_states, encoder_hidden_states, temb, None,
+                    image_rotary_emb)
+
+            hidden_states = m.norm_out(hidden_states, temb)
+            hidden_states = m.proj_out(hidden_states)
+            hidden_states = hidden_states.reshape(
+                batch, post_f, post_h, post_w, -1, p_t, p_h, p_w)
+            hidden_states = hidden_states.permute(0, 4, 1, 5, 2, 6, 3, 7)
+            return hidden_states.flatten(6, 7).flatten(4, 5).flatten(2, 3)
+
+    return _Graph(transformer)
+
+
+#: Spec name -> the graph builder that produces an exportable module for it.
+#: A table rather than a flag, because the two architectures need different
+#: amounts of help: Wan's forward traces as it ships.
+GRAPH_BUILDERS = {"hunyuanvideo15-720p-t2v": hunyuan_t2v_graph}
+
+
+def build_export_module(transformer, spec: VideoSpec):
+    """The module to trace: a bespoke graph where one is needed, else a wrapper."""
+    builder = GRAPH_BUILDERS.get(spec.name)
+    if builder is None:
+        return _VideoWrap(transformer, spec)
+    log.info("%s: tracing a bespoke T2V graph (%s)", spec.name, builder.__name__)
+    return builder(transformer, spec)
+
+
+def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
+                             width: int, frames: int,
+                             text_len: int = 32) -> dict:
+    """Run the bespoke graph against diffusers' own forward, and compare.
+
+    The claim this checks is that dropping the masked tail is a truncation
+    rather than an approximation. Phase 2 made the same claim about the
+    dispatcher trim and checked it the same way, getting 8.87e-06 relative -
+    450x below bf16 epsilon - and that number is the reason the 2.00x was
+    believed. An argument in a docstring is not that.
+
+    Run at a small envelope: the equivalence is a property of the conditioning
+    assembly, which does not depend on the number of latent frames, and checking
+    it at 111,600 tokens would cost an hour to learn the same thing.
+
+    The reference call pads the text streams to the widths the pipeline uses and
+    supplies the masks diffusers expects, so the two differ in exactly the thing
+    under test.
+    """
+    import torch
+
+    shape = latent_shape(spec, height, width, frames)
+    _, channels, lf, lh, lw = shape["latent"]
+    device = next(transformer.parameters()).device
+    dtype = next(transformer.parameters()).dtype
+    kw = {"device": device, "dtype": dtype}
+
+    torch.manual_seed(0)
+    latent = torch.randn(1, channels, lf, lh, lw, **kw)
+    timestep = torch.tensor([500.0], **kw)
+    text = torch.randn(1, text_len, spec.text_dim, **kw)
+    text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
+    image = torch.zeros(1, spec.image_tokens, spec.image_dim, **kw)
+
+    # diffusers' own path: the streams padded to the shipped widths, with masks
+    # that mark the real prefix - which is what the pipeline hands it.
+    padded_text = torch.zeros(1, spec.text_len_padded - spec.image_tokens
+                              - spec.text_2_len, spec.text_dim, **kw)
+    padded_text[:, :text_len] = text
+    padded_2 = torch.zeros(1, spec.text_2_len, spec.text_2_dim, **kw)
+    padded_2[:, :text_len] = text_2
+
+    def prefix_mask(width_: int) -> torch.Tensor:
+        mask = torch.zeros(1, width_, dtype=torch.bool, device=device)
+        mask[:, :text_len] = True
+        return mask
+
+    with torch.no_grad():
+        reference = transformer(
+            hidden_states=latent, timestep=timestep,
+            encoder_hidden_states=padded_text,
+            encoder_attention_mask=prefix_mask(padded_text.shape[1]),
+            encoder_hidden_states_2=padded_2,
+            encoder_attention_mask_2=prefix_mask(spec.text_2_len),
+            image_embeds=image, return_dict=False)[0]
+        candidate = build_export_module(transformer, spec)(
+            latent, timestep, text, text_2, image)
+
+    if reference.shape != candidate.shape:
+        raise AssertionError(
+            f"{spec.name}: the graph returns {tuple(candidate.shape)} where "
+            f"diffusers returns {tuple(reference.shape)}")
+
+    diff = (candidate.float() - reference.float()).abs()
+    scale = reference.float().abs().mean().clamp_min(1e-12)
+    eps = float(torch.finfo(dtype).eps)
+    report = {
+        "spec": spec.name,
+        "shape": list(reference.shape),
+        "text_len": text_len,
+        "max_abs": float(diff.max()),
+        "mean_abs": float(diff.mean()),
+        "relative": float(diff.mean() / scale),
+        "dtype_eps": eps,
+        "below_eps": float(diff.mean() / scale) < eps,
+    }
+    log.info("%s: graph vs diffusers, relative %.3e against %s epsilon %.3e",
+             spec.name, report["relative"], dtype, eps)
+    return report

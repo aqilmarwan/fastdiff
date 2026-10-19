@@ -1325,7 +1325,8 @@ def verify_export_spec(variant: str = PRIMARY, height: int = 720,
               memory=180_000, cpu=8.0, timeout=10800)
 def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
                         width: int = 1280, frames: int = 121,
-                        force: bool = False) -> dict:
+                        force: bool = False, verify: bool = True,
+                        verify_frames: int = 5) -> dict:
     """bf16 ONNX for the Hunyuan transformer. CPU, deliberately.
 
     The brief notes that the dynamo exporter traces over FakeTensors, so a bf16
@@ -1345,7 +1346,8 @@ def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
     import diffusers
 
     from video_engines import (HUNYUAN_15_720P, export_video_transformer,
-                               latent_shape, video_profiles)
+                               latent_shape, verify_graph_equivalence,
+                               video_profiles)
 
     spec = HUNYUAN_15_720P
     repo = T2V_VARIANTS[variant]
@@ -1371,8 +1373,28 @@ def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
     print(f"[exp] loaded {n / 1e9:.2f}B params, {n * 2 / 1e9:.1f} GB bf16",
           flush=True)
 
+    # The gate. The export traces a graph that assembles the conditioning
+    # itself, because diffusers' own forward reorders three streams with boolean
+    # indexing that torch.export cannot trace. That graph claims to be a
+    # *truncation* of diffusers' output rather than an approximation, and the
+    # claim is checked numerically before an hour is spent exporting it - the
+    # same discipline that made Phase 2's 2.00x believable at 8.87e-06 relative.
+    if verify:
+        check = verify_graph_equivalence(tf, spec, height, width, verify_frames)
+        print(f"[exp] graph vs diffusers at {verify_frames} frames: "
+              f"relative {check['relative']:.3e}, max abs {check['max_abs']:.3e}, "
+              f"bf16 epsilon {check['dtype_eps']:.3e}", flush=True)
+        if not check["below_eps"]:
+            raise RuntimeError(
+                f"the T2V graph differs from diffusers by {check['relative']:.3e} "
+                f"relative, above bf16 epsilon {check['dtype_eps']:.3e}. That is "
+                f"not a truncation of the masked tail, it is a different model, "
+                f"and exporting it would produce an engine whose reference is "
+                f"wrong. {check}")
+
     result = export_video_transformer(tf, out, spec, height, width, frames,
                                       precision="bf16")
+    result["equivalence"] = check if verify else None
     result["profiles"] = {k: [list(s) for s in v]
                           for k, v in video_profiles(spec, shape).items()}
     result["params"] = n
@@ -1522,7 +1544,7 @@ def inspect_image_embeds() -> dict:
         ]
         tsrc = inspect.getsource(cls.forward).splitlines()
         out["forward_body"] = [f"{i}: {line}" for i, line
-                               in enumerate(tsrc, 1) if i >= 134]
+                               in enumerate(tsrc, 1) if i <= 78]
         out["vision_constants"] = [
             line.strip() for line in inspect.getsource(pipe_cls).splitlines()
             if "vision_num_semantic_tokens" in line or "vision_states_dim" in line]
