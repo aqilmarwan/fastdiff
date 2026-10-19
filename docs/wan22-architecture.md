@@ -1,0 +1,184 @@
+# Wan 2.2 T2V-A14B, read off the checkpoint
+
+Phase 0 of `docs/video-engines-prompt.md`. Everything here was read from config
+files or from the diffusers source on 2026-10-19, with no weights downloaded and
+no GPU. Where a value came from is named, because on both FLUX bring-ups every
+expensive failure was a constant nobody had read, and each one rendered a
+plausible image rather than raising.
+
+    modal run serverless/modal_wan_build.py::wan_config
+    modal run serverless/modal_wan_build.py::inspect_wan_pipeline
+
+**Repo:** `Wan-AI/Wan2.2-T2V-A14B-Diffusers`, Apache-2.0, no revenue or MAU
+condition. The `-Diffusers` suffix matters: `Wan-AI/Wan2.2-T2V-A14B` is Wan's own
+checkpoint format, with `high_noise_model/` and `low_noise_model/` folders and a
+bundled umT5, and none of the component layout below.
+
+## The mixture of experts
+
+| | |
+|---|---|
+| `boundary_ratio` | **0.875** (`model_index.json`) |
+| boundary timestep | `0.875 * 1000 = 875` |
+| expert selection | `transformer` for `t >= 875`, `transformer_2` for `t < 875` |
+| configs identical | **yes**, byte for byte apart from nothing |
+
+Three consequences, and the third is the one that matters:
+
+1. **One ONNX graph, two weight sets.** The expert configs are identical, so the
+   export happens once and the build runs twice. This is much better than it
+   could have been.
+2. **The switch is deterministic and known before denoising starts.** It depends
+   only on the timestep schedule, not on the data, so serving can compute the
+   switch index up front. Nothing like FLUX.2's `compute_empirical_mu`, which
+   depended on the step count.
+3. **The high-noise expert runs for a minority of steps.** With the default
+   `linspace` schedule over 1000 train timesteps, `t >= 875` covers the first
+   eighth of the trajectory: about 5 steps of 40. So one 28.6 GB engine does 12%
+   of the work and the other does 88%. If both cannot be resident, the cheap
+   answer is to load the high-noise expert first, finish with it, and swap once -
+   a single mid-generation load rather than a per-step one.
+
+## The transformer
+
+`WanTransformer3DModel`, **14.29B parameters, 28.6 GB bf16, per expert**
+(57.2 GB for the pair).
+
+| | |
+|---|---|
+| `num_layers` | 40 |
+| `num_attention_heads` x `attention_head_dim` | 40 x 128 = 5120 |
+| `ffn_dim` | 13824 |
+| `patch_size` | `[1, 2, 2]` - no temporal patching, 2x2 spatial |
+| `in_channels` / `out_channels` | 16 / 16 (no conditioning channels for T2V) |
+| `text_dim` | 4096 (umT5-xxl) |
+| `qk_norm` | `rms_norm_across_heads` |
+| `cross_attn_norm` | true |
+| `rope_max_seq_len` | 1024 |
+
+**Forward signature**, which is what the ONNX inputs have to be:
+
+    hidden_states, timestep, encoder_hidden_states,
+    encoder_hidden_states_image=None,   # I2V only
+    return_dict=True, attention_kwargs=None
+
+Three real inputs for T2V. Simpler than either FLUX: no pooled projection, no
+guidance input, no position-id tensors (RoPE is computed inside the module), no
+attention mask. The timestep is `t.expand(batch)`, a scalar per batch element -
+note `expand_timesteps` exists for the I2V and TI2V variants and produces a
+per-token timestep instead, which would change the binding.
+
+## Modulation, and why FP8 should pay
+
+The decisive question, counted by parameter mass rather than read off a name
+list (`pipelines/model_probe.py::modulation_report`):
+
+| | |
+|---|---|
+| regime | **shared** |
+| modulation share of all weights | **1.11%** |
+| per-block | `blocks.N.scale_shift_table`, a bare `nn.Parameter` of `[1, 6, dim]` |
+| shared | `condition_embedder.time_proj`, one `5120 -> 30720` Linear, 157M params |
+
+Two things follow. The per-block part is a bare parameter, not a Linear, so
+ModelOpt cannot quantise it whatever the keep-list says and keeping it safe is
+free by construction. The shared part is a single matrix, so holding it in high
+precision costs 1.1% of the model rather than FLUX.1's 18.5%.
+
+This is FLUX.2's regime, reached by a different mechanism.
+
+## Everything else that decides the image
+
+**CFG is real and unbatched.** `do_classifier_free_guidance` is
+`guidance_scale > 1.0` with a default of 5.0, and the loop runs the conditional
+and unconditional passes as **two separate batch-1 forwards**, then combines:
+`noise_uncond + scale * (noise_pred - noise_uncond)`. So batch stays 1 for the
+engine profile, and the step cost doubles. Wan 2.2 also takes a separate
+`guidance_scale_2` for the low-noise stage, defaulting to the same value.
+
+**The scheduler is not flow-match-Euler.** `UniPCMultistepScheduler` with
+`prediction_type: flow_prediction`, `use_flow_sigmas: true`, `flow_shift: 3.0`,
+`solver_order: 2`, `solver_type: bh2`, `time_shift_type: exponential`,
+`use_dynamic_shifting: false`. A second-order multistep solver keeps state
+between steps, which is new here: both FLUX pipelines were single-step Euler.
+Nothing in the engine changes, but a reimplementation must carry the solver
+history or it will quietly produce a worse image.
+
+**The VAE is a third normalisation convention.** `AutoencoderKLWan`, `z_dim` 16,
+`base_dim` 96, `dim_mult [1, 2, 4, 4]` so 8x spatial, `temperal_downsample
+[false, true, true]` so 4x temporal (note the spelling in the config, it is
+`temperal`). `latents_mean` and `latents_std` are **per-channel lists of 16**,
+and the denorm is `latents / latents_std + latents_mean` - a divide, not a
+multiply. FLUX.1 used two scalars, FLUX.2 used BatchNorm buffers, Qwen-Image used
+per-channel lists; this is Qwen-Image's convention with Wan's own arithmetic.
+
+**Frames.** Default 81. `(num_frames - 1)` must be divisible by 4 or the pipeline
+rounds it, and `num_latent_frames = (num_frames - 1) // 4 + 1`. At 16 fps, 81
+frames is 5.06 seconds, which is the target envelope.
+
+**Text encoder.** `UMT5EncoderModel` from `google/umt5-xxl`: `d_model` 4096,
+`d_ff` 10240, 24 layers, vocab 256384, gated-GELU. Roughly 5.7B parameters, so
+about 11.4 GB bf16. Decision 3 keeps it bf16.
+
+## The sequence length, which is the real cost
+
+At 720x1280 with 81 frames the latent is `[1, 16, 21, 90, 160]`, and after the
+2x2 spatial patch the transformer sees
+
+    21 latent frames x 45 x 80 = 75,600 tokens
+
+against FLUX.1's 4096 at 1024x1024. **18.5x the sequence, with attention
+quadratic in it.** Both the picture and the problem: video latency is dominated
+by a sequence length that no amount of weight quantisation touches, which is
+exactly why Phase 3 measures caching and distillation before Phase 4 quantises
+anything.
+
+Incidentally Wan reaches 16 pixels per token the same way FLUX.1 does, 8x in the
+VAE and 2x2 in the loop, so `FluxSpec.pixels_per_token` generalises unchanged.
+
+## Residency
+
+| | bf16 | FP8 (predicted) |
+|---|---|---|
+| two experts | 57.2 GB | ~28.6 GB |
+| umT5 encoder | 11.4 GB | 11.4 GB (stays bf16) |
+| VAE | ~1 GB | ~1 GB |
+| total | **~70 GB** | **~41 GB** |
+
+Both experts fit one 141 GB H200 at bf16 with room for activations, so the
+residency risk named in the plan is lower than feared. It is not zero: plans
+carry more than weights, and 75,600 tokens of activations at 40 layers is not
+small. Phase 2 measures it.
+
+diffusers also already wraps each forward in `cache_context("cond" | "uncond",
+step_index, sigma, num_inference_steps)`, so first-block and similar caches are
+built in and Phase 3 can measure them without writing any.
+
+## Predictions, recorded before anything is built
+
+Scored in Phase 4 and 7, wrong answers included.
+
+1. **Plan-size ratio lands in 0.50 to 0.58.** The floor from the share is 0.508,
+   and FLUX.2 came in at its floor (0.513 floor, 0.51 measured). Wan's keep-list
+   holds back 1.6%, FLUX.2's 2.5%.
+2. **FP8 is faster than bf16 on an H200.** Nearest measured architecture by
+   quantised share is FLUX.2-dev at 97.5% against Wan's 98.3%, and FLUX.2 was
+   1.35x faster. A ratio above 0.75 would falsify the share-based method
+   outright, not just this prediction.
+3. **Both experts are co-resident at FP8, and at bf16.** 57.2 GB of 141 GB.
+4. **FP8 quality damage is larger here than on FLUX.2 at equal coverage,**
+   because 98.3% coverage includes the entire cross-attention stack that carries
+   the umT5 conditioning, and because the unconditional pass sees a distribution
+   the conditional calibration set does not contain. This is a prediction about
+   the *need for per-expert and uncond calibration*, not about a number.
+
+## Open, and deliberately not guessed
+
+- Whether the two experts can share one TensorRT engine with swapped weights, or
+  need two plans. The configs are identical, so the graph is; whether the runtime
+  can rebind weights is a TensorRT question for Phase 4.
+- What `rope_max_seq_len: 1024` constrains. It is far below 75,600, so it is
+  presumably per-axis. Read the RoPE implementation before building a profile.
+- Whether the UniPC solver's multistep history interacts with an engine swapped
+  mid-trajectory. The expert changes at step ~5; the solver carries state across
+  that boundary.

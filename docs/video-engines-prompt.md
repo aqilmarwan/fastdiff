@@ -14,6 +14,41 @@
 
 ---
 
+## Status
+
+**Phase 0 is complete, 2026-10-19.** No GPU was used and no weights were
+downloaded. Findings in `docs/wan22-architecture.md` and
+`docs/hunyuan15-architecture.md`; the method and the anchor table in
+`docs/fp8-when-it-pays.md`.
+
+The headline: **the two models land on opposite sides of the FP8 question, and
+the prediction is on record before any build.** Wan 2.2 holds 1.6% of its weight
+out of FP8 and sits where FLUX.2 did; HunyuanVideo 1.5 holds 33.1% out under a
+FLUX-style keep-list and sits worse than FLUX.1 did. Phase 0 also moved work out
+of the later phases:
+
+- The FP8 share and the plan-size floor are computable from config files alone
+  (`pipelines/model_probe.py`), so section 8.5's gate can be checked before the
+  export rather than after the build.
+- The keep-list parameter-share guard section 8.4 asks for exists and is tested,
+  as `keep_list_warning`. It fires on Hunyuan's conservative keep-list.
+- Wan's two experts have **identical configs**, so section 8.2 needs one ONNX
+  export and two builds rather than two of everything. The expert switch is a
+  fixed timestep threshold, so it is known before denoising starts.
+- Both Wan experts fit one H200 at bf16 (57.2 GB of 141 GB), which lowers the
+  residency risk in section 14.2 without removing it.
+- HunyuanVideo 1.5's distilled checkpoints are **official releases**, so Phase 3
+  is a download rather than a hunt. But there is no `720p_t2v_distilled`, so at
+  the target envelope the distilled comparison is confounded by resolution, and
+  section 7 has to say which way it chose.
+- Both models run true CFG as two separate batch-1 forwards, so section 8.3's
+  unconditional-coverage question applies to both and batch stays 1.
+
+Phase 1, the temporal quality harness, is the next CPU-only phase and needs no
+further approval. Phase 2 onwards needs a green-light.
+
+---
+
 ## 0. Your role and the mission
 
 You are extending this repo's quantised-inference work from images to video. Four

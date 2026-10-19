@@ -71,9 +71,67 @@ Both numbers are cheap to get and neither requires a benchmark run:
   11.7% and 10.7% above demonstrate.
 
 `disable_fp8_on_fragile_layers` already refuses to run when the keep-list matches too
-little. It should probably also warn when the list covers a large fraction of the model's
-*parameters* - the failure mode at that end is silent and costs performance rather than
-quality, which is why it went unnoticed on FLUX.1 for the whole bring-up.
+little. The opposite end - a list covering a large fraction of the model's *parameters* -
+is silent and costs performance rather than quality, which is why it went unnoticed on
+FLUX.1 for the whole bring-up. That guard now exists as
+`pipelines/model_probe.py::keep_list_warning`, and it fires above a 20% parameter share.
+Folding it into `disable_fp8_on_fragile_layers` itself is Phase 4 of
+`docs/video-engines-prompt.md`.
+
+## Both numbers are computable before the build
+
+Written when both came from a finished TensorRT plan. They do not have to. The keep-list is
+applied by module name, and parameter counts come off a meta-device model with no weights
+downloaded, so the share is computable in seconds - `pipelines/model_probe.py`, Phase 0 of
+`docs/video-engines-prompt.md`.
+
+Run against the two architectures whose outcome is already measured, the method reproduces
+the story it was derived from:
+
+| | params | modulation | keep-list holds | quantised | plan floor | measured ratio | outcome |
+|---|---|---|---|---|---|---|---|
+| FLUX.1-schnell | 11.89B | per-block | **18.5%** | 81.4% | 0.593 | **0.82** | 1.53x slower |
+| FLUX.2-dev | 32.22B | shared | **2.5%** | 97.5% | 0.513 | **0.51** | 1.35x faster |
+
+The floor is `1 - share/2`: two bytes per parameter become one for the quantised fraction.
+It is a floor rather than an estimate, since a real plan also carries scales, fused
+constants and whatever TensorRT keeps in high precision.
+
+**And the gap between floor and measurement is a second finding.** FLUX.2 came in *on* its
+floor, within the 0.1 GB the plan sizes are quoted to, so essentially all of its quantisable
+weight really did end up in FP8. FLUX.1 came in **0.23 above** its floor. Its keep-list
+accounts for 18.5% of the model; something else is keeping roughly another 45% out of FP8 in
+the finished engine, and nothing here explains what. That is now the most interesting open
+question in this document, because it means FLUX.1's FP8 engine is even less quantised than
+its keep-list implies, and the candidates - kernels TensorRT declined to run in FP8, bf16
+weight copies retained for fallback, Q/DQ boundaries the builder could not fuse - are
+distinguishable with `EngineInspector` on a plan that already exists.
+
+## The video predictions, recorded in advance
+
+Phase 0 of the video bring-up applied the method to two architectures before building
+anything, which makes them the first real test of it rather than a restatement:
+
+| | params | modulation | keep-list holds | quantised | plan floor | prediction |
+|---|---|---|---|---|---|---|
+| Wan 2.2 T2V-A14B (per expert) | 14.29B | shared, 1.1% | 1.6% | 98.3% | 0.508 | **FP8 pays** |
+| HunyuanVideo 1.5, conservative | 8.33B | per-block, 32.9% | **33.1%** | 66.8% | 0.666 | **FP8 loses** |
+| HunyuanVideo 1.5, aggressive | 8.33B | per-block, 32.9% | 0.3% | 99.7% | 0.502 | FP8 pays, if quality survives |
+
+Wan carries its per-block modulation as a bare `nn.Parameter`, which ModelOpt cannot
+quantise at all, plus one shared `5120 -> 30720` projection. Hunyuan carries it as
+`transformer_blocks.N.norm1.linear` and `norm1_context.linear` - FLUX.1's exact module names
+- across 54 blocks, which is 32.9% of the model.
+
+Two architectures, two cards' worth of nothing: the prediction is made from parameter share
+alone, and if the two land on opposite sides as stated, the rule survives contact with video
+and with mixture-of-experts. If they land together, the rule is about image transformers and
+this document should say so. See `docs/wan22-architecture.md` and
+`docs/hunyuan15-architecture.md`.
+
+The aggressive row is also the experiment the last section of this document asks for, moved
+onto a model where it matters more: drop modulation from the keep-list and see whether
+quality survives. On FLUX.1 that would recover 18.5%; on Hunyuan it recovers 33%.
 
 ## What this does not establish
 

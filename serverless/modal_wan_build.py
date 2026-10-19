@@ -1,0 +1,411 @@
+"""Wan 2.2 T2V-A14B engine builds on Modal. Phase 0: read, do not assume.
+
+A fifth architecture, and the first that is two transformers. Wan 2.2's text-to-
+video model is a mixture of experts: a high-noise and a low-noise 14B expert
+swapped at a sigma boundary, roughly 27B in total. Everything this repo's engine
+code assumes about a variant owning one plan stops being true here, and residency
+is a harder problem than latency -- the LRU eviction bug in inference/pipelines.py
+was found with one 64 GB bundle, and this is two.
+
+Chosen over the alternatives for its licence: Apache-2.0, with no revenue ceiling
+and no MAU ceiling. LTX-2.x Community and the Tencent Community licence are both
+usable but conditional, and a conditional licence on a paid product is a deferred
+problem rather than an absent one.
+
+See docs/video-engines-prompt.md for the full plan and docs/wan22-architecture.md
+for what these functions found.
+
+    modal run serverless/modal_wan_build.py::check_video_deps
+    modal run serverless/modal_wan_build.py::resolve_wan_repo
+    modal run serverless/modal_wan_build.py::wan_config
+    modal run serverless/modal_wan_build.py::inspect_wan_pipeline
+"""
+
+from __future__ import annotations
+
+import modal
+
+app = modal.App("fastdiff-wan-build")
+
+hf_cache = modal.Volume.from_name("fastdiff-wan-hf-cache", create_if_missing=True)
+
+# Phase 0 touches no GPU and downloads no weights, so this image carries the
+# config readers only: diffusers for the model classes, torch for the meta
+# device. diffusers is unpinned at the top because Wan 2.2's MoE and
+# HunyuanVideo 1.5 are both recent enough that a pin is more likely to be the
+# problem than the fix; check_video_deps reports what actually landed.
+probe_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install(
+        "torch>=2.8",
+        "diffusers>=0.36",
+        "transformers>=4.57",
+        "accelerate>=1.0",
+        "huggingface_hub>=0.26",
+        "safetensors>=0.4",
+        "sentencepiece>=0.2",
+        "protobuf>=4.25",
+        "ftfy",
+        extra_index_url="https://download.pytorch.org/whl/cpu",
+    )
+    .env({"HF_HOME": "/cache/hf", "PYTHONPATH": "/root/pipelines"})
+    .add_local_dir("pipelines", "/root/pipelines", copy=True)
+)
+
+HF_SECRET = modal.Secret.from_name("huggingface-secret")
+
+# Two keep-lists, priced against the same model. The conservative one is what
+# both FLUX bring-ups used: modulation and the entry and exit projections held in
+# high precision. The aggressive one quantises modulation too, which is the
+# experiment docs/fp8-when-it-pays.md leaves open and never ran.
+KEEP_SCENARIOS = {
+    "conservative": {
+        "exact": ("x_embedder", "context_embedder", "proj_out",
+                  "patch_embedding", "pos_embed"),
+        "contains": ("norm1.linear", "norm1_context.linear", "norm_out.linear",
+                     "time_text_embed", "time_guidance_embed", "img_mod",
+                     "txt_mod", "modulation", "time_proj", "condition_embedder"),
+    },
+    "aggressive": {
+        "exact": ("x_embedder", "context_embedder", "proj_out",
+                  "patch_embedding", "pos_embed"),
+        "contains": ("norm_out.linear",),
+    },
+}
+
+# Apache-2.0. The -Diffusers suffix matters: the original release is in Wan's own
+# checkpoint format, and only the diffusers conversion has the component layout
+# every function here reads.
+WAN_CANDIDATES = (
+    "Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+    "Wan-AI/Wan2.2-T2V-A14B",
+    "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+)
+
+HUNYUAN_CANDIDATES = (
+    "tencent/HunyuanVideo-1.5",
+    "tencent/HunyuanVideo-1.5-Diffusers",
+    "hunyuanvideo-community/HunyuanVideo-1.5",
+    "hunyuanvideo-community/HunyuanVideo",
+    "tencent/HunyuanVideo",
+)
+
+VIDEO_CLASSES = (
+    "WanPipeline", "WanTransformer3DModel", "AutoencoderKLWan",
+    "HunyuanVideoPipeline", "HunyuanVideoTransformer3DModel",
+    "AutoencoderKLHunyuanVideo", "HunyuanVideo15Pipeline",
+    "HunyuanVideoTransformer3DModel15", "QwenImageTransformer2DModel",
+)
+
+
+@app.function(image=probe_image, timeout=900)
+def check_video_deps() -> dict:
+    """Which versions landed, and which model classes they actually contain.
+
+    Worth its own function because the failure it catches is not an error: a
+    missing class means the installed diffusers cannot serve the checkpoint, and
+    finding that out from a traceback three steps into an export is how both FLUX
+    bring-ups lost an afternoon.
+    """
+    import diffusers
+    import torch
+    import transformers
+
+    out = {"diffusers": diffusers.__version__,
+           "transformers": transformers.__version__,
+           "torch": torch.__version__,
+           "classes": {}}
+    for name in VIDEO_CLASSES:
+        out["classes"][name] = hasattr(diffusers, name)
+    print(f"[deps] diffusers {out['diffusers']}  transformers "
+          f"{out['transformers']}  torch {out['torch']}", flush=True)
+    for name, present in out["classes"].items():
+        print(f"[deps]   {'OK   ' if present else 'MISSING'} {name}", flush=True)
+    missing = [n for n, ok in out["classes"].items() if not ok]
+    if missing:
+        print(f"\n[deps] {len(missing)} missing: {missing}", flush=True)
+
+    # A guessed class name that is absent is not evidence the model is absent,
+    # only that the guess was wrong, so scan for what the library really calls
+    # these two families rather than guessing again.
+    for family in ("Wan", "Hunyuan"):
+        found = sorted(n for n in dir(diffusers) if family in n)
+        out[f"{family.lower()}_classes"] = found
+        print(f"\n[deps] diffusers classes containing {family!r} "
+              f"({len(found)}):", flush=True)
+        for n in found:
+            print(f"[deps]   {n}", flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache}, timeout=900)
+def resolve_wan_repo() -> dict:
+    """Which candidate repos exist, and what component folders they hold.
+
+    The repo id and the subfolder layout are the two things every later function
+    takes on faith, and both are guesses until something checks them. For Wan the
+    layout also answers a structural question for free: a `transformer_2/` folder
+    is the second expert, and its absence would mean the MoE is packed some other
+    way.
+    """
+    from huggingface_hub import HfApi
+
+    api = HfApi()
+    out: dict = {}
+    for repo in WAN_CANDIDATES + HUNYUAN_CANDIDATES:
+        try:
+            files = api.list_repo_files(repo)
+        except Exception as exc:                        # noqa: BLE001 - reported
+            out[repo] = {"exists": False,
+                         "error": f"{type(exc).__name__}: {exc}"[:160]}
+            print(f"[repo] -- {repo}: {out[repo]['error']}", flush=True)
+            continue
+        folders = sorted({f.split("/")[0] for f in files if "/" in f})
+        configs = sorted(f for f in files if f.endswith(".json"))
+        out[repo] = {"exists": True, "folders": folders,
+                     "configs": configs[:24], "n_files": len(files)}
+        print(f"\n[repo] OK {repo}  ({len(files)} files)", flush=True)
+        print(f"[repo]    folders: {folders}", flush=True)
+        print(f"[repo]    configs: {configs[:24]}", flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache}, memory=32_000, timeout=2400)
+def wan_config(repo: str = WAN_CANDIDATES[0], with_anchors: bool = True) -> dict:
+    """Wan 2.2's real shape, and an FP8 prediction, with no weights downloaded.
+
+    The prediction is the point. docs/fp8-when-it-pays.md establishes that FP8's
+    payoff is set by the share of *weight* the high-precision keep-list excludes,
+    and that the plan-size ratio is the signal. Both of those numbers previously
+    required an ONNX export and a TensorRT build. They do not: the keep-list is
+    applied by module name and parameter counts come off the meta device, so the
+    share is computable now and comparable against two architectures whose build
+    outcome is already measured and opposite.
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import (flux_anchors, fp8_outlook, probe_transformer,
+                             read_config)
+
+    out: dict = {"repo": repo}
+
+    # 1. Every config the checkpoint has. A missing one is recorded, not raised:
+    #    which files exist is itself a finding about the layout.
+    for key, path in (("model_index", "model_index.json"),
+                      ("scheduler", "scheduler/scheduler_config.json"),
+                      ("vae", "vae/config.json"),
+                      ("transformer", "transformer/config.json"),
+                      ("transformer_2", "transformer_2/config.json"),
+                      ("text_encoder", "text_encoder/config.json")):
+        try:
+            out[key] = read_config(repo, path)
+        except Exception as exc:                        # noqa: BLE001 - reported
+            out[key] = {"_error": f"{type(exc).__name__}: {exc}"[:200]}
+        print(f"\n[wan] === {key} ===\n"
+              f"{json.dumps(out[key], indent=2)[:2400]}", flush=True)
+
+    tcfg, vcfg = out.get("transformer", {}), out.get("vae", {})
+    findings: dict = {
+        # The MoE switch. Which key holds it and whether it is a sigma threshold
+        # or a step index decides how serving picks an expert, and whether that
+        # choice depends on the step count the way FLUX.2's mu did.
+        "boundary_keys": {k: v for k, v in
+                          {**out.get("model_index", {}), **tcfg}.items()
+                          if "boundary" in k.lower() or "expert" in k.lower()},
+        "has_second_expert": "_error" not in out.get("transformer_2", {}),
+        "experts_identical_config": (
+            {k: v for k, v in tcfg.items() if not k.startswith("_")}
+            == {k: v for k, v in out.get("transformer_2", {}).items()
+                if not k.startswith("_")}),
+        "num_layers": tcfg.get("num_layers"),
+        "patch_size": tcfg.get("patch_size"),
+        "in_channels": tcfg.get("in_channels"),
+        "out_channels": tcfg.get("out_channels"),
+        "text_dim": tcfg.get("text_dim") or tcfg.get("joint_attention_dim"),
+        "attention_head_dim": tcfg.get("attention_head_dim"),
+        "num_attention_heads": tcfg.get("num_attention_heads"),
+        "rope_max_seq_len": tcfg.get("rope_max_seq_len"),
+        "image_dim": tcfg.get("image_dim"),
+        "added_kv_proj_dim": tcfg.get("added_kv_proj_dim"),
+        # The VAE decides the latent shape, so it decides the engine's profile.
+        "vae_class": vcfg.get("_class_name"),
+        "vae_latent_channels": vcfg.get("z_dim") or vcfg.get("latent_channels"),
+        "vae_temporal_downsample": vcfg.get("temperal_downsample")
+                                   or vcfg.get("temporal_downsample"),
+        "vae_scale_factor_spatial": vcfg.get("scale_factor_spatial"),
+        "vae_scale_factor_temporal": vcfg.get("scale_factor_temporal"),
+        # A fourth normalisation convention is entirely possible: FLUX.1 used two
+        # scalars, FLUX.2 BatchNorm buffers, Qwen-Image per-channel lists.
+        "vae_latents_mean_is_list": isinstance(vcfg.get("latents_mean"), list),
+        "vae_latents_std_is_list": isinstance(vcfg.get("latents_std"), list),
+        "vae_scaling_factor": vcfg.get("scaling_factor"),
+        "scheduler_class": out.get("scheduler", {}).get("_class_name"),
+        "scheduler_shift": out.get("scheduler", {}).get("shift"),
+        "scheduler_dynamic_shifting": out.get("scheduler", {})
+                                        .get("use_dynamic_shifting"),
+    }
+
+    # 2. Materialise each expert on the meta device and compute the FP8 share.
+    #    Wan has no keep-list in this repo yet, so the share is reported for the
+    #    candidate keep-list that the module names imply, and for no keep-list at
+    #    all -- the gap between those two is exactly what FP8 costs in coverage.
+    # `condition_embedder` has to be a substring, not an exact name: its weights
+    # live in child modules (time_embedder.linear_1, text_embedder.linear_2), so
+    # an exact match on the parent caught nothing and reported the model as 100%
+    # quantised. The same trap as FLUX's proj_out, in the other direction.
+    candidate_keep = {
+        "exact": ("patch_embedding", "proj_out"),
+        "contains": ("condition_embedder", "norm_out", "time_proj",
+                     "scale_shift_table"),
+    }
+    findings["candidate_keep_list"] = candidate_keep
+    experts: dict = {}
+    for sub in ("transformer", "transformer_2"):
+        if "_error" in out.get(sub, {}):
+            continue
+        try:
+            report = probe_transformer(repo, subfolder=sub,
+                                       exact=candidate_keep["exact"],
+                                       contains=candidate_keep["contains"],
+                                       scenarios=KEEP_SCENARIOS,
+                                       label=f"wan2.2/{sub}")
+        except Exception as exc:                        # noqa: BLE001 - reported
+            experts[sub] = {"_error": f"{type(exc).__name__}: {exc}"[:300]}
+            print(f"\n[wan] could not materialise {sub}: {exc}", flush=True)
+            continue
+        experts[sub] = {k: v for k, v in report.items()
+                        if k != "module_shapes"}
+        print(f"\n[wan] === {sub} ===", flush=True)
+        print(f"[wan]   class            {report['class']}", flush=True)
+        print(f"[wan]   params           {report['params_b']}B "
+              f"({report['bf16_gb']} GB bf16)", flush=True)
+        print(f"[wan]   quantised share  {report['quantised_share']:.1%}",
+              flush=True)
+        print(f"[wan]   keep-list share  "
+              f"{report['kept_by_keeplist_share']:.1%}", flush=True)
+        print(f"[wan]   plan ratio floor {report['predicted_plan_ratio_floor']}",
+              flush=True)
+        if report["keep_list_warning"]:
+            print(f"[wan]   WARNING  {report['keep_list_warning']}", flush=True)
+        print(f"[wan]   modulation       {report['modulation']['regime']}, "
+              f"{report['modulation']['modulation_share_of_total']:.2%} of weight",
+              flush=True)
+        print(f"[wan]   kept modules     "
+              f"{json.dumps(report['kept_modules'], indent=4)[:900]}", flush=True)
+        for sname, sc in report.get("scenarios", {}).items():
+            print(f"[wan]   keep-list '{sname}': quantised "
+                  f"{sc['quantised_share']:.1%}, held out "
+                  f"{sc['kept_by_keeplist_share']:.1%}, plan floor "
+                  f"{sc['predicted_plan_ratio_floor']}"
+                  + (f"  WARNING: {sc['warning'][:70]}" if sc["warning"] else ""),
+                  flush=True)
+        print(f"[wan]   largest params   "
+              f"{json.dumps(report['largest_parameters'], indent=4)[:1200]}",
+              flush=True)
+        if sub == "transformer":
+            print(f"[wan]   {len(report['module_shapes'])} distinct module "
+                  f"shapes:", flush=True)
+            for shape in report["module_shapes"]:
+                print(f"[wan]     {shape}", flush=True)
+            findings["module_shapes"] = report["module_shapes"]
+            # 3. The modulation regime, counted rather than eyeballed. This is
+            #    the answer that sets the prediction, and probe_transformer
+            #    computes it from the rows it already has.
+            findings["modulation"] = report["modulation"]
+            print(f"\n[wan] === modulation ===\n"
+                  f"{json.dumps(findings['modulation'], indent=2)[:1800]}",
+                  flush=True)
+    out["experts"] = experts
+
+    # 4. Anchor the share against the two measured architectures. Without this a
+    #    share is a number with no scale: 0.6 means nothing on its own.
+    if with_anchors and experts.get("transformer", {}).get("quantised_share"):
+        try:
+            anchors = flux_anchors()
+            out["anchors"] = anchors
+            findings["fp8_outlook"] = fp8_outlook(
+                experts["transformer"]["quantised_share"], anchors)
+            print(f"\n[wan] === anchors (measured architectures) ===", flush=True)
+            for a in anchors:
+                print(f"[wan]   {a['name']:16s} {a['params_b']}B  "
+                      f"quantised {a['quantised_share']:.1%}  "
+                      f"keep-list {a['kept_share']:.1%}  "
+                      f"floor {a['predicted_floor']}  "
+                      f"measured plan ratio {a['plan_ratio']}  -> "
+                      f"{a['verdict']}", flush=True)
+            print(f"\n[wan] === FP8 outlook ===\n"
+                  f"{json.dumps(findings['fp8_outlook'], indent=2)}", flush=True)
+        except Exception as exc:                        # noqa: BLE001 - reported
+            out["anchors"] = {"_error": f"{type(exc).__name__}: {exc}"[:300]}
+            print(f"\n[wan] anchors unavailable: {exc}", flush=True)
+
+    out["findings"] = findings
+    print(f"\n[wan] === FINDINGS ===\n"
+          f"{json.dumps({k: v for k, v in findings.items() if k != 'module_shapes'}, indent=2, default=str)}",
+          flush=True)
+    return out
+
+
+@app.function(image=probe_image, timeout=1800)
+def inspect_wan_pipeline() -> None:
+    """Read the reference implementation for what no config records.
+
+    Four answers decide whether a Wan engine renders the right video, and none of
+    them is in a config file:
+
+      1. The transformer's forward signature. Every ONNX input comes from it, and
+         a wrong set does not fail at export -- it produces an engine with the
+         wrong bindings.
+      2. Where the expert switch happens, and whether it is sigma-based or
+         step-based. That decides whether serving can pick an expert up front or
+         has to swap mid-denoise, which is the difference between two resident
+         engines and a mid-generation load from the volume.
+      3. Whether CFG is two forwards or one batched pass. It changes the profile,
+         and it changes what FP8 calibration has to cover: the unconditional pass
+         sees a distribution a conditional calibration set does not contain.
+      4. How latents are packed, normalised and unpacked, including the frame
+         count convention. Getting this wrong is a wrongly-exposed video with
+         nothing in the logs.
+    """
+    import inspect
+    import re
+
+    from diffusers import WanPipeline, WanTransformer3DModel
+
+    print("=" * 72, flush=True)
+    print("1. WanTransformer3DModel.forward", flush=True)
+    print("=" * 72, flush=True)
+    for name, p in inspect.signature(WanTransformer3DModel.forward).parameters.items():
+        if name != "self":
+            print(f"  {name:32s} default={p.default!r}", flush=True)
+
+    print("\n" + "=" * 72, flush=True)
+    print("2. prompt encoding", flush=True)
+    print("=" * 72, flush=True)
+    for name, member in inspect.getmembers(WanPipeline, inspect.isfunction):
+        if "prompt" in name or "embed" in name:
+            print(f"\n--- {name} ---\n{inspect.getsource(member)}", flush=True)
+
+    print("\n" + "=" * 72, flush=True)
+    print("3. the expert switch, CFG, latents and frames", flush=True)
+    print("=" * 72, flush=True)
+    src = inspect.getsource(WanPipeline)
+    wanted = re.compile(r"boundary|transformer_2|expert|guidance|negative"
+                        r"|latent|num_frames|fps|sigma|shift|mean|std|scal"
+                        r"|attention_mask|mask\b")
+    for i, line in enumerate(src.splitlines()):
+        if wanted.search(line):
+            print(f"  {i:5d}| {line}", flush=True)
+
+    print("\n" + "=" * 72, flush=True)
+    print("4. helpers in full", flush=True)
+    print("=" * 72, flush=True)
+    for name in ("prepare_latents", "__call__"):
+        member = getattr(WanPipeline, name, None)
+        print(f"\n--- {name} ---", flush=True)
+        print(inspect.getsource(member) if member else "  NOT PRESENT",
+              flush=True)
