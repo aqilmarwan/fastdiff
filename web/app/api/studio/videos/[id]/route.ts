@@ -11,9 +11,8 @@ import { conflict, notFound } from "@/lib/api/errors";
 import { authenticated, ok } from "@/lib/api/handler";
 import { serializeVideo } from "@/lib/api/serialize";
 import { cancelVideo, deleteVideo, getVideo } from "@/lib/repo/videos";
-import { posterKey, clipKey, storage, userPrefix } from "@/lib/storage";
 import { settleIfOverdue } from "@/lib/video/reconcile";
-import { videoMedia } from "@/lib/video/urls";
+import { removeVideoFiles, videoMedia } from "@/lib/video/urls";
 
 type Params = { params: Promise<{ id: string }> };
 const STUDIO = { keys: false, anonymous: "off" } as const;
@@ -39,11 +38,7 @@ export const DELETE = authenticated<Params>(
 
     const removed = await deleteVideo(actor, id);
     if (removed) {
-      await Promise.all([
-        storage().delete(clipKey(removed.ownerId, removed.id)),
-        storage().delete(posterKey(removed.ownerId, removed.id)),
-        storage().delete(`${userPrefix(removed.ownerId)}${removed.id}/start.png`),
-      ]);
+      await removeVideoFiles(removed);
       return ok({ id: removed.id, deleted: true });
     }
     if (!(await getVideo(actor, id))) throw notFound("clip");

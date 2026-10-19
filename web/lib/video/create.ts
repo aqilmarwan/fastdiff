@@ -36,7 +36,11 @@ export function dailyBreakerUsd(): number {
   return Number.isFinite(value) && value > 0 ? value : 50;
 }
 
-export async function createVideo(actor: Actor, body: CreateVideoBody, { origin, log }: { origin: string; log: Logger }): Promise<Generation> {
+export async function createVideo(
+  actor: Actor,
+  body: CreateVideoBody,
+  { origin, log, idempotencyKey = null }: { origin: string; log: Logger; idempotencyKey?: string | null },
+): Promise<{ job: Generation; created: boolean }> {
   if (!(await videoAllowed(actor))) throw new ApiError("forbidden", "Video is not available on your account yet.");
   const mode = videoModeById(body.mode)!;
   assertModeOnSale(mode);
@@ -78,6 +82,7 @@ export async function createVideo(actor: Actor, body: CreateVideoBody, { origin,
       sourceId,
       uploadId,
       startCrop: body.crop ?? null,
+      idempotencyKey,
     },
     await videoLimits(actor),
   );
@@ -87,7 +92,9 @@ export async function createVideo(actor: Actor, body: CreateVideoBody, { origin,
     throw freeVideoLimitReached(created.limit);
   }
 
-  log.info("clip queued", { generationId: created.id, mode: mode.id, format: body.format, priceMicros: created.priceMicros });
-  void dispatchVideo(created, { origin, log });
+  // A repeat of a request already paid for: the same job, not a second render.
+  if (!created.created) return created;
+  log.info("clip queued", { generationId: created.job.id, mode: mode.id, format: body.format, priceMicros: created.job.priceMicros });
+  void dispatchVideo(created.job, { origin, log });
   return created;
 }

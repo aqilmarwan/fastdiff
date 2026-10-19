@@ -12,19 +12,16 @@
 
 import { log } from "@/lib/api/logger";
 import { db } from "@/lib/db";
-import { moderationEvents, type Generation } from "@/lib/db/schema";
+import { moderationEvents } from "@/lib/db/schema";
 import { markVideoFailed, markVideoSucceeded, videoForSystem } from "@/lib/repo/videos";
 import { clipKey, posterKey, storage } from "@/lib/storage";
 
 import type { VideoCallback } from "./backend";
 import { notifyClipReady } from "./notify";
 import { verifyCallback } from "./signature";
+import { removeVideoFiles } from "./urls";
 
 export type CallbackResult = { status: number; body: Record<string, unknown> };
-
-async function removeOutputs(job: Generation): Promise<void> {
-  await Promise.all([storage().delete(clipKey(job.ownerId, job.id)), storage().delete(posterKey(job.ownerId, job.id))]);
-}
 
 async function arrived(key: string, type: string): Promise<boolean> {
   const head = await storage().head(key);
@@ -65,7 +62,7 @@ export async function handleVideoCallback(jobId: string, rawBody: string, signat
     const clip = clipKey(job.ownerId, job.id);
     const poster = posterKey(job.ownerId, job.id);
     if (!callback.metrics || !(await arrived(clip, "video/mp4")) || !(await arrived(poster, "image/webp"))) {
-      await removeOutputs(job);
+      await removeVideoFiles(job);
       await markVideoFailed(job.id, "The clip did not arrive. Your credit has been refunded.");
       log.error("video callback: clip missing", { generationId: job.id });
       return { status: 200, body: { settled: "failed" } };
@@ -76,11 +73,11 @@ export async function handleVideoCallback(jobId: string, rawBody: string, signat
       return { status: 200, body: { settled: "succeeded" } };
     }
     // Settled meanwhile (canceled, reconciled): the files are not wanted.
-    await removeOutputs(job);
+    await removeVideoFiles(job);
     return { status: 200, body: { settled: "late" } };
   }
 
-  await removeOutputs(job);
+  await removeVideoFiles(job);
   if (callback.outcome === "withheld") {
     await markVideoFailed(job.id, "This clip was withheld by our content checks. Your credit has been refunded.", "Refund: clip withheld");
     log.warn("clip withheld", { generationId: job.id });

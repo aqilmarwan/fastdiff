@@ -24,7 +24,7 @@ export const POST = authenticated(
   "/api/studio/videos",
   async ({ request, actor, log }) => {
     const body = await parseBody(request, createVideoBody);
-    const job = await createVideo(actor, body, { origin: originOf(request), log });
+    const { job } = await createVideo(actor, body, { origin: originOf(request), log });
     return ok(
       { data: serializeVideo(job, { video: null, poster: null }), wallet: { kind: "account", balanceMicros: await balanceMicros(actor) } },
       202,

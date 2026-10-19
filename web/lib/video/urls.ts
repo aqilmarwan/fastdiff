@@ -5,7 +5,7 @@
 
 import { BRAND } from "@/lib/brand";
 import type { Generation } from "@/lib/db/schema";
-import { storage, type SignedUrl } from "@/lib/storage";
+import { clipKey, posterKey, storage, userPrefix, type SignedUrl } from "@/lib/storage";
 
 export async function videoMedia(row: Generation): Promise<{ video: SignedUrl | null; poster: SignedUrl | null }> {
   if (row.status !== "succeeded" || !row.mediaKey || !row.posterKey) return { video: null, poster: null };
@@ -23,4 +23,13 @@ export async function videoDownload(row: Generation): Promise<SignedUrl | null> 
     contentType: "video/mp4",
     filename: `${BRAND.name.toLowerCase()}-${row.mode ?? "clip"}-${row.id.slice(0, 8)}.mp4`,
   });
+}
+
+/** Remove everything a clip put in storage: the clip, its poster, its start frame. */
+export async function removeVideoFiles(row: Pick<Generation, "ownerId" | "id">): Promise<void> {
+  await Promise.all([
+    storage().delete(clipKey(row.ownerId, row.id)),
+    storage().delete(posterKey(row.ownerId, row.id)),
+    storage().delete(`${userPrefix(row.ownerId)}${row.id}/start.png`),
+  ]);
 }

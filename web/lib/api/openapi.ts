@@ -20,6 +20,7 @@ import { z } from "zod";
 import "./schemas";
 import { limits } from "./ratelimit";
 import { BRAND } from "@/lib/brand";
+import { videoRollout } from "@/lib/video/service";
 
 type Json = Record<string, unknown>;
 
@@ -113,6 +114,7 @@ export function openApiDocument(origin: string): Json {
       { name: "Variants", description: "The precision x style engines available." },
       { name: "API keys", description: "Mint and revoke credentials." },
       { name: "Usage", description: "Request volume and quota headroom." },
+      ...(videoRollout() === "off" ? [] : [{ name: "Videos", description: "Five-second silent clips, from a prompt or a start image." }]),
       { name: "System", description: "Liveness." },
     ],
     paths: {
@@ -285,6 +287,7 @@ export function openApiDocument(origin: string): Json {
           },
         },
       },
+      ...(videoRollout() === "off" ? {} : videoPaths(propertiesOf("ListVideosQuery"))),
       "/health": {
         get: {
           tags: ["System"],
@@ -313,3 +316,91 @@ export function openApiDocument(origin: string): Json {
     },
   };
 }
+
+/**
+ * The video endpoints (docs/video-launch-prompt.md, section 11), published
+ * only while video is rolled out: the document never advertises what a key
+ * cannot use.
+ */
+function videoPaths(listQuery: Record<string, Json>): Json {
+  const idParam = [{ name: "id", in: "path", required: true, schema: { type: "string" } }];
+  return {
+    "/v1/videos": {
+      post: {
+        tags: ["Videos"],
+        operationId: "createVideo",
+        summary: "Make a clip",
+        description: [
+          "Queues a five-second silent clip and debits its price at once. Answers `202` with a `queued` job;",
+          "poll `GET /v1/videos/{id}` until `status` is `succeeded` or `failed`. A clip that fails, or that our",
+          "content checks withhold, is refunded in full. With `image`, the clip starts from that frame and the",
+          "prompt describes the motion. Send an `Idempotency-Key` header to make a retry safe: a repeat answers",
+          "`200` with the job already paid for.",
+        ].join(" "),
+        parameters: [
+          {
+            name: "Idempotency-Key",
+            in: "header",
+            required: false,
+            schema: { type: "string", maxLength: 255 },
+            description: "Any unique string per intended clip; a repeat returns the same job without paying again.",
+          },
+        ],
+        requestBody: jsonBody("CreateVideoBody"),
+        responses: {
+          "202": jsonResponse("Queued and paid for.", "Video"),
+          "200": jsonResponse("A repeat of a request already made: the same job.", "Video"),
+          "400": errorResponse("Invalid body, a start image that is not yours, or a mode not on sale yet."),
+          "402": errorResponse("Not enough credit."),
+          "403": errorResponse("Video is not available on this account yet."),
+          "503": errorResponse("Video is paused for the rest of the day; Retry-After says until when."),
+          ...commonErrors,
+        },
+      },
+      get: {
+        tags: ["Videos"],
+        operationId: "listVideos",
+        summary: "List clips",
+        description: "Your clips, newest first. Media URLs are signed and expire; fetch again for fresh ones.",
+        parameters: queryParams(listQuery),
+        responses: { "200": { description: "A page of clips." }, ...commonErrors },
+      },
+    },
+    "/v1/videos/{id}": {
+      parameters: idParam,
+      get: {
+        tags: ["Videos"],
+        operationId: "getVideo",
+        summary: "Fetch a clip",
+        description: "Poll until `status` is `succeeded` or `failed`. On success, `video.url` is a signed MP4 URL.",
+        responses: {
+          "200": jsonResponse("The clip.", "Video"),
+          "404": errorResponse("No such clip, or it belongs to another account."),
+          ...commonErrors,
+        },
+      },
+      delete: {
+        tags: ["Videos"],
+        operationId: "deleteVideo",
+        summary: "Cancel or delete a clip",
+        description: "Cancels a clip still `queued` (refunded), or deletes a finished one and its media. A clip already rendering returns 409.",
+        responses: {
+          "200": { description: "Canceled or deleted." },
+          "404": errorResponse("No such clip."),
+          "409": errorResponse("Rendering now; it cannot be stopped."),
+          ...commonErrors,
+        },
+      },
+    },
+    "/v1/videos/presets": {
+      get: {
+        tags: ["Videos"],
+        operationId: "listCameraPresets",
+        summary: "List camera moves",
+        description: "The camera moves a clip can start with. Pass an `id` as `preset`.",
+        responses: { "200": { description: "The presets." }, ...commonErrors },
+      },
+    },
+  };
+}
+

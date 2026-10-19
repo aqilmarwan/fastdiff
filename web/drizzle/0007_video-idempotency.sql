@@ -1,0 +1,2 @@
+ALTER TABLE "generations" ADD COLUMN "idempotency_key" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "generations_owner_idempotency_idx" ON "generations" USING btree ("owner_id","idempotency_key");

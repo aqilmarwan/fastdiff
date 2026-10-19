@@ -40,6 +40,8 @@ export type VideoInput = {
   sourceId?: string | null;
   uploadId?: string | null;
   startCrop?: CropBox | null;
+  /** The client's Idempotency-Key: a repeat finds the job already paid for. */
+  idempotencyKey?: string | null;
 };
 
 export type VideoLimits = { parallel: number; freeDailyCap: number | null };
@@ -75,12 +77,38 @@ export async function videoLimits(actor: Actor): Promise<VideoLimits> {
   return { parallel: plan?.parallel ?? 1, freeDailyCap: paid ? null : FREE_DAILY_CLIPS };
 }
 
+async function byIdempotencyKey(actor: Actor, key: string): Promise<Generation | null> {
+  const [row] = await db
+    .select()
+    .from(generations)
+    .where(and(eq(generations.ownerId, actor.userId), eq(generations.idempotencyKey, key), eq(generations.kind, "video")))
+    .limit(1);
+  return row ?? null;
+}
+
+const isUniqueViolation = (error: unknown) =>
+  typeof error === "object" && error !== null && ((error as { code?: string }).code === "23505" || String((error as Error).message).includes("generations_owner_idempotency_idx"));
+
 /**
  * Queue one clip and pay for it, or refuse and write nothing. One statement:
  * the conditional debit (balance, clips in flight, today's free clips), the
  * job row and its ledger line land together or not at all.
+ *
+ * With an idempotency key, a repeat returns the job the first request paid
+ * for, `created: false`. Two identical requests racing both pass the check;
+ * the second's insert breaks the unique index, which undoes its whole
+ * statement -- debit included -- and it returns the first's job.
  */
-export async function createVideoJob(actor: Actor, input: VideoInput, limits: VideoLimits): Promise<Generation | VideoRefusal> {
+export async function createVideoJob(
+  actor: Actor,
+  input: VideoInput,
+  limits: VideoLimits,
+): Promise<{ job: Generation; created: boolean } | VideoRefusal> {
+  const key = input.idempotencyKey ?? null;
+  if (key) {
+    const existing = await byIdempotencyKey(actor, key);
+    if (existing) return { job: existing, created: false };
+  }
   const { mode, task, format } = input;
   const { width, height } = mode.sizes[format];
   const price = mode.priceMicros;
@@ -93,7 +121,9 @@ export async function createVideoJob(actor: Actor, input: VideoInput, limits: Vi
                WHERE owner_id = ${actor.userId} AND kind = 'video' AND created_at >= ${since}
                  AND status NOT IN ('failed', 'canceled')) < ${limits.freeDailyCap}`;
 
-  const result = await db.execute(sql`
+  let result: unknown;
+  try {
+    result = await db.execute(sql`
     WITH spend AS (
       UPDATE credit_balances
         SET micros = micros - ${price}, updated_at = now()
@@ -105,13 +135,14 @@ export async function createVideoJob(actor: Actor, input: VideoInput, limits: Vi
     ), job AS (
       INSERT INTO generations (
         id, owner_id, api_key_id, status, kind, variant_id, prompt, negative_prompt, steps, guidance, seed,
-        width, height, mode, price_micros, format, frames, fps, preset_id, source_id, upload_id, start_crop, deadline_at
+        width, height, mode, price_micros, format, frames, fps, preset_id, source_id, upload_id, start_crop, deadline_at,
+        idempotency_key
       )
       SELECT gen_random_uuid()::text, owner_id, ${actor.apiKeyId}, 'queued', 'video', ${mode.variants[task]}, ${input.prompt},
              '', ${mode.steps}, 0, ${seed}, ${width}, ${height}, ${mode.id}, ${price}, ${format}, ${mode.frames}, ${mode.fps},
              ${input.presetId}, ${input.sourceId ?? null}, ${input.uploadId ?? null},
              ${input.startCrop ? JSON.stringify(input.startCrop) : null}::jsonb,
-             now() + make_interval(secs => ${deadlineSeconds(mode)})
+             now() + make_interval(secs => ${deadlineSeconds(mode)}), ${key}
       FROM spend
       RETURNING id, owner_id
     ), entry AS (
@@ -122,10 +153,23 @@ export async function createVideoJob(actor: Actor, input: VideoInput, limits: Vi
     )
     SELECT id FROM job
   `);
+  } catch (error) {
+    if (key && isUniqueViolation(error)) {
+      const existing = await byIdempotencyKey(actor, key);
+      if (existing) return { job: existing, created: false };
+    }
+    throw error;
+  }
   const [row] = rowsOf<{ id: string }>(result);
-  if (row) return (await getVideo(actor, row.id))!;
+  if (row) return { job: (await getVideo(actor, row.id))!, created: true };
 
-  // Nothing was written: say which limit it was, in the order a customer can act on.
+  // Nothing was written. A twin request with the same key may have won the
+  // race and now count against the limits; then this is a repeat, not a refusal.
+  if (key) {
+    const existing = await byIdempotencyKey(actor, key);
+    if (existing) return { job: existing, created: false };
+  }
+  // Otherwise say which limit it was, in the order a customer can act on.
   const balance = await balanceMicros(actor);
   if (balance < price) return { reason: "insufficient_credit", requiredMicros: price, balanceMicros: balance };
   if ((await inFlight(actor)) >= limits.parallel) return { reason: "parallel_limit", limit: limits.parallel };

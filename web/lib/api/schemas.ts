@@ -180,6 +180,60 @@ export const generationSchema = z
   })
   .meta({ id: "Generation" });
 
+const signedUrlSchema = z
+  .object({
+    url: z.string().meta({ description: "A signed URL; fetch the job again for a fresh one once it expires." }),
+    expiresAt: z.string(),
+  })
+  .meta({ id: "SignedUrl" });
+
+export const videoMetricsSchema = z
+  .object({
+    cold: z.boolean().meta({ description: "The GPU had to wake for this clip." }),
+    coldStartSeconds: z.number(),
+    gpuSeconds: z.number().meta({ description: "How long the clip held the GPU: what it cost us to make." }),
+    renderSeconds: z.number(),
+  })
+  .meta({ id: "VideoMetrics" });
+
+export const videoSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum(GENERATION_STATUSES),
+    mode: z.enum(VIDEO_MODE_IDS),
+    model: z.string().nullable(),
+    task: z.enum(["t2v", "i2v"]).meta({ description: "From a prompt (t2v) or from a start image (i2v)." }),
+    format: z.enum(VIDEO_FORMAT_IDS),
+    width: z.int(),
+    height: z.int(),
+    frames: z.int(),
+    fps: z.int(),
+    seconds: z.number().nullable(),
+    prompt: z.string().meta({ description: "What the engine was given, the camera preset's sentence included." }),
+    preset: z.string().nullable(),
+    seed: z.int().meta({
+      description: "Makes the clip again, though not bit-identically: the engine is not reproducible across GPU containers.",
+    }),
+    priceMicros: z.int().meta({
+      description: "What it cost, in millionths of a US dollar, debited when queued. Refunded in full if it fails or is withheld.",
+    }),
+    sourceId: z.string().nullable(),
+    uploadId: z.string().nullable(),
+    video: signedUrlSchema.nullable().meta({ description: "The MP4, silent. Null until the job succeeds." }),
+    poster: signedUrlSchema.nullable(),
+    metrics: videoMetricsSchema.nullable(),
+    error: z.string().nullable(),
+    estimate: z.object({ renderSeconds: z.number(), coldStartSeconds: z.number() }).nullable(),
+    createdAt: z.string(),
+    startedAt: z.string().nullable(),
+    completedAt: z.string().nullable(),
+  })
+  .meta({ id: "Video" });
+
+export const cameraPresetSchema = z
+  .object({ id: z.string(), name: z.string(), line: z.string(), template: z.string() })
+  .meta({ id: "CameraPreset" });
+
 export const variantSchema = z
   .object({
     id: z.string(),

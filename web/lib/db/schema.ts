@@ -28,6 +28,7 @@ import {
   real,
   text,
   timestamp,
+  uniqueIndex,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import type { AdapterAccountType } from "next-auth/adapters";
@@ -212,6 +213,11 @@ export const generations = pgTable(
     /** Past this, a job still in flight is asked after and then settled (video only). */
     deadlineAt: timestamp("deadline_at", { withTimezone: true }),
     videoMetrics: jsonb("video_metrics").$type<VideoMetrics>(),
+    /**
+     * The client's Idempotency-Key, when it sent one: a retried request finds
+     * the job it already paid for instead of paying again. Unique per owner.
+     */
+    idempotencyKey: text("idempotency_key"),
 
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     startedAt: timestamp("started_at", { withTimezone: true }),
@@ -225,6 +231,7 @@ export const generations = pgTable(
     index("generations_status_created_idx").on(t.status, t.createdAt),
     // The spend breaker's and the free cap's window: one kind, recent rows.
     index("generations_kind_created_idx").on(t.kind, t.createdAt),
+    uniqueIndex("generations_owner_idempotency_idx").on(t.ownerId, t.idempotencyKey),
   ],
 );
 
