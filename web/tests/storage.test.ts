@@ -5,7 +5,7 @@
  * R2 checks its own.
  */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clipKey, posterKey, storage, uploadKey, userPrefix } from "@/lib/storage";
 
@@ -86,5 +86,27 @@ describe("closing an account", () => {
     await storage().put(clipKey("staying", "j1"), MP4, "video/mp4");
     expect(await storage().deletePrefix(userPrefix("closing"))).toBe(2);
     expect(await storage().head(clipKey("staying", "j1"))).not.toBeNull();
+  });
+});
+
+describe("the R2 store", () => {
+  it("sends the bytes themselves, so a PUT has a length R2 accepts", async () => {
+    const { R2Store } = await import("@/lib/storage");
+    const store = new R2Store({ accountId: "acct", accessKeyId: "id", secretAccessKey: "secret", bucket: "user" });
+    const sent: { url: string; init: RequestInit | undefined }[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      sent.push({ url: String(input), init });
+      return new Response(null, { status: 200 });
+    });
+    try {
+      await store.put("u/a/b/start.png", MP4, "image/png");
+    } finally {
+      spy.mockRestore();
+    }
+    // A stream body goes out chunked, and R2 refuses a chunked PUT (411).
+    expect(sent).toHaveLength(1);
+    expect(sent[0].url).toBe("https://acct.r2.cloudflarestorage.com/user/u/a/b/start.png");
+    expect(sent[0].init?.body).toBe(MP4);
+    expect(new Headers(sent[0].init?.headers).get("authorization")).toMatch(/^AWS4-HMAC-SHA256 /);
   });
 });

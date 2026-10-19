@@ -63,7 +63,7 @@ export async function handleVideoCallback(jobId: string, rawBody: string, signat
     const poster = posterKey(job.ownerId, job.id);
     if (!callback.metrics || !(await arrived(clip, "video/mp4")) || !(await arrived(poster, "image/webp"))) {
       await removeVideoFiles(job);
-      await markVideoFailed(job.id, "The clip did not arrive. Your credit has been refunded.");
+      await markVideoFailed(job.id, "The clip did not arrive.");
       log.error("video callback: clip missing", { generationId: job.id });
       return { status: 200, body: { settled: "failed" } };
     }
@@ -79,7 +79,7 @@ export async function handleVideoCallback(jobId: string, rawBody: string, signat
 
   await removeVideoFiles(job);
   if (callback.outcome === "withheld") {
-    await markVideoFailed(job.id, "This clip was withheld by our content checks. Your credit has been refunded.", "Refund: clip withheld");
+    await markVideoFailed(job.id, "This clip was withheld by our content checks.", "Refund: clip withheld");
     log.warn("clip withheld", { generationId: job.id });
     return { status: 200, body: { settled: "withheld" } };
   }

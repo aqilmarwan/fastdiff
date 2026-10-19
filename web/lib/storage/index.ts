@@ -87,31 +87,38 @@ export class R2Store implements ObjectStore {
     return this.signed("GET", url, expiresSeconds);
   }
 
+  /**
+   * Sign a request, then send it with the bytes themselves. aws4fetch's own
+   * fetch hands over a signed Request whose body is a stream; inside Next (whose
+   * fetch re-wraps a Request) that stream goes out chunked, with no length, and
+   * R2 refuses a chunked PUT with 411 (measured, 2026-10-19).
+   */
+  private async send(url: string, init: { method?: string; body?: Uint8Array; headers?: Record<string, string> } = {}): Promise<Response> {
+    const signed = await this.client.sign(url, { method: init.method ?? "GET", headers: init.headers, body: init.body as BodyInit | undefined });
+    return fetch(signed.url, { method: signed.method, headers: signed.headers, body: init.body as BodyInit | undefined });
+  }
+
   async put(key: string, body: Uint8Array, contentType: string) {
-    const response = await this.client.fetch(this.url(key).toString(), {
-      method: "PUT",
-      body: body as BodyInit,
-      headers: { "Content-Type": contentType },
-    });
+    const response = await this.send(this.url(key).toString(), { method: "PUT", body, headers: { "Content-Type": contentType } });
     if (!response.ok) throw new Error(`storage PUT ${key}: ${response.status}`);
   }
 
   async get(key: string) {
-    const response = await this.client.fetch(this.url(key).toString());
+    const response = await this.send(this.url(key).toString());
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`storage GET ${key}: ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
   }
 
   async head(key: string) {
-    const response = await this.client.fetch(this.url(key).toString(), { method: "HEAD" });
+    const response = await this.send(this.url(key).toString(), { method: "HEAD" });
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`storage HEAD ${key}: ${response.status}`);
     return { bytes: Number(response.headers.get("content-length") ?? 0), contentType: response.headers.get("content-type") ?? "" };
   }
 
   async delete(key: string) {
-    const response = await this.client.fetch(this.url(key).toString(), { method: "DELETE" });
+    const response = await this.send(this.url(key).toString(), { method: "DELETE" });
     if (!response.ok && response.status !== 404) throw new Error(`storage DELETE ${key}: ${response.status}`);
   }
 
@@ -120,7 +127,7 @@ export class R2Store implements ObjectStore {
     let token: string | undefined;
     do {
       const query = new URLSearchParams({ "list-type": "2", prefix, ...(token ? { "continuation-token": token } : {}) });
-      const response = await this.client.fetch(`${this.endpoint}/?${query}`);
+      const response = await this.send(`${this.endpoint}/?${query}`);
       if (!response.ok) throw new Error(`storage LIST ${prefix}: ${response.status}`);
       const xml = await response.text();
       const keys = [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => decodeXml(m[1]));

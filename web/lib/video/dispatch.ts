@@ -26,6 +26,9 @@ import { eq } from "drizzle-orm";
 import { DemoVideoBackend } from "./demo-backend";
 import { videoBackendFor } from "./service";
 
+/** A reason a clip cannot start that is the creator's to know, worded for them. */
+class StartRefusal extends Error {}
+
 const startKey = (job: Pick<Generation, "ownerId" | "id">) => `${userPrefix(job.ownerId)}${job.id}/start.png`;
 
 /**
@@ -40,12 +43,12 @@ async function prepareStartFrame(job: Generation): Promise<string | null> {
     original = source ? await imageBytes(source) : null;
   } else if (job.uploadId) {
     const [upload] = await db.select({ key: uploads.key, status: uploads.status }).from(uploads).where(eq(uploads.id, job.uploadId)).limit(1);
-    if (upload?.status !== "approved") throw new Error("The start image has not passed its checks.");
+    if (upload?.status !== "approved") throw new StartRefusal("The start image has not passed its checks.");
     original = await storage().get(upload.key);
   } else {
     return null;
   }
-  if (!original) throw new Error("The start image is no longer available.");
+  if (!original) throw new StartRefusal("The start image is no longer available.");
 
   let image = sharp(original);
   if (job.startCrop) {
@@ -105,7 +108,8 @@ export function dispatchVideo(job: Generation, { origin, log }: { origin: string
       await send(job, mode, origin, log);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      await markVideoFailed(job.id, `The clip could not be started: ${message}`);
+      // Only a reason meant for the creator reaches them; storage and backend detail stays in the log.
+      await markVideoFailed(job.id, error instanceof StartRefusal ? `The clip could not be started: ${message}` : "The clip could not be started.");
       log.error("clip dispatch failed", { generationId: job.id, error: message });
     }
   };

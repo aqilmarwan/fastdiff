@@ -34,8 +34,8 @@ export async function settleIfOverdue(job: Generation, now = new Date()): Promis
   }
   if (state === "running" && now.getTime() - job.deadlineAt.getTime() < GRACE_MS) return false;
   const message = job.providerCallId
-    ? "The clip did not finish in time. Your credit has been refunded."
-    : "The clip never started. Your credit has been refunded.";
+    ? "The clip did not finish in time."
+    : "The clip never started.";
   return markVideoFailed(job.id, message, "Refund: clip timed out");
 }
 

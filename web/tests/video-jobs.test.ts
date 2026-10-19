@@ -170,6 +170,30 @@ describe("the callback", () => {
   });
 });
 
+describe("a backend that refuses the job", () => {
+  it("fails the clip, refunds it, and keeps the backend's detail out of what the creator reads", async () => {
+    const user = await makeUser("clip-refused");
+    const before = await balanceMicros(user.sessionActor);
+    setVideoBackend({
+      kind: "demo",
+      submit: async () => {
+        throw new Error("connect ECONNREFUSED 10.0.0.7:443");
+      },
+      status: async () => ({ state: "running" }),
+    });
+    as(user.id);
+    const { data } = await json<{ data: { id: string } }>(await make({ prompt: "fog over a lake" }));
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(generations).where(eq(generations.id, data.id));
+      expect(row.status).toBe("failed");
+    });
+    as(user.id);
+    const clip = await json<{ error: string }>(await get(data.id));
+    expect(clip.error).toBe("The clip could not be started.");
+    expect(await balanceMicros(user.sessionActor)).toBe(before);
+  });
+});
+
 describe("a callback that never comes", () => {
   it("is settled and refunded once the clip is past its deadline", async () => {
     const user = await makeUser("clip-lost");
@@ -293,6 +317,8 @@ describe("a clip from an image", () => {
     const meta = await sharp(Buffer.from(await frame.arrayBuffer())).metadata();
     expect([meta.width, meta.height]).toEqual([720, 1280]);
     expect(recorded[0].task).toBe("i2v");
+    // The crop is on the clip, so "Make again" can ask for exactly the same frame.
+    expect((await response.json()).data.crop).toEqual({ x: 0.2, y: 0, width: 0.5625, height: 1 });
   });
 
   it("refuses someone else's image", async () => {
