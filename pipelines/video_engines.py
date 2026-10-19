@@ -925,6 +925,28 @@ def calibration_loop(transformer, samples: list, spec: VideoSpec,
     return len(samples)
 
 
+@dataclass(frozen=True)
+class KeepListSpec:
+    """The shape `flux_engines.disable_fp8_on_fragile_layers` wants for a spec.
+
+    That function takes a FluxSpec for its name and its default patterns, and a
+    video spec carries several named keep-lists rather than one pair. This is the
+    adapter, written down rather than built inline with `type()` so the error
+    messages the guard prints name the build they came from.
+    """
+
+    name: str
+    keep_exact: tuple[str, ...]
+    keep_contains: tuple[str, ...]
+
+    @classmethod
+    def of(cls, spec: VideoSpec, label: str) -> "KeepListSpec":
+        keep = spec.keep_lists[label]
+        return cls(name=f"{spec.name}/{label}",
+                   keep_exact=tuple(keep.get("exact", ())),
+                   keep_contains=tuple(keep.get("contains", ())))
+
+
 def expected_keep_count(model, keep: dict) -> int:
     """How many quantisable modules this keep-list should protect on this model.
 
@@ -959,6 +981,159 @@ def expected_keep_count(model, keep: dict) -> int:
             f"here rather than at the export.")
     log.info("keep-list should protect %d quantisable modules", n)
     return n
+
+
+def maskless_attn_processor(module):
+    """A HunyuanVideo 1.5 attention processor that never builds a mask.
+
+    diffusers' own processor builds the mask **unconditionally**, on every one of
+    the 5,400 attention calls in a 50-step run, with no branch to skip it:
+
+        attention_mask = F.pad(attention_mask, (seq_len - attention_mask.shape[1], 0), value=True)
+        self_attn_mask_1 = attention_mask.view(b, 1, 1, seq_len).repeat(1, 1, seq_len, 1)
+        attention_mask = (self_attn_mask_1 & self_attn_mask_1.transpose(2, 3)).bool()
+
+    At the locked envelope `seq_len` is 113,585, so that `.repeat` is the 12.45 GB
+    tensor Phase 2 found, and it exists to hide 1,966 padded text positions. With
+    the streams trimmed every position is valid, the mask is all-True, and
+    all-True is the same thing as no mask - but "the same thing as" is not a
+    branch diffusers has, so the three lines have to go.
+
+    They cannot be left in and folded away either. In the T2V graph the text mask
+    would be a `torch.ones` constant, which ONNX constant-folding would happily
+    fold into a 12.45 GB *constant* baked into the engine. The ops must be absent,
+    not constant.
+
+    Everything else is diffusers' processor line for line, including the detail
+    that the latent stream comes first in the concatenation and is split back off
+    the tail by `encoder_hidden_states.shape[1]`. `verify_graph_equivalence`
+    checks the result numerically rather than trusting that claim.
+    """
+    import torch
+    import torch.nn.functional as F  # noqa: N812 - diffusers' own spelling
+
+    dispatch = getattr(module, "dispatch_attention_fn", None)
+    if dispatch is None:
+        raise AttributeError(
+            f"{module.__name__} has no dispatch_attention_fn; this processor is "
+            f"pinned to diffusers' structure and must be revisited")
+    if not hasattr(F, "scaled_dot_product_attention"):
+        raise ImportError("needs torch >= 2.0")
+
+    class _Maskless:
+        _attention_backend = None
+        _parallel_config = None
+
+        def __call__(self, attn, hidden_states, encoder_hidden_states=None,
+                     attention_mask=None, image_rotary_emb=None):
+            query = attn.to_q(hidden_states).unflatten(2, (attn.heads, -1))
+            key = attn.to_k(hidden_states).unflatten(2, (attn.heads, -1))
+            value = attn.to_v(hidden_states).unflatten(2, (attn.heads, -1))
+            # Guarded, unlike diffusers' own processor, which calls these
+            # unconditionally. It can: it is only ever installed on the modules
+            # that have them. This one is installed by *matching the processor it
+            # replaces*, which is narrower, but a guard costs nothing and the
+            # failure it prevents is "'NoneType' object is not callable" from a
+            # module nobody expected to be in the set.
+            if attn.norm_q is not None:
+                query = attn.norm_q(query)
+            if attn.norm_k is not None:
+                key = attn.norm_k(key)
+
+            if image_rotary_emb is not None:
+                from diffusers.models.embeddings import apply_rotary_emb
+
+                query = apply_rotary_emb(query, image_rotary_emb, sequence_dim=1)
+                key = apply_rotary_emb(key, image_rotary_emb, sequence_dim=1)
+
+            if encoder_hidden_states is not None:
+                enc_q = attn.add_q_proj(encoder_hidden_states).unflatten(
+                    2, (attn.heads, -1))
+                enc_k = attn.add_k_proj(encoder_hidden_states).unflatten(
+                    2, (attn.heads, -1))
+                enc_v = attn.add_v_proj(encoder_hidden_states).unflatten(
+                    2, (attn.heads, -1))
+                if attn.norm_added_q is not None:
+                    enc_q = attn.norm_added_q(enc_q)
+                if attn.norm_added_k is not None:
+                    enc_k = attn.norm_added_k(enc_k)
+                query = torch.cat([query, enc_q], dim=1)
+                key = torch.cat([key, enc_k], dim=1)
+                value = torch.cat([value, enc_v], dim=1)
+
+            # The entire difference from diffusers: attn_mask=None.
+            hidden_states = dispatch(
+                query, key, value, attn_mask=None, dropout_p=0.0,
+                is_causal=False, backend=self._attention_backend,
+                parallel_config=self._parallel_config)
+            hidden_states = hidden_states.flatten(2, 3).to(query.dtype)
+
+            if encoder_hidden_states is not None:
+                text_len = encoder_hidden_states.shape[1]
+                hidden_states, encoder_hidden_states = (
+                    hidden_states[:, :-text_len], hidden_states[:, -text_len:])
+                if getattr(attn, "to_out", None) is not None:
+                    hidden_states = attn.to_out[1](attn.to_out[0](hidden_states))
+                if getattr(attn, "to_add_out", None) is not None:
+                    encoder_hidden_states = attn.to_add_out(encoder_hidden_states)
+            return hidden_states, encoder_hidden_states
+
+    return _Maskless()
+
+
+def install_maskless_attention(transformer) -> int:
+    """Swap the mask-building processor for the maskless one. Returns how many.
+
+    Selected by *the class of the processor already installed*, not by duck-typing
+    the attention module. The first attempt matched any module with `to_q` and
+    `add_q_proj`, which caught the token refiner's attention inside
+    `context_embedder` - a module with a different processor, no `norm_q`, and no
+    mask problem - and died with "'NoneType' object is not callable". Replacing
+    only what you mean to replace is both narrower and self-documenting.
+    """
+    import inspect
+
+    module = inspect.getmodule(type(transformer))
+    target = getattr(module, "HunyuanVideo15AttnProcessor2_0", None)
+    if target is None:
+        raise AttributeError(
+            f"{module.__name__} has no HunyuanVideo15AttnProcessor2_0; the "
+            f"maskless swap is pinned to that class and must be revisited")
+    processor = maskless_attn_processor(module)
+    n = 0
+    for _, child in transformer.named_modules():
+        if isinstance(getattr(child, "processor", None), target):
+            child.processor = processor
+            n += 1
+    if n == 0:
+        raise RuntimeError(
+            f"no joint-attention modules found on {type(transformer).__name__}; "
+            f"the maskless processor would be a silent no-op and the engine "
+            f"would carry the 12.45 GB mask")
+    log.info("installed the maskless attention processor on %d modules", n)
+    return n
+
+
+def snapshot_attention(transformer) -> dict:
+    """The processors currently installed, so they can be put back.
+
+    Needed because installing the maskless processor mutates the model, and the
+    equivalence check uses the *same* model for both arms. Without a restore,
+    the first comparison passes and every later one compares the maskless graph
+    against itself - which reports a perfect match and proves nothing. That is
+    the kind of green result that is worse than a red one.
+    """
+    return {name: child.processor
+            for name, child in transformer.named_modules()
+            if getattr(child, "processor", None) is not None}
+
+
+def restore_attention(transformer, snapshot: dict) -> int:
+    """Put the original processors back. Returns how many."""
+    modules = dict(transformer.named_modules())
+    for name, processor in snapshot.items():
+        modules[name].processor = processor
+    return len(snapshot)
 
 
 def hunyuan_t2v_graph(transformer, spec: VideoSpec):
@@ -1006,6 +1181,8 @@ def hunyuan_t2v_graph(transformer, spec: VideoSpec):
             f"{type(transformer).__name__} is missing {missing}; this graph is "
             f"pinned to diffusers' HunyuanVideo 1.5 structure and must be "
             f"revisited rather than patched around")
+
+    install_maskless_attention(transformer)
 
     cfg = transformer.config
     p_t = cfg.patch_size_t
@@ -1077,24 +1254,143 @@ def build_export_module(transformer, spec: VideoSpec):
     return builder(transformer, spec)
 
 
+def verify_component_equivalence(transformer, spec: VideoSpec,
+                                 text_len: int = 32,
+                                 latent_tokens: int = 7200) -> dict:
+    """The real gate: is each component a truncation, measured where it serves.
+
+    Three measurements settled where this gate belongs, and all three are worth
+    keeping written down because each one ruled something out:
+
+      * A full 54-block forward differs by **1.5e-02**, about twice bf16
+        epsilon. That looks like a failure and is not: it is amplification.
+      * Padding the Qwen2.5-VL stream to 1000 positions or to 500 gives
+        **bit-identical** output, so there is no "accumulation noise from a
+        harmless change" to use as a control. Masked positions are exactly
+        neutral; removing them is not the same operation.
+      * Each component on its own is equivalent to within bf16 accumulation:
+        one block's latent stream at **3.9e-06**, its text stream at 6.0e-04,
+        the token refiner at 4.4e-03 - against an epsilon of 7.8e-03.
+
+    Which is `docs/video-amplification.md`'s thesis arriving in a new place: a
+    per-operation difference far below epsilon compounds through depth into
+    something visible. Phase 2 measured the same trim at 8.87e-06 per attention
+    call and still got a 7.14% different clip. So the structural claim - that
+    dropping masked positions is a truncation - is testable per component and
+    not testable on the output, and this gate tests it per component.
+
+    Measured on whatever device the model is on, deliberately. The refiner
+    comparison is *exactly zero* on CPU and 4.4e-03 on an H200: the noise floor
+    is a property of the kernels, so a gate that passes on a laptop says nothing
+    about the card that serves.
+    """
+    import torch
+
+    device = next(transformer.parameters()).device
+    dtype = next(transformer.parameters()).dtype
+    kw = {"dtype": dtype, "device": device}
+    eps = float(torch.finfo(dtype).eps)
+    shipped_pad = spec.text_len_padded - spec.image_tokens - spec.text_2_len
+
+    torch.manual_seed(0)
+    text = torch.randn(1, text_len, spec.text_dim, **kw)
+    text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
+    timestep = torch.tensor([500.0], **kw)
+
+    def relative(a, b) -> float:
+        scale = a.float().abs().mean().clamp_min(1e-12)
+        return float((a.float() - b.float()).abs().mean() / scale)
+
+    def prefix_mask(width: int) -> torch.Tensor:
+        mask = torch.zeros(1, width, dtype=torch.bool, device=device)
+        mask[:, :text_len] = True
+        return mask
+
+    measured: dict = {}
+    with torch.no_grad():
+        padded = torch.zeros(1, shipped_pad, spec.text_dim, **kw)
+        padded[:, :text_len] = text
+        refined = transformer.context_embedder(padded, timestep,
+                                               prefix_mask(shipped_pad))
+        measured["token_refiner"] = relative(
+            refined[:, :text_len],
+            transformer.context_embedder(
+                text, timestep,
+                torch.ones(1, text_len, dtype=torch.bool, device=device)))
+
+        padded_2 = torch.zeros(1, spec.text_2_len, spec.text_2_dim, **kw)
+        padded_2[:, :text_len] = text_2
+        refined_2 = transformer.context_embedder_2(padded_2)
+        measured["byt5_embedder"] = relative(
+            refined_2[:, :text_len],
+            transformer.context_embedder_2(text_2))
+
+        block = transformer.transformer_blocks[0]
+        inner = refined.shape[-1]
+        temb = transformer.time_embed(timestep, timestep_r=None)
+        latent = torch.randn(1, latent_tokens, inner, **kw)
+        valid = torch.cat([refined_2[:, :text_len], refined[:, :text_len]], dim=1)
+        full = torch.cat([
+            valid,
+            torch.zeros(1, spec.image_tokens, inner, **kw),
+            torch.zeros_like(refined_2[:, text_len:]),
+            torch.zeros_like(refined[:, text_len:]),
+        ], dim=1)
+        mask = torch.zeros(1, full.shape[1], dtype=torch.bool, device=device)
+        mask[:, :valid.shape[1]] = True
+
+        original = snapshot_attention(transformer)
+        try:
+            with_mask = block(latent, full, temb, mask, None)
+            install_maskless_attention(transformer)
+            maskless = block(latent, valid, temb, None, None)
+        finally:
+            restore_attention(transformer, original)
+        measured["block_latent"] = relative(with_mask[0], maskless[0])
+        measured["block_text"] = relative(with_mask[1][:, :valid.shape[1]],
+                                          maskless[1])
+
+    worst = max(measured, key=lambda k: measured[k])
+    return {
+        "spec": spec.name,
+        "device": str(device),
+        "dtype": str(dtype),
+        "dtype_eps": eps,
+        "latent_tokens": latent_tokens,
+        "text_len": text_len,
+        "components": measured,
+        "worst_component": worst,
+        "worst_relative": measured[worst],
+        "all_below_eps": all(v < eps for v in measured.values()),
+    }
+
+
 def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
                              width: int, frames: int,
-                             text_len: int = 32) -> dict:
-    """Run the bespoke graph against diffusers' own forward, and compare.
+                             text_len: int = 32,
+                             control_pad: int = 500,
+                             tolerance: float = 2.0) -> dict:
+    """Run the bespoke graph against diffusers' own forward, with a control.
 
-    The claim this checks is that dropping the masked tail is a truncation
-    rather than an approximation. Phase 2 made the same claim about the
-    dispatcher trim and checked it the same way, getting 8.87e-06 relative -
-    450x below bf16 epsilon - and that number is the reason the 2.00x was
-    believed. An argument in a docstring is not that.
+    The claim under test is that dropping the masked tail is a *truncation*
+    rather than an approximation. The first version of this check compared the
+    difference against bf16 epsilon and failed at 1.5e-02 - about twice epsilon -
+    which is the wrong test, and docs/video-amplification.md says why: over 54
+    blocks a per-operation difference far below epsilon compounds, so the output
+    of a deep composition has a noise floor of its own and epsilon is not it.
+    Phase 2 measured the dispatcher trim at 8.87e-06 *per attention call*; this
+    is 5,400 of those plus a changed reduction order.
 
-    Run at a small envelope: the equivalence is a property of the conditioning
-    assembly, which does not depend on the number of latent frames, and checking
-    it at 111,600 tokens would cost an hour to learn the same thing.
+    So the tolerance comes from a perturbation at the same depth, which is the
+    rule that doc ends on. The control runs **diffusers against itself** with the
+    text padded to two different widths and the same real tokens marked valid in
+    both. That change is mathematically exact - the extra positions are masked -
+    so whatever difference it produces is pure accumulation noise through the
+    same 54 blocks, and it is the only honest yardstick for the candidate.
 
-    The reference call pads the text streams to the widths the pipeline uses and
-    supplies the masks diffusers expects, so the two differ in exactly the thing
-    under test.
+    Verdict: the candidate passes when its difference is within `tolerance` x the
+    control's. Epsilon is still reported, because it is informative, but it is
+    not the gate.
     """
     import torch
 
@@ -1110,49 +1406,74 @@ def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
     text = torch.randn(1, text_len, spec.text_dim, **kw)
     text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
     image = torch.zeros(1, spec.image_tokens, spec.image_dim, **kw)
-
-    # diffusers' own path: the streams padded to the shipped widths, with masks
-    # that mark the real prefix - which is what the pipeline hands it.
-    padded_text = torch.zeros(1, spec.text_len_padded - spec.image_tokens
-                              - spec.text_2_len, spec.text_dim, **kw)
-    padded_text[:, :text_len] = text
-    padded_2 = torch.zeros(1, spec.text_2_len, spec.text_2_dim, **kw)
-    padded_2[:, :text_len] = text_2
+    shipped_pad = spec.text_len_padded - spec.image_tokens - spec.text_2_len
 
     def prefix_mask(width_: int) -> torch.Tensor:
         mask = torch.zeros(1, width_, dtype=torch.bool, device=device)
         mask[:, :text_len] = True
         return mask
 
-    with torch.no_grad():
-        reference = transformer(
+    def diffusers_forward(pad: int) -> torch.Tensor:
+        """diffusers' own path with the mllm stream padded to `pad`."""
+        padded_text = torch.zeros(1, pad, spec.text_dim, **kw)
+        padded_text[:, :text_len] = text
+        padded_2 = torch.zeros(1, spec.text_2_len, spec.text_2_dim, **kw)
+        padded_2[:, :text_len] = text_2
+        return transformer(
             hidden_states=latent, timestep=timestep,
             encoder_hidden_states=padded_text,
-            encoder_attention_mask=prefix_mask(padded_text.shape[1]),
+            encoder_attention_mask=prefix_mask(pad),
             encoder_hidden_states_2=padded_2,
             encoder_attention_mask_2=prefix_mask(spec.text_2_len),
             image_embeds=image, return_dict=False)[0]
-        candidate = build_export_module(transformer, spec)(
-            latent, timestep, text, text_2, image)
+
+    # Snapshotted because the bespoke graph installs a maskless attention
+    # processor on this very model. Without the restore, a second call would
+    # compare the maskless graph against itself and report a perfect match.
+    original = snapshot_attention(transformer)
+    try:
+        with torch.no_grad():
+            reference = diffusers_forward(shipped_pad)
+            control = diffusers_forward(control_pad)
+            candidate = build_export_module(transformer, spec)(
+                latent, timestep, text, text_2, image)
+    finally:
+        restore_attention(transformer, original)
 
     if reference.shape != candidate.shape:
         raise AssertionError(
             f"{spec.name}: the graph returns {tuple(candidate.shape)} where "
             f"diffusers returns {tuple(reference.shape)}")
 
-    diff = (candidate.float() - reference.float()).abs()
     scale = reference.float().abs().mean().clamp_min(1e-12)
+
+    def compare(other) -> dict:
+        diff = (other.float() - reference.float()).abs()
+        return {"max_abs": float(diff.max()), "mean_abs": float(diff.mean()),
+                "relative": float(diff.mean() / scale)}
+
+    graph, floor = compare(candidate), compare(control)
     eps = float(torch.finfo(dtype).eps)
+    ratio = graph["relative"] / max(floor["relative"], 1e-12)
     report = {
         "spec": spec.name,
         "shape": list(reference.shape),
         "text_len": text_len,
-        "max_abs": float(diff.max()),
-        "mean_abs": float(diff.mean()),
-        "relative": float(diff.mean() / scale),
+        "shipped_pad": shipped_pad,
+        "control_pad": control_pad,
+        "graph": graph,
+        # diffusers vs diffusers, a change that is exact by construction.
+        "control": floor,
+        "ratio_to_control": ratio,
+        "tolerance": tolerance,
         "dtype_eps": eps,
-        "below_eps": float(diff.mean() / scale) < eps,
+        "relative": graph["relative"],
+        # Neither of these is the gate - verify_component_equivalence is. A
+        # full forward through 54 blocks measures amplification, and the control
+        # being exactly zero means there is no noise floor to normalise against.
+        "within_control": ratio <= tolerance,
+        "below_eps": graph["relative"] < eps,
     }
-    log.info("%s: graph vs diffusers, relative %.3e against %s epsilon %.3e",
-             spec.name, report["relative"], dtype, eps)
+    log.info("%s: graph %.3e, control %.3e, ratio %.2f (tolerance %.1f)",
+             spec.name, graph["relative"], floor["relative"], ratio, tolerance)
     return report

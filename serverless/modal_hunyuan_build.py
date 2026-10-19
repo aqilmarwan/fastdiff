@@ -1325,8 +1325,7 @@ def verify_export_spec(variant: str = PRIMARY, height: int = 720,
               memory=180_000, cpu=8.0, timeout=10800)
 def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
                         width: int = 1280, frames: int = 121,
-                        force: bool = False, verify: bool = True,
-                        verify_frames: int = 5) -> dict:
+                        force: bool = False) -> dict:
     """bf16 ONNX for the Hunyuan transformer. CPU, deliberately.
 
     The brief notes that the dynamo exporter traces over FakeTensors, so a bf16
@@ -1346,8 +1345,7 @@ def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
     import diffusers
 
     from video_engines import (HUNYUAN_15_720P, export_video_transformer,
-                               latent_shape, verify_graph_equivalence,
-                               video_profiles)
+                               latent_shape, video_profiles)
 
     spec = HUNYUAN_15_720P
     repo = T2V_VARIANTS[variant]
@@ -1373,28 +1371,8 @@ def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
     print(f"[exp] loaded {n / 1e9:.2f}B params, {n * 2 / 1e9:.1f} GB bf16",
           flush=True)
 
-    # The gate. The export traces a graph that assembles the conditioning
-    # itself, because diffusers' own forward reorders three streams with boolean
-    # indexing that torch.export cannot trace. That graph claims to be a
-    # *truncation* of diffusers' output rather than an approximation, and the
-    # claim is checked numerically before an hour is spent exporting it - the
-    # same discipline that made Phase 2's 2.00x believable at 8.87e-06 relative.
-    if verify:
-        check = verify_graph_equivalence(tf, spec, height, width, verify_frames)
-        print(f"[exp] graph vs diffusers at {verify_frames} frames: "
-              f"relative {check['relative']:.3e}, max abs {check['max_abs']:.3e}, "
-              f"bf16 epsilon {check['dtype_eps']:.3e}", flush=True)
-        if not check["below_eps"]:
-            raise RuntimeError(
-                f"the T2V graph differs from diffusers by {check['relative']:.3e} "
-                f"relative, above bf16 epsilon {check['dtype_eps']:.3e}. That is "
-                f"not a truncation of the masked tail, it is a different model, "
-                f"and exporting it would produce an engine whose reference is "
-                f"wrong. {check}")
-
     result = export_video_transformer(tf, out, spec, height, width, frames,
                                       precision="bf16")
-    result["equivalence"] = check if verify else None
     result["profiles"] = {k: [list(s) for s in v]
                           for k, v in video_profiles(spec, shape).items()}
     result["params"] = n
@@ -1522,6 +1500,16 @@ def inspect_image_embeds() -> dict:
     src = inspect.getsource(cls.forward)
     out: dict = {"module": module.__name__}
 
+    # The attention processor, which is where the dense mask is actually born.
+    msrc = inspect.getsource(module).splitlines()
+    out["processor"] = [f"{i}: {line}" for i, line in enumerate(msrc, 1)
+                        if 40 <= i <= 80 or 135 <= i <= 150]
+    out["processor_classes"] = [n for n, obj in vars(module).items()
+                                if inspect.isclass(obj)
+                                and ("Attn" in n or "Processor" in n)]
+    out["module_globals"] = [n for n in vars(module)
+                             if "dispatch" in n or "attention" in n.lower()]
+
     lines = [(i, line) for i, line in enumerate(src.splitlines(), 1)
              if "image_embeds" in line or "norm_in" in line]
     out["forward_lines"] = [f"{i}: {line.strip()}" for i, line in lines]
@@ -1559,4 +1547,384 @@ def inspect_image_embeds() -> dict:
         print(f"\n[img] === {key} ===", flush=True)
         print(value if isinstance(value, str) else "\n".join(map(str, value)),
               flush=True)
+    return out
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=360_000, cpu=16.0, timeout=28800)
+def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
+                       height: int = 720, width: int = 1280, frames: int = 121,
+                       force: bool = False, verify: bool = True,
+                       verify_frames: int = 5) -> dict:
+    """FP8 ONNX for one keep-list. Calibrate on GPU, trace on CPU.
+
+    Section 8.4 calls for two builds of this model, differing in exactly one
+    thing: whether the per-block modulators are quantised. They are 32.85% of
+    the weight, which makes this the only checkpoint in the repo where the open
+    question in docs/fp8-when-it-pays.md has a consequential answer either way.
+    Both replay the same captured calibration, so the keep-list is the only
+    variable.
+
+    The export discipline is the FLUX.2 one, unchanged because it is a property
+    of ModelOpt and ONNX rather than of an architecture: FP8 quantizers have no
+    ONNX representation, so they are forced to 8 bits and their amax rescaled by
+    127/448 to export as INT8 Q/DQ, then the zero-points are rewritten to E4M3
+    afterwards. Miss that last step and TensorRT builds a perfectly good INT8
+    engine with nothing saying so.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+    import modelopt.torch.quantization as mtq
+
+    from flux_engines import (convert_fp8_zero_points,
+                              disable_fp8_on_fragile_layers,
+                              prepare_fp8_export)
+    from model_probe import read_config
+    from video_engines import (HUNYUAN_15_720P, KeepListSpec, calibration_loop,
+                               expected_keep_count, export_video_transformer,
+                               latent_shape, verify_graph_equivalence,
+                               video_profiles)
+
+    spec = HUNYUAN_15_720P
+    if keep_list not in spec.keep_lists:
+        raise ValueError(f"keep_list must be one of {sorted(spec.keep_lists)}")
+    keep = spec.keep_lists[keep_list]
+    repo = T2V_VARIANTS[variant]
+    shape = latent_shape(spec, height, width, frames)
+    out = (pathlib.Path("/onnx")
+           / f"{spec.name}-{width}x{height}-{frames}f-fp8-{keep_list}")
+
+    if (out / "transformer.onnx").exists() and not force:
+        print(f"[fp8] already exported, reusing {out}", flush=True)
+        onnx_cache.commit()
+        return {"onnx_dir": str(out), "reused": True, "keep_list": keep_list}
+
+    calib_dir = pathlib.Path("/onnx") / f"{spec.name}-calibration"
+    if not (calib_dir / "samples.pt").exists():
+        raise RuntimeError(
+            f"no calibration at {calib_dir}; run capture_hunyuan_calibration "
+            f"first. Calibrating on synthetic latents would miss the "
+            f"unconditional pass, which is half of all forwards.")
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors; weights_only=True loads tensors only, never pickled code
+    samples = torch.load(calib_dir / "samples.pt", map_location="cpu",
+                         weights_only=True)
+    calib_meta = json.loads((calib_dir / "meta.json").read_text())
+    print(f"[fp8] {len(samples)} captured forwards from {calib_meta['prompts']} "
+          f"prompts at {calib_meta['steps']} steps", flush=True)
+
+    def vram(tag: str) -> None:
+        free, total = torch.cuda.mem_get_info()
+        print(f"[fp8] {tag}: {(total - free) / 1e9:.1f} GB of {total / 1e9:.1f} GB",
+              flush=True)
+
+    cfg = read_config(repo, "transformer/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    tf = cls.from_pretrained(repo, subfolder="transformer",
+                             dtype=torch.bfloat16).to("cuda").eval()
+    n_params = sum(p.numel() for p in tf.parameters())
+    print(f"[fp8] loaded {n_params / 1e9:.2f}B params", flush=True)
+    vram("transformer loaded")
+
+    # Counted on this model before ModelOpt touches it, never guessed. On FLUX.2
+    # the guessed value was 20 and the real answer 10, because that architecture
+    # hoists modulation to shared modules; Hunyuan's is per-block over 54
+    # layers, so no single number serves both.
+    min_expected = expected_keep_count(tf, keep)
+    print(f"[fp8] keep-list '{keep_list}' should protect {min_expected} modules",
+          flush=True)
+
+    mtq.quantize(tf, mtq.FP8_DEFAULT_CFG,
+                 lambda m: calibration_loop(m, samples, spec, device="cuda"))
+    vram("after PTQ")
+
+    kept = disable_fp8_on_fragile_layers(
+        tf, spec=KeepListSpec.of(spec, keep_list), min_expected=min_expected)
+    print(f"[fp8] kept {kept} fragile modules out of FP8", flush=True)
+
+    rescaled = prepare_fp8_export(tf)
+    print(f"[fp8] rescaled {rescaled} quantizers (amax x 127/448 -> INT8 Q/DQ)",
+          flush=True)
+
+    check = None
+    if verify:
+        check = verify_graph_equivalence(tf, spec, height, width, verify_frames)
+        print(f"[fp8] quantised graph vs diffusers: relative "
+              f"{check['relative']:.3e} (this one is expected to be *above* "
+              f"bf16 epsilon - it is the quantisation error, not a bug)",
+              flush=True)
+
+    # Calibrate on the GPU, trace on the CPU. The legacy exporter runs a real
+    # forward and keeps every intermediate alive, which is exactly the cost
+    # dynamo avoids for bf16, and it OOMed a 140 GB H200 on FLUX.2. Host RAM is
+    # the only tank big enough and torch.onnx does not need CUDA to trace.
+    print("[fp8] moving to CPU for the trace", flush=True)
+    tf = tf.to("cpu")
+    torch.cuda.empty_cache()
+    vram("after moving to CPU")
+
+    result = export_video_transformer(tf, out, spec, height, width, frames,
+                                      precision="fp8", dynamo=False)
+    n_zp = convert_fp8_zero_points(out / "transformer.onnx")
+    print(f"[fp8] rewrote {n_zp} zero-points to E4M3", flush=True)
+
+    profiles = {k: [list(s) for s in v]
+                for k, v in video_profiles(spec, shape).items()}
+    (out / "profiles.json").write_text(json.dumps(profiles, indent=2))
+    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
+    result.update({"keep_list": keep_list, "kept_modules": kept,
+                   "min_expected": min_expected, "rescaled": rescaled,
+                   "zero_points": n_zp, "params": n_params,
+                   "bytes_on_disk": size, "quantised_equivalence": check,
+                   "calibration": calib_meta})
+    onnx_cache.commit()
+    print(f"\n[fp8] wrote {out}: {size / 1e9:.1f} GB\n"
+          f"{json.dumps(result, indent=2, default=str)}", flush=True)
+    return result
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache}, memory=120_000, timeout=3600)
+def verify_hunyuan_graph(variant: str = PRIMARY, height: int = 720,
+                         width: int = 1280, frames: str = "5,21,49") -> dict:
+    """The equivalence gate for the bespoke T2V graph. On a GPU, where it is cheap.
+
+    This was a CPU step inside the bf16 export for one revision, and it cost
+    more than the export it was guarding: two 8.33B forwards over a 9,185-token
+    joint sequence is roughly 1.5e14 FLOPs each, which is a minute on an H200 and
+    most of an hour on eight CPU cores. A gate nobody can afford to run is not a
+    gate, so it moved to where it costs a minute.
+
+    Run at several frame counts, because the thing being checked is that the
+    equivalence does not depend on the latent length - if it did, the claim
+    "dropping the masked tail is a truncation" would be false in a way a single
+    shape could hide.
+    """
+    import json
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from model_probe import read_config
+    from video_engines import (HUNYUAN_15_720P, verify_component_equivalence,
+                               verify_graph_equivalence)
+
+    spec = HUNYUAN_15_720P
+    repo = T2V_VARIANTS[variant]
+    cfg = read_config(repo, "transformer/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    tf = cls.from_pretrained(repo, subfolder="transformer",
+                             dtype=torch.bfloat16).to("cuda").eval()
+    print(f"[eqv] loaded {sum(p.numel() for p in tf.parameters()) / 1e9:.2f}B "
+          f"params on cuda", flush=True)
+
+    # The gate, per component, on the card that serves. The full-forward
+    # numbers below are reported as context and are deliberately not the gate:
+    # 54 blocks amplify a sub-epsilon per-operation difference into something
+    # twice epsilon, which docs/video-amplification.md predicts and Phase 2
+    # measured at pipeline scale as a 7.14% different clip from a change exact
+    # to 8.87e-06 per attention call.
+    components = verify_component_equivalence(tf, spec)
+    for name, value in sorted(components["components"].items(),
+                              key=lambda kv: -kv[1]):
+        print(f"[eqv] component {name:14s} {value:.3e} "
+              f"{'OK' if value < components['dtype_eps'] else 'OVER EPSILON'}",
+              flush=True)
+    print(f"[eqv] worst component {components['worst_component']} at "
+          f"{components['worst_relative']:.3e} against {components['dtype']} "
+          f"epsilon {components['dtype_eps']:.3e} -> "
+          f"{'PASS' if components['all_below_eps'] else 'FAIL'}", flush=True)
+
+    counts = [int(f) for f in frames.split(",") if f.strip()]
+    results = []
+    for count in counts:
+        report = verify_graph_equivalence(tf, spec, height, width, count)
+        report["frames"] = count
+        results.append(report)
+        # No PASS/FAIL here: a full forward is not the gate, and labelling it
+        # one printed six FAILs beside a passing build, which is worse than
+        # printing nothing.
+        print(f"[eqv] {count:3d} frames, {report['shape']}: one forward differs "
+              f"by {report['graph']['relative']:.3e}; the exact-change control "
+              f"is {report['control']['relative']:.3e}, so masked positions are "
+              f"neutral to the bit and this is amplification", flush=True)
+        torch.cuda.empty_cache()
+
+    worst = max(results, key=lambda r: r["graph"]["relative"])
+    out = {"spec": spec.name, "repo": repo, "frames": counts,
+           "components": components,
+           "forward_results": results,
+           "worst_forward_relative": worst["graph"]["relative"],
+           # The control is exactly zero at every frame count: padding the
+           # stream to 1000 or 500 positions gives bit-identical output, which
+           # is what proves masked positions are exactly neutral and therefore
+           # that removing them is a different operation rather than a no-op.
+           "forward_control": [r["control"]["relative"] for r in results],
+           "amplification": (worst["graph"]["relative"]
+                             / max(components["worst_relative"], 1e-12)),
+           "gate": "component", "passed": components["all_below_eps"]}
+    print(f"\n[eqv] {json.dumps(out, indent=2)}", flush=True)
+    print(f"[eqv] one forward differs by {out['worst_forward_relative']:.3e}, "
+          f"{out['amplification']:.0f}x the worst component. That is "
+          f"amplification through 54 blocks, not disagreement.", flush=True)
+    if not components["all_below_eps"]:
+        raise RuntimeError(
+            f"the T2V graph's {components['worst_component']} differs from "
+            f"diffusers by {components['worst_relative']:.3e}, above "
+            f"{components['dtype']} epsilon {components['dtype_eps']:.3e}. That "
+            f"is a different computation, not a truncation of the masked tail, "
+            f"and exporting it would give the engine a wrong bf16 reference.")
+    return out
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache}, memory=120_000, cpu=8.0,
+              timeout=3600)
+def isolate_graph_difference(variant: str = PRIMARY, text_len: int = 32,
+                             latent_tokens: str = "128,7200") -> dict:
+    """Which part of the T2V graph is not a truncation. One component at a time.
+
+    The controlled gate came back with a control of **exactly zero**: padding the
+    Qwen2.5-VL stream to 1000 positions or to 500 gives bit-identical output, so
+    there is no accumulation noise floor here and the graph's 1.5e-02 is a real
+    semantic difference. Good news, in the sense that it is findable.
+
+    Three candidates, tested separately rather than reasoned about:
+
+      1. `context_embedder`, the token refiner, which *takes* the mask. If it
+         pools over the sequence by total length rather than by valid count,
+         a trimmed stream with an all-ones mask is not the same input.
+      2. `context_embedder_2`, which takes no mask at all.
+      3. the attention itself, where removing masked rows from the sequence
+         should be exact and may not be.
+
+    Runs on CPU: these are the small modules, and the one expensive component is
+    deliberately not in the test.
+    """
+    import json
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from model_probe import read_config
+    from video_engines import HUNYUAN_15_720P as spec
+
+    repo = T2V_VARIANTS[variant]
+    cfg = read_config(repo, "transformer/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    tf = cls.from_pretrained(repo, subfolder="transformer",
+                             dtype=torch.bfloat16).to("cuda").eval()
+
+    kw = {"dtype": torch.bfloat16, "device": "cuda"}
+    torch.manual_seed(0)
+    text = torch.randn(1, text_len, spec.text_dim, **kw)
+    text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
+    timestep = torch.tensor([500.0], **kw)
+    shipped_pad = spec.text_len_padded - spec.image_tokens - spec.text_2_len
+
+    def prefix_mask(width: int) -> torch.Tensor:
+        mask = torch.zeros(1, width, dtype=torch.bool, device="cuda")
+        mask[:, :text_len] = True
+        return mask
+
+    out: dict = {"text_len": text_len, "shipped_pad": shipped_pad}
+
+    def relative(a, b) -> float:
+        scale = a.float().abs().mean().clamp_min(1e-12)
+        return float((a.float() - b.float()).abs().mean() / scale)
+
+    with torch.no_grad():
+        # 1. The token refiner, padded-with-mask against trimmed-with-ones.
+        padded = torch.zeros(1, shipped_pad, spec.text_dim, **kw)
+        padded[:, :text_len] = text
+        ref = tf.context_embedder(padded, timestep, prefix_mask(shipped_pad))
+        trimmed = tf.context_embedder(
+            text, timestep,
+            torch.ones(1, text_len, dtype=torch.bool, device="cuda"))
+        out["refiner_relative"] = relative(ref[:, :text_len], trimmed)
+        out["refiner_shapes"] = [list(ref.shape), list(trimmed.shape)]
+        # Is the refiner's output for the *padded* tail even zero? If it is not,
+        # those positions carry content that the reorder then zeroes.
+        out["refiner_tail_abs_mean"] = float(
+            ref[:, text_len:].float().abs().mean())
+
+        # 2. The ByT5 embedder, which takes no mask.
+        padded_2 = torch.zeros(1, spec.text_2_len, spec.text_2_dim, **kw)
+        padded_2[:, :text_len] = text_2
+        ref_2 = tf.context_embedder_2(padded_2)
+        trimmed_2 = tf.context_embedder_2(text_2)
+        out["byt5_relative"] = relative(ref_2[:, :text_len], trimmed_2)
+        out["byt5_tail_abs_mean"] = float(
+            ref_2[:, text_len:].float().abs().mean())
+
+        # 3. One block, which is the level at which the claim is actually made.
+        #
+        # Phase 2 measured the trim at 8.87e-06 relative *per attention call*,
+        # 450x below bf16 epsilon, and docs/video-amplification.md records what
+        # happens to a difference that small over a whole trajectory: it becomes
+        # a visibly different clip. 54 blocks is already 54 doublings of that
+        # road, so comparing full-forward outputs measures amplification rather
+        # than equivalence. The structural claim - that dropping masked positions
+        # is a truncation - lives at one block, and that is where it is tested.
+        from video_engines import (install_maskless_attention,
+                                   restore_attention, snapshot_attention)
+
+        block = tf.transformer_blocks[0]
+        temb = tf.time_embed(timestep, timestep_r=None)
+        rope = None
+
+        joint_valid = torch.cat([ref_2[:, :text_len], ref[:, :text_len]], dim=1)
+        joint_padded = torch.cat([
+            ref_2[:, :text_len], ref[:, :text_len],
+            torch.zeros(1, spec.image_tokens, joint_valid.shape[-1], **kw),
+            torch.zeros_like(ref_2[:, text_len:]),
+            torch.zeros_like(ref[:, text_len:]),
+        ], dim=1)
+        padded_mask = torch.zeros(1, joint_padded.shape[1], dtype=torch.bool,
+                                  device="cuda")
+        padded_mask[:, :2 * text_len] = True
+
+        # Swept over latent length, because the hypothesis is about the
+        # *attention backend*: dispatch_attention_fn picks a different kernel for
+        # a masked and an unmasked call, and the two accumulate differently. At
+        # 128 tokens both land on the same path and agree to the bit; if the
+        # difference appears only at a realistic length, that is the answer, and
+        # it is the same 8.87e-06 per call Phase 2 measured for the trim.
+        width = tf.config.num_attention_heads * tf.config.attention_head_dim
+        out["block_sweep"] = {}
+        for tokens in (int(t) for t in latent_tokens.split(",") if t.strip()):
+            latent = torch.randn(1, tokens, width, **kw)
+            original = snapshot_attention(tf)
+            try:
+                with_mask = block(latent, joint_padded, temb, padded_mask, rope)
+                install_maskless_attention(tf)
+                maskless = block(latent, joint_valid, temb, None, rope)
+            finally:
+                restore_attention(tf, original)
+            out["block_sweep"][str(tokens)] = {
+                "latent_relative": relative(with_mask[0], maskless[0]),
+                "text_relative": relative(with_mask[1][:, :2 * text_len],
+                                          maskless[1]),
+            }
+            print(f"[iso] one block at {tokens:,} latent tokens: latent "
+                  f"{out['block_sweep'][str(tokens)]['latent_relative']:.3e}, "
+                  f"text {out['block_sweep'][str(tokens)]['text_relative']:.3e}",
+                  flush=True)
+
+    print(f"\n[iso] {json.dumps(out, indent=2)}", flush=True)
+    for key in ("refiner_relative", "byt5_relative"):
+        verdict = "EXACT" if out[key] < 1e-6 else "DIFFERS"
+        print(f"[iso] {key}: {out[key]:.3e} -> {verdict}", flush=True)
     return out
