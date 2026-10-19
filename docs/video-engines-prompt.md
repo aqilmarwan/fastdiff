@@ -111,13 +111,18 @@ distillation has not been tried yet. **Section 7's instinct to measure the cheap
 wins before quantising was right, and underestimated how cheap they are.**
 
 **2. Pixel-level comparison cannot judge video quality, measured.** The trim
-above is provably the same arithmetic, and at 8 steps the finished clip differs
-by **4.27%** with 14.6% less motion. At 50 steps it is the same sample. So the
-amplification is about distance from convergence, not step count - which means a
-*distilled* model is more sensitive to numerical change than the model it came
-from, and an FP8 result measured at 8 steps will look worse than the same engine
-at 50 for reasons unrelated to quantisation. `pixel_delta` is now reported and
-never judged. Section 5's design rests on this and it is no longer theoretical.
+above is provably the same arithmetic per attention call, exact to 450x below
+bf16 epsilon, and the finished clip differs by **4.27% at 8 steps and 7.14% at
+50**. `pixel_delta` is now reported and never judged. Section 5's design rests
+on this argument and it is no longer theoretical.
+
+It also leaves Phase 2 with one unresolved question that gates adopting the
+trim: in both experiments the trimmed clip is **stiller** - motion energy down
+10-15%, every temporal metric with it. Two samples agreeing is weak evidence,
+but they span a 6x change in step count, and a systematically stiller model
+would be a real regression. Settling it needs several renders each way compared
+as distributions, which Phase 3 should do before building on the trim. The speed
+result does not depend on it.
 
 A third result constrains what the catalog can claim. Reproducibility is **not**
 a property of the model: Hunyuan is byte-identical across containers, Wan is not

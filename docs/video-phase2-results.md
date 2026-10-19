@@ -110,8 +110,11 @@ The attention is masked, and the mask hides nothing but padded text - 1,966
 positions of 113,585, carrying a prompt of about 19 tokens in a stream padded to
 1,985. The prediction said "forcing it onto an unmasked flash path"; the actual
 move is to trim the padding, after which no mask is needed. **2.00x, exact to
-8.87e-06 relative, 450x below bf16 epsilon.** More than FP8's best measured
-result and distillation has not been tried yet.
+8.87e-06 relative per attention call, 450x below bf16 epsilon.** More than FP8's
+best measured result and distillation has not been tried yet. The finished clip
+is nonetheless 7.14% different and measurably stiller, which
+`docs/video-amplification.md` records as unresolved; the speed result stands on
+its own.
 
 Hypothesis 1 therefore accounts for half the gap. Hypotheses 2 and 3 - 16 heads
 at dim 2048, and 108 attention-and-FFN pairs against Wan's 40 - are left holding

@@ -86,24 +86,45 @@ HunyuanVideo 1.5 is byte-identical across containers and Wan 2.2 is not. That
 now reads as Wan's kernel selection varying between processes, amplified the
 same way - not as Wan being a sloppier model. The two facts have one mechanism.
 
-## At 50 steps it does not happen
+## At 50 steps it is worse, not better
 
-The obvious worry about the 8-step result is that more steps means more
-compounding. The envelope render settles it the other way: 121 frames at 720p,
-50 steps, shift 7.0, trimmed against masked, and the two clips are the **same
-sample**. Same composition, same lighting, same gait phase at every frame index
-checked, differing only in water detail.
+Three frames of the envelope pair, at indices 0, 60 and 120, look like the same
+sample: same composition, same lighting, same gait phase. That reading was
+recorded here and it was wrong. The measurement:
 
-So the amplification is a property of how far the trajectory is from
-convergence, not of how many chances it has to compound. At 8 steps the
-sampler is nowhere near its attractor and a sub-epsilon nudge picks a different
-one; at 50 it is close enough that the same nudge is absorbed.
+| | 8 steps, 480p | 50 steps, 720p |
+|---|---|---|
+| pixel_delta | 10.89 (4.27%) | **18.21 (7.14%)** |
+| motion_energy | -14.63% | -10.15% |
+| warp_residual | -2.79% | **-9.14%** |
+| flicker | -2.91% | **-12.98%** |
+| jerk | -14.13% | -7.58% |
 
-That is a useful thing to know before Phase 3 reports on distillation, which
-exists to cut exactly this step count. **A distilled model is more sensitive to
-numerical change than the model it came from**, so an FP8 result measured at 8
-steps will look worse than the same engine at 50 for reasons that have nothing
-to do with the quantisation.
+More steps means more compounding, as the obvious guess had it. Three frames out
+of 121 can look alike while the clip differs throughout, and eyeballing a
+contact sheet is not a measurement - the whole reason this repo has a metric
+harness.
+
+### The direction is the same both times, and that is the open question
+
+Every temporal metric moves the same way in both experiments, and motion energy
+moves with them: the trimmed clip is **stiller**. Two samples agreeing is weak
+evidence on its own - a coin lands the same way twice half the time - but the
+magnitudes are large and the agreement spans a 6x change in step count and a
+resolution change.
+
+A systematically stiller model would be a real regression, and it would not be
+explained by anything established here: the per-call arithmetic is exact to
+8.87e-06, and the only deliberate difference is that masked query positions get
+zeros where masked attention would have produced NaN from a fully-masked softmax
+row. Both are discarded downstream, which is why the substitution looked safe.
+
+**This is unresolved and it gates recommending the trim.** Settling it needs
+several trimmed and untrimmed renders at the same step count, compared as
+distributions - the motion energy of n clips each way - rather than as a pair.
+Until then the honest claim is narrow and still useful: **the trim is exact per
+attention call and halves the time; whether the finished clip is equivalent is
+measured as different and not yet shown to be equally good.**
 
 ## And the speed-up at the envelope
 
@@ -116,7 +137,9 @@ to do with the quantisation.
 
 **2.00x, and 24.4 GB.** 5,400 attention calls trimmed from 113,585 tokens to
 111,619 - the same 1,966 padded positions as at 480p, because the text padding
-is a fixed width.
+is a fixed width. The speed result is independent of the quality question above:
+it is the same arithmetic per call, measured, whatever the trajectory does with
+it.
 
 Against Wan 2.2 at the same envelope, HunyuanVideo 1.5 was 3.71x slower and is
 now **1.86x**. The gap that `docs/video-phase2-results.md` called structural
@@ -127,7 +150,30 @@ was half padding.
 - Whether the 14.6% motion drop seen at 8 steps is systematic or one sample of
   a distribution. It does not appear at 50 steps, which is the envelope and the
   configuration that matters, but a distilled model runs at 8.
-- Whether Wan carries the same padding cost. Its text goes through
-  cross-attention rather than the self-attention sequence, so the mask question
-  is different and the 1,966 tokens are much cheaper, but it has not been
-  measured.
+- Whether the trim should be a monkeypatch at all. It is one here because that
+  was the cheapest way to measure it. A real implementation trims
+  `encoder_hidden_states` once in the pipeline rather than re-deriving the keep
+  indices in all 5,400 attention calls, which would also remove the 12.45 GB
+  mask construction this still pays for.
+
+## Wan does not have this problem, and the arithmetic says why
+
+Wan 2.2 keeps text in **cross-attention** rather than concatenating it into the
+self-attention sequence. So padding costs `video x text` rather than
+`(video + text)^2`, and it never needs a mask over the video tokens - which is
+why `attention_mask` is a parameter Wan's transformer never assigns.
+
+Bounding it at the most pessimistic padded length, against Wan's 6.49e15 FLOPs
+per forward at the envelope:
+
+| padded text | cross-attention FLOPs | share of the forward |
+|---|---|---|
+| 19 (unpadded) | 1.18e12 | 0.018% |
+| 226 | 1.40e13 | 0.216% |
+| 512 | 3.17e13 | **0.489%** |
+
+Even at 512 the whole cross-attention stack is under half a percent, so Wan's
+text padding is worth nothing to chase whatever its length turns out to be.
+This is the architectural difference that mattered most in Phase 2, and it is
+not the one anyone would have predicted: joint attention over text and video
+costs 2x when the text is padded, and cross-attention does not.
