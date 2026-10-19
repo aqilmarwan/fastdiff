@@ -1,0 +1,175 @@
+"""Score rendered clips against each other, on CPU, where they already live.
+
+Phase 2 of docs/video-engines-prompt.md produces the number Phase 1 could only
+simulate: **the measured noise floor**. Repeated bf16 runs of the same prompt and
+seed do not produce the same clip, because attention kernels and tiled VAE decode
+are not bit-deterministic, and until that spread is bounded no FP8 quality claim
+means anything. Both FLUX catalogs made theirs without one.
+
+This runs in a CPU container against the clips volume rather than downloading
+several hundred megabytes of PNGs, and it is the same entry point a Phase 4
+comparison will use: reference runs in, candidate in, verdict out.
+
+    modal run serverless/modal_video_score.py::measure_noise_floor --tag floor720
+    modal run serverless/modal_video_score.py::compare --reference-tag floor720 \\
+        --candidate-tag shift7
+"""
+
+from __future__ import annotations
+
+import modal
+
+app = modal.App("fastdiff-video-score")
+
+clips = modal.Volume.from_name("fastdiff-video-clips", create_if_missing=True)
+
+# CPU only, and deliberately small: the harness is numpy plus an optical flow
+# estimator. Keeping it off the GPU image means a scoring pass costs cents and
+# can be rerun as often as the question changes.
+score_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("libgl1", "libglib2.0-0")
+    .pip_install("numpy", "pillow>=10.3", "opencv-python-headless")
+    .env({"PYTHONPATH": "/root/inference"})
+    .add_local_dir("inference", "/root/inference", copy=True)
+)
+
+
+def _runs_under(root: str) -> list[str]:
+    """Every runN directory under a tag, in order."""
+    from pathlib import Path
+
+    base = Path(root)
+    if not base.is_dir():
+        raise FileNotFoundError(f"no clips at {root}")
+    runs = sorted((p for p in base.iterdir() if p.is_dir()
+                   and p.name.startswith("run")),
+                  key=lambda p: int(p.name[3:]))
+    if not runs:
+        raise FileNotFoundError(f"no runN directories under {root}")
+    return [str(p) for p in runs]
+
+
+@app.function(image=score_image, volumes={"/clips": clips}, memory=32_000,
+              timeout=3600)
+def measure_noise_floor(tag: str = "floor720", model: str = "hunyuan",
+                        flow: str = "farneback", prompt: str = "",
+                        limit: int | None = None) -> dict:
+    """The spread across repeated identical runs: the floor every later claim clears.
+
+    Needs four runs, not two. A two-run spread estimate is so wide that clean
+    reruns fail, and pixel delta is measured against the first run so n runs give
+    only n-1 samples of it. See video_score.reference_profile.
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/inference")
+    from video_backends import resolve_flow, score_clip_file
+    from video_score import SCORING_PROMPTS, reference_profile
+
+    root = f"/clips/{model}/{tag}"
+    runs = _runs_under(root)
+    print(f"[score] {len(runs)} runs under {root}", flush=True)
+    prompt = prompt or SCORING_PROMPTS[0]
+    estimator = resolve_flow(flow)
+
+    reports = [score_clip_file(runs[0], prompt, flow=estimator, limit=limit)]
+    for path in runs[1:]:
+        reports.append(score_clip_file(path, prompt, flow=estimator,
+                                       reference=runs[0], limit=limit))
+    for path, report in zip(runs, reports):
+        print(f"[score] {path}: "
+              f"{json.dumps({k: v for k, v in report.items() if k != 'backends'})}",
+              flush=True)
+
+    expected, tolerance = reference_profile(reports)
+    out = {"tag": tag, "model": model, "runs": len(runs), "prompt": prompt,
+           "flow": flow, "expected": expected, "tolerance": tolerance,
+           "per_run": reports}
+    # The relative width is what makes the floor interpretable: a tolerance of
+    # 0.02 means nothing until you know whether the metric sits at 0.1 or at 10.
+    out["relative_tolerance"] = {
+        k: (tolerance[k] / abs(expected[k]) if expected.get(k) else None)
+        for k in tolerance}
+    with open(f"{root}/noise_floor.json", "w") as fh:
+        json.dump(out, fh, indent=2, default=str)
+    clips.commit()
+    print(f"\n[score] === NOISE FLOOR ({len(runs)} runs) ===", flush=True)
+    for name in sorted(tolerance):
+        rel = out["relative_tolerance"][name]
+        print(f"[score]   {name:22s} {expected[name]:12.4f} "
+              f"+/- {tolerance[name]:.4f}"
+              + (f"  ({100 * rel:.2f}%)" if rel is not None else ""), flush=True)
+    return out
+
+
+@app.function(image=score_image, volumes={"/clips": clips}, memory=32_000,
+              timeout=3600)
+def compare(reference_tag: str = "floor720", candidate_tag: str = "shift7",
+            model: str = "hunyuan", candidate_run: int = 0,
+            flow: str = "farneback", prompt: str = "",
+            limit: int | None = None) -> dict:
+    """Judge a candidate clip against a reference tag's measured profile."""
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/inference")
+    from video_backends import resolve_flow, score_clip_file
+    from video_score import SCORING_PROMPTS, judge, reference_profile
+
+    ref_root = f"/clips/{model}/{reference_tag}"
+    runs = _runs_under(ref_root)
+    prompt = prompt or SCORING_PROMPTS[0]
+    estimator = resolve_flow(flow)
+
+    reports = [score_clip_file(runs[0], prompt, flow=estimator, limit=limit)]
+    reports += [score_clip_file(p, prompt, flow=estimator, reference=runs[0],
+                                limit=limit) for p in runs[1:]]
+    expected, tolerance = reference_profile(reports)
+
+    candidate_path = f"/clips/{model}/{candidate_tag}/run{candidate_run}"
+    candidate = score_clip_file(candidate_path, prompt, flow=estimator,
+                                reference=runs[0], limit=limit)
+    verdict = judge(expected, candidate, tolerance)
+
+    out = {"reference_tag": reference_tag, "candidate_tag": candidate_tag,
+           "reference_runs": len(runs), "expected": expected,
+           "tolerance": tolerance, "candidate": candidate,
+           "passed": verdict.passed, "summary": verdict.summary(),
+           "worse": verdict.worse, "better": verdict.better,
+           "inside_noise": verdict.inside_noise,
+           "unfloored": verdict.unfloored}
+    print(f"\n[score] === {candidate_tag} against {reference_tag} ===",
+          flush=True)
+    print(json.dumps(out, indent=2, default=str)[:4000], flush=True)
+    print(f"\n[score] {verdict.summary()}", flush=True)
+    return out
+
+
+@app.function(image=score_image, volumes={"/clips": clips}, timeout=600)
+def list_clips() -> dict:
+    """What has been rendered, so a scoring pass does not guess at tags."""
+    import json
+    from pathlib import Path
+
+    out: dict = {}
+    base = Path("/clips")
+    for model_dir in sorted(p for p in base.iterdir() if p.is_dir()):
+        for tag_dir in sorted(p for p in model_dir.iterdir() if p.is_dir()):
+            runs = sorted(p.name for p in tag_dir.iterdir()
+                          if p.is_dir() and p.name.startswith("run"))
+            frames = {r: len(list((tag_dir / r).glob("*.png"))) for r in runs}
+            meta = tag_dir / "meta.json"
+            info = json.load(open(meta)) if meta.exists() else {}
+            out[f"{model_dir.name}/{tag_dir.name}"] = {
+                "runs": frames,
+                "steps": info.get("steps"), "shift": info.get("shift"),
+                "size": f"{info.get('width')}x{info.get('height')}",
+                "frames": info.get("frames"),
+            }
+            print(f"[clips] {model_dir.name}/{tag_dir.name}: {frames}, "
+                  f"{info.get('width')}x{info.get('height')}, "
+                  f"{info.get('steps')} steps, shift {info.get('shift')}",
+                  flush=True)
+    return out

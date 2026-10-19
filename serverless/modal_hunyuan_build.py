@@ -379,3 +379,165 @@ def inspect_hunyuan_pipeline() -> None:
         print(f"\n--- {name} ---", flush=True)
         print(inspect.getsource(member) if member else "  NOT PRESENT",
               flush=True)
+
+# Phase 2 renders on a GPU, so this image carries the runtime rather than just
+# the config readers: torch on cu128, and the pillow and opencv the scoring
+# harness needs so a clip can be rendered and judged in one container.
+render_image = (
+    modal.Image.from_registry("nvidia/cuda:12.8.1-devel-ubuntu22.04",
+                              add_python="3.12")
+    .apt_install("libgl1", "libglib2.0-0")
+    .pip_install(
+        "torch>=2.8",
+        "torchvision",
+        "diffusers>=0.41",
+        "transformers>=4.57",
+        "accelerate>=1.0",
+        "huggingface_hub>=0.26",
+        "safetensors>=0.4",
+        "sentencepiece>=0.2",
+        "protobuf>=4.25",
+        "ftfy",
+        "pillow>=10.3",
+        "opencv-python-headless",
+        "numpy",
+        extra_index_url="https://download.pytorch.org/whl/cu128",
+    )
+    .env({"HF_HOME": "/cache/hf",
+          "PYTHONPATH": "/root/pipelines:/root/inference",
+          "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
+    .add_local_dir("pipelines", "/root/pipelines", copy=True)
+    .add_local_dir("inference", "/root/inference", copy=True)
+)
+
+clips = modal.Volume.from_name("fastdiff-video-clips", create_if_missing=True)
+
+
+@app.function(image=render_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/clips": clips},
+              memory=96_000, timeout=7200)
+def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
+                   prompt_index: int = 0, steps: int = 8, height: int = 480,
+                   width: int = 832, frames: int = 25, seed: int = 20261019,
+                   shift: float | None = None, guidance: float | None = None,
+                   runs: int = 1, gif: bool = True,
+                   tile_vae: bool = False) -> dict:
+    """A bf16 reference render, timed, with the frames kept for scoring.
+
+    The headline number this produces is **the VAE decode share of total time**.
+    On images it was a rounding error, which is why this repo has no VAE engine.
+    On video the decoder runs over every frame of a 3D latent, and if it is a
+    third of the wall clock then quantising the transformer alone caps the
+    achievable speed-up however good the engine is. Decision 3 put the VAE
+    decoder in scope on that suspicion; this is where the suspicion is tested.
+
+    `runs` renders the same prompt and seed more than once. That is not
+    redundancy: attention kernels and tiled VAE decode are not bit-deterministic,
+    and the spread between identical runs is the noise floor every later FP8
+    quality claim has to clear. Four is the harness minimum.
+    """
+    import json
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from render_timing import peak_vram_gb, reset_peak_vram, save_frames, timed_calls
+    from video_score import SCORING_PROMPTS
+
+    import diffusers
+
+    repo = T2V_VARIANTS.get(variant) or OTHER_VARIANTS[variant]
+    prompt = SCORING_PROMPTS[prompt_index]
+    print(f"[hyr] {repo}\n[hyr] prompt {prompt_index}: {prompt}", flush=True)
+    print(f"[hyr] {width}x{height}, {frames} frames, {steps} steps, "
+          f"seed {seed}, runs {runs}", flush=True)
+
+    pipe_cls = getattr(diffusers, "HunyuanVideo15Pipeline")
+    load_start = __import__("time").perf_counter()
+    pipe = pipe_cls.from_pretrained(repo, torch_dtype=torch.bfloat16)
+    pipe.to("cuda")
+    load_seconds = __import__("time").perf_counter() - load_start
+    print(f"[hyr] loaded in {load_seconds:.0f}s", flush=True)
+
+    # The two sources disagree about the flow shift: the diffusers conversion's
+    # scheduler says 9.0, tencent/HunyuanVideo-1.5's own config says 7.0. One is
+    # what the model was tuned with. Rendering both is the only way to find out,
+    # so the value is a parameter and is recorded with the clip.
+    effective_shift = pipe.scheduler.config.get("shift")
+    if shift is not None:
+        pipe.scheduler = pipe.scheduler.__class__.from_config(
+            pipe.scheduler.config, shift=shift)
+        effective_shift = shift
+    if guidance is not None and hasattr(pipe, "guider"):
+        pipe.guider.guidance_scale = guidance
+    guidance_used = getattr(getattr(pipe, "guider", None), "guidance_scale", None)
+    # Tiling is off by default on purpose. Whether 720p by 121 frames decodes in
+    # one piece is a Phase 2 question, and a decode that only fits when tiled is
+    # a different measurement with seams in it, so it is recorded rather than
+    # switched on quietly.
+    if tile_vae and hasattr(pipe.vae, "enable_tiling"):
+        pipe.vae.enable_tiling()
+    print(f"[hyr] shift {effective_shift}, guidance {guidance_used}, "
+          f"vae tiling {tile_vae}", flush=True)
+
+    out: dict = {"repo": repo, "variant": variant, "prompt": prompt,
+                 "prompt_index": prompt_index, "height": height, "width": width,
+                 "frames": frames, "steps": steps, "seed": seed,
+                 "shift": effective_shift, "guidance": guidance_used,
+                 "load_seconds": round(load_seconds, 1),
+                 "vae_tiling": tile_vae, "runs": []}
+
+    for run in range(runs):
+        where = f"/clips/hunyuan/{tag}/run{run}"
+        reset_peak_vram()
+        timing_targets = [("transformer", pipe.transformer, "forward"),
+                          ("vae_decode", pipe.vae, "decode"),
+                          ("text_encode", pipe, "encode_prompt")]
+        with timed_calls(timing_targets) as timing:
+            result = pipe(
+                prompt=prompt,
+                height=height,
+                width=width,
+                num_frames=frames,
+                num_inference_steps=steps,
+                generator=torch.Generator("cuda").manual_seed(seed),
+                output_type="np",
+            )
+        timing.peak_vram_gb = peak_vram_gb()
+        video = result.frames[0]
+        save_frames(video, where)
+        if gif:
+            _write_gif(video, f"/clips/hunyuan/{tag}/run{run}.gif")
+        clips.commit()
+        entry = dict(timing.as_dict(), path=where,
+                     shape=list(getattr(video, "shape", ())))
+        out["runs"].append(entry)
+        print(f"\n[hyr] run {run}: {timing.summary()}", flush=True)
+        print(f"[hyr] frames at {where}", flush=True)
+
+    meta_path = f"/clips/hunyuan/{tag}/meta.json"
+    with open(meta_path, "w") as fh:
+        json.dump(out, fh, indent=2)
+    clips.commit()
+    print(f"\n[hyr] === SUMMARY ===\n{json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+def _write_gif(video, path: str, max_width: int = 640, fps: int = 16) -> None:
+    """A viewable preview beside the frames, so a render can be looked at."""
+    import numpy as np
+    from PIL import Image
+
+    arr = np.asarray(video)
+    if arr.dtype != np.uint8:
+        hi = float(arr.max())
+        arr = np.clip(arr * (255.0 if hi <= 1.0 else 1.0), 0, 255).astype(np.uint8)
+    images = [Image.fromarray(f) for f in arr]
+    if images[0].width > max_width:
+        scale = max_width / images[0].width
+        size = (max_width, int(images[0].height * scale))
+        images = [im.resize(size, Image.LANCZOS) for im in images]
+    images[0].save(path, save_all=True, append_images=images[1:],
+                   duration=int(1000 / fps), loop=0, optimize=True)

@@ -409,3 +409,158 @@ def inspect_wan_pipeline() -> None:
         print(f"\n--- {name} ---", flush=True)
         print(inspect.getsource(member) if member else "  NOT PRESENT",
               flush=True)
+
+render_image = (
+    modal.Image.from_registry("nvidia/cuda:12.8.1-devel-ubuntu22.04",
+                              add_python="3.12")
+    .apt_install("libgl1", "libglib2.0-0")
+    .pip_install(
+        "torch>=2.8",
+        "torchvision",
+        "diffusers>=0.41",
+        "transformers>=4.57",
+        "accelerate>=1.0",
+        "huggingface_hub>=0.26",
+        "safetensors>=0.4",
+        "sentencepiece>=0.2",
+        "protobuf>=4.25",
+        "ftfy",
+        "pillow>=10.3",
+        "opencv-python-headless",
+        "numpy",
+        extra_index_url="https://download.pytorch.org/whl/cu128",
+    )
+    .env({"HF_HOME": "/cache/hf",
+          "PYTHONPATH": "/root/pipelines:/root/inference",
+          "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
+    .add_local_dir("pipelines", "/root/pipelines", copy=True)
+    .add_local_dir("inference", "/root/inference", copy=True)
+)
+
+clips = modal.Volume.from_name("fastdiff-video-clips", create_if_missing=True)
+
+
+@app.function(image=render_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/clips": clips},
+              memory=128_000, timeout=7200)
+def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
+               prompt_index: int = 0, steps: int = 8, height: int = 480,
+               width: int = 832, frames: int = 25, seed: int = 20261019,
+               guidance: float | None = None, guidance_2: float | None = None,
+               runs: int = 1, gif: bool = True, tile_vae: bool = False,
+               fp32_vae: bool = True) -> dict:
+    """A bf16 reference render of both experts, timed separately.
+
+    The separate timing is the point. Phase 0 read `boundary_ratio` 0.875 off the
+    config and predicted that the high-noise expert covers only the first eighth
+    of the trajectory, so one 28.6 GB engine would do about 12% of the work and
+    the other 88%. Timing `transformer` and `transformer_2` as two buckets
+    measures that directly, and it decides the residency strategy: if the split
+    really is 12/88, an engine that cannot hold both experts can load the
+    high-noise one first, finish with it, and swap exactly once.
+
+    `fp32_vae` follows diffusers' guidance for Wan, whose VAE is documented as
+    wanting float32. It is a parameter rather than a constant because it changes
+    both the decode time and the memory, and a reference render should record
+    which it used rather than bury it.
+    """
+    import json
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from render_timing import peak_vram_gb, reset_peak_vram, save_frames, timed_calls
+    from video_score import SCORING_PROMPTS
+
+    from diffusers import AutoencoderKLWan, WanPipeline
+
+    prompt = SCORING_PROMPTS[prompt_index]
+    print(f"[wanr] {repo}\n[wanr] prompt {prompt_index}: {prompt}", flush=True)
+    print(f"[wanr] {width}x{height}, {frames} frames, {steps} steps, "
+          f"seed {seed}, runs {runs}", flush=True)
+
+    load_start = time.perf_counter()
+    kwargs = {"torch_dtype": torch.bfloat16}
+    if fp32_vae:
+        kwargs["vae"] = AutoencoderKLWan.from_pretrained(
+            repo, subfolder="vae", torch_dtype=torch.float32)
+    pipe = WanPipeline.from_pretrained(repo, **kwargs)
+    pipe.to("cuda")
+    load_seconds = time.perf_counter() - load_start
+    print(f"[wanr] loaded in {load_seconds:.0f}s", flush=True)
+
+    if tile_vae and hasattr(pipe.vae, "enable_tiling"):
+        pipe.vae.enable_tiling()
+
+    boundary = pipe.config.get("boundary_ratio")
+    print(f"[wanr] boundary_ratio {boundary}, vae fp32 {fp32_vae}, "
+          f"tiling {tile_vae}", flush=True)
+
+    out: dict = {"repo": repo, "prompt": prompt, "prompt_index": prompt_index,
+                 "height": height, "width": width, "frames": frames,
+                 "steps": steps, "seed": seed, "boundary_ratio": boundary,
+                 "fp32_vae": fp32_vae, "vae_tiling": tile_vae,
+                 "load_seconds": round(load_seconds, 1), "runs": []}
+
+    call_kwargs = {}
+    if guidance is not None:
+        call_kwargs["guidance_scale"] = guidance
+    if guidance_2 is not None:
+        call_kwargs["guidance_scale_2"] = guidance_2
+
+    for run in range(runs):
+        where = f"/clips/wan/{tag}/run{run}"
+        reset_peak_vram()
+        targets = [("transformer_high_noise", pipe.transformer, "forward"),
+                   ("transformer_low_noise", pipe.transformer_2, "forward"),
+                   ("vae_decode", pipe.vae, "decode"),
+                   ("text_encode", pipe, "encode_prompt")]
+        with timed_calls(targets) as timing:
+            result = pipe(prompt=prompt, height=height, width=width,
+                          num_frames=frames, num_inference_steps=steps,
+                          generator=torch.Generator("cuda").manual_seed(seed),
+                          output_type="np", **call_kwargs)
+        timing.peak_vram_gb = peak_vram_gb()
+        video = result.frames[0]
+        save_frames(video, where)
+        if gif:
+            _write_gif(video, f"/clips/wan/{tag}/run{run}.gif")
+        clips.commit()
+
+        high = timing.records.get("transformer_high_noise")
+        low = timing.records.get("transformer_low_noise")
+        if high and low and (high.seconds + low.seconds):
+            share = high.seconds / (high.seconds + low.seconds)
+            print(f"[wanr] expert split: high-noise {high.calls} calls "
+                  f"({100 * share:.1f}% of transformer time), low-noise "
+                  f"{low.calls} calls", flush=True)
+        out["runs"].append(dict(timing.as_dict(), path=where,
+                                shape=list(getattr(video, "shape", ()))))
+        print(f"\n[wanr] run {run}: {timing.summary()}", flush=True)
+
+    with open(f"/clips/wan/{tag}/meta.json", "w") as fh:
+        json.dump(out, fh, indent=2)
+    clips.commit()
+    print(f"\n[wanr] === SUMMARY ===\n{json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+def _write_gif(video, path: str, max_width: int = 640, fps: int = 16) -> None:
+    """A viewable preview beside the frames, so a render can be looked at."""
+    import numpy as np
+    from PIL import Image
+
+    arr = np.asarray(video)
+    if arr.dtype != np.uint8:
+        hi = float(arr.max())
+        arr = np.clip(arr * (255.0 if hi <= 1.0 else 1.0), 0, 255).astype(np.uint8)
+    images = [Image.fromarray(f) for f in arr]
+    if images[0].width > max_width:
+        scale = max_width / images[0].width
+        size = (max_width, int(images[0].height * scale))
+        images = [im.resize(size, Image.LANCZOS) for im in images]
+    images[0].save(path, save_all=True, append_images=images[1:],
+                   duration=int(1000 / fps), loop=0, optimize=True)
