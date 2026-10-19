@@ -19,7 +19,9 @@ export type ErrorCode =
   | "quota_exceeded"
   | "insufficient_credit"
   | "free_limit_reached"
+  | "parallel_limit_reached"
   | "upstream_error"
+  | "unavailable"
   | "internal_error";
 
 const STATUS: Record<ErrorCode, number> = {
@@ -33,7 +35,9 @@ const STATUS: Record<ErrorCode, number> = {
   // 402 Payment Required: the request is fine, the balance is not.
   insufficient_credit: 402,
   free_limit_reached: 429,
+  parallel_limit_reached: 429,
   upstream_error: 502,
+  unavailable: 503,
   internal_error: 500,
 };
 
@@ -117,3 +121,37 @@ export const freeLimitReached = (remaining: number, now = new Date()) => {
 
 export const upstreamError = (message: string) =>
   new ApiError("upstream_error", message);
+
+/** Seconds until the next UTC midnight, when daily limits reset. */
+function untilMidnight(now: Date): { reset: Date; seconds: number } {
+  const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  return { reset, seconds: Math.ceil((reset.getTime() - now.getTime()) / 1000) };
+}
+
+/** Today's clips on free credit are used (docs/video-launch-prompt.md, decision 20). */
+export const freeVideoLimitReached = (limit: number, now = new Date()) => {
+  const { reset, seconds } = untilMidnight(now);
+  return new ApiError(
+    "free_limit_reached",
+    `That's today's ${limit} clips on free credit. Add credit or choose a plan to keep going, or come back tomorrow.`,
+    { details: { limit, resetsAt: reset.toISOString() }, headers: { "Retry-After": String(seconds) } },
+  );
+};
+
+/** As many clips are rendering as the plan makes at once. */
+export const parallelLimitReached = (limit: number) =>
+  new ApiError(
+    "parallel_limit_reached",
+    `${limit === 1 ? "A clip is" : `${limit} clips are`} already rendering, which is as many as your plan makes at once. This one can start when one finishes.`,
+    { details: { limit } },
+  );
+
+/** Video is paused for the day by the spend breaker (decision 19); it resets at midnight UTC. */
+export const videoPaused = (now = new Date()) => {
+  const { reset, seconds } = untilMidnight(now);
+  return new ApiError("unavailable", "Video is paused for the rest of the day. Images are unaffected. It resumes at midnight UTC.", {
+    details: { resumesAt: reset.toISOString() },
+    headers: { "Retry-After": String(seconds) },
+  });
+};
+

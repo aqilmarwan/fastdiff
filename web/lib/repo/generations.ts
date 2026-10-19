@@ -232,7 +232,8 @@ export async function listGenerations(
   actor: Actor,
   params: ListParams,
 ): Promise<{ items: Generation[]; total: number }> {
-  const filters: SQL[] = [eq(generations.ownerId, actor.userId)];
+  // Images only: clips have their own list (lib/repo/videos.ts, /v1/videos).
+  const filters: SQL[] = [eq(generations.ownerId, actor.userId), eq(generations.kind, "image")];
   if (params.status) filters.push(eq(generations.status, params.status));
   if (params.variantId) filters.push(eq(generations.variantId, params.variantId));
   const where = and(...filters);
@@ -261,7 +262,7 @@ export async function listGenerations(
  * ended cannot be settled again, and the refund's idempotency key
  * ("refund:<id>") makes a second refund impossible even if it could.
  */
-async function settleWithRefund(
+export async function settleWithRefund(
   where: SQL,
   status: "failed" | "canceled",
   error: string | null,
@@ -298,7 +299,7 @@ export async function cancelGeneration(
   id: string,
 ): Promise<Generation | null> {
   const settled = await settleWithRefund(
-    sql`id = ${id} AND owner_id = ${actor.userId}`,
+    sql`id = ${id} AND owner_id = ${actor.userId} AND kind = 'image'`,
     "canceled",
     null,
     "Refund: generation canceled",
@@ -354,14 +355,16 @@ export async function countSince(actor: Actor, since: Date): Promise<number> {
 }
 
 /**
- * Fail jobs left in flight past `staleBefore`.
+ * Fail image jobs left in flight past `staleBefore`.
  *
  * Cron-only, hence unscoped. A serverless function that dies mid-dispatch would
  * otherwise leave a row queued forever, which reads to the user as a hung job.
+ * Images only: a clip legitimately runs for minutes, and is settled by its own
+ * deadline (lib/video/reconcile.ts).
  */
 export async function reconcileStranded(staleBefore: Date): Promise<number> {
   const settled = await settleWithRefund(
-    sql`created_at < ${staleBefore.toISOString()}`,
+    sql`kind = 'image' AND created_at < ${staleBefore.toISOString()}`,
     "failed",
     "Generation did not complete in time and was reconciled.",
     "Refund: generation timed out",

@@ -20,6 +20,7 @@
 
 import { log } from "@/lib/api/logger";
 import { reconcileStranded } from "@/lib/repo/generations";
+import { reconcileVideos } from "@/lib/video/reconcile";
 
 /** Comfortably beyond the 120s inference timeout plus dispatch overhead. */
 const STALE_AFTER_MS = 5 * 60_000;
@@ -35,6 +36,8 @@ export async function GET(request: Request): Promise<Response> {
 
   const failed = await reconcileStranded(new Date(Date.now() - STALE_AFTER_MS));
   if (failed > 0) log.warn("reconciled stranded generations", { failed });
+  // Clips run for minutes and are settled by their own deadlines.
+  const clips = await reconcileVideos();
 
-  return Response.json({ reconciled: failed });
+  return Response.json({ reconciled: failed, clips });
 }

@@ -236,8 +236,9 @@ describe("colour utilities name a real token", () => {
   // Exempt: the brand lab, which carries its own palettes, and email templates,
   // which are inline CSS for mail clients -- no Tailwind, no custom properties,
   // so `text-decoration:none` there is CSS, not a utility.
+  const EMAIL_TEMPLATES = new Set(["lib/auth/email.ts", "lib/video/notify.ts"]);
   const files = SOURCES.filter(
-    (file) => !file.includes("%5Fbrand") && !file.startsWith("lib/brand-lab") && file !== "lib/auth/email.ts",
+    (file) => !file.includes("%5Fbrand") && !file.startsWith("lib/brand-lab") && !EMAIL_TEMPLATES.has(file),
   );
 
   it.each(files)("%s uses only declared colours", (file) => {

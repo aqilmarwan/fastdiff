@@ -15,6 +15,8 @@ import { z } from "zod";
 
 import { ASPECT_IDS } from "@/lib/aspects";
 import { MODE_IDS } from "@/lib/pricing/config";
+import { VIDEO_FORMAT_IDS, VIDEO_MODE_IDS } from "@/lib/pricing/video";
+import { PRESET_IDS } from "@/lib/video/presets";
 
 export const GENERATION_STATUSES = [
   "queued",
@@ -61,6 +63,46 @@ export const studioGenerationBody = z.object({
   n: z.int().min(1).max(8).default(4),
   aspect: z.enum(ASPECT_IDS).default("1:1"),
 });
+
+/** The part of a start image to use, as fractions of its width and height. */
+export const cropBox = z
+  .object({
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    width: z.number().gt(0).max(1),
+    height: z.number().gt(0).max(1),
+  })
+  .refine((box) => box.x + box.width <= 1.000001 && box.y + box.height <= 1.000001, {
+    message: "The crop must lie inside the image.",
+  })
+  .meta({ id: "CropBox", description: "Fractions of the start image's width and height." });
+
+/** A clip: from a prompt, or from a start image and a prompt describing the motion (docs/video-launch-prompt.md, 7.3). */
+export const createVideoBody = z
+  .object({
+    prompt: z.string().trim().min(1).max(2000).meta({
+      description: "What to make, or with a start image, how it should move.",
+      example: "A slow push-in on a lone lighthouse at blue hour, its beam sweeping the dark sky, one continuous shot.",
+    }),
+    mode: z.enum(VIDEO_MODE_IDS).default("cinema").meta({ description: "quick (Wan 2.2 TI2V-5B) or cinema (Wan 2.2 A14B)." }),
+    format: z.enum(VIDEO_FORMAT_IDS).default("16:9"),
+    preset: z.enum(PRESET_IDS).nullable().default(null).meta({ description: "A camera move to start the prompt with. See GET /v1/videos/presets." }),
+    seed: z.int().min(0).max(2_147_483_647).default(0).meta({ description: "0 picks one, recorded on the job." }),
+    image: z
+      .union([z.object({ generationId: z.string().min(1) }), z.object({ uploadId: z.string().min(1) })])
+      .optional()
+      .meta({ description: "Start from a finished image of yours, or an approved upload." }),
+    crop: cropBox.optional(),
+  })
+  .meta({ id: "CreateVideoBody" });
+
+export const listVideosQuery = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    offset: z.coerce.number().int().min(0).default(0),
+    status: z.enum(GENERATION_STATUSES).optional(),
+  })
+  .meta({ id: "ListVideosQuery" });
 
 export const listGenerationsQuery = z
   .object({

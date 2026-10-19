@@ -55,6 +55,8 @@ export type VideoMode = {
   wakeSeconds: number;
   /** About how long a warm clip takes, end to end, in seconds. */
   renderSeconds: number;
+  /** The GPU it runs on and what an hour of it costs: what the daily spend breaker meters. */
+  gpu: { name: string; usdPerHour: number };
   /**
    * True until the engine gate measures the engine: the price is a target and
    * the timings estimates. Cleared, with the measurement cited, when it lands.
@@ -85,6 +87,9 @@ export const VIDEO_MODES: VideoMode[] = [
     priceMicros: 20_000,
     wakeSeconds: 90,
     renderSeconds: 20,
+    // Not yet chosen; metered as an H200 until the engine gate says otherwise, so the
+    // breaker errs toward stopping early.
+    gpu: { name: "H200", usdPerHour: 4 },
     provisional: true,
   },
   {
@@ -113,6 +118,7 @@ export const VIDEO_MODES: VideoMode[] = [
     // To be measured end to end from spawn at the engine gate.
     wakeSeconds: 140,
     renderSeconds: 62,
+    gpu: { name: "H200", usdPerHour: 4 },
     provisional: true,
   },
 ];
@@ -141,3 +147,17 @@ export function videoSaving(mode: VideoMode, task: VideoTask, now: Date = new Da
   const usd = reference.usd - ours;
   return { usd, fraction: usd / reference.usd, reference };
 }
+
+/**
+ * How long a job may stay in flight before it is asked after and settled: a
+ * cold start and a render, each with generous room, and five minutes on top.
+ */
+export function deadlineSeconds(mode: VideoMode): number {
+  return mode.wakeSeconds * 2 + mode.renderSeconds * 3 + 300;
+}
+
+/** What a clip that held the GPU this long cost us, in USD. */
+export function gpuCostUsd(mode: VideoMode, gpuSeconds: number): number {
+  return (gpuSeconds * mode.gpu.usdPerHour) / 3600;
+}
+
