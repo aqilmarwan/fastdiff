@@ -177,4 +177,78 @@ falsify the method outright and is the finding that would matter most.
 
 ## Results
 
-Nothing built yet.
+### The spec gate, run on CPU before any export: four blocking findings
+
+`verify_export_spec` materialises each transformer on the meta device from its
+own config, reads `forward`'s real signature, and checks every field of the
+`VideoSpec` that the live model can confirm. It downloads no weights and uses no
+GPU. On its first run against Hunyuan it blocked, with four findings - **all four
+of which would have produced a wrong engine rather than an error:**
+
+| the spec said | the checkpoint says | what it would have cost |
+|---|---|---|
+| `forward` takes `guidance` | it does not; CFG is two forwards | `TypeError` at trace, the cheap one |
+| `encoder_attention_mask` omitted | it is a **required** argument | trace with a default, not what serving sends |
+| `patch_size` `(1,2,2)` | `patch_size` 1, `patch_size_t` 1 | wrong latent shape in `dims.json` |
+| 32 input channels | **65** | an engine that binds the wrong input and renders |
+
+The third and fourth are the interesting pair, because **they cancel in the token
+count.** The draft spec gave Hunyuan an 8x VAE with a 2x2 patch where it really
+has a 16x VAE with no patching; `8 x 2 == 16 x 1`, so the token count came out at
+exactly the 111,600 that Phase 2 measured on an H200 and every test passed - while
+the latent shape was `[1,32,31,90,160]` against the real `[1,65,31,45,80]`. A
+token count is not a geometry check, and `test_latent_geometry_not_just_the_token_count`
+now pins the geometry directly.
+
+Every one of these facts was already correct in
+`docs/hunyuan15-architecture.md`, read in Phase 0. They were wrong in the spec
+because the spec was written from analogy with FLUX rather than from the document
+that recorded them. **The lesson is not "read the config" - that was done. It is
+that a constant copied out of a document needs a check that it was copied right.**
+That check is now a function and costs nothing.
+
+### After the fixes: both models agree on every checkable field
+
+| | HunyuanVideo 1.5 720p T2V | Wan 2.2 A14B |
+|---|---|---|
+| transformer params | 8,326,608,160 | 14,288,491,584 per expert |
+| binds | `[1, 65, 31, 45, 80]` | `[1, 16, 21, 90, 160]` |
+| tokens | 111,600 | 75,600 |
+| `forward` requires | hidden_states, timestep, encoder_hidden_states, **encoder_attention_mask** | hidden_states, timestep, encoder_hidden_states |
+| second text stream | ByT5 glyph encoder, 1472 wide | none |
+| two experts, one graph | n/a | **configs and module lists identical** |
+
+**Section 8.2's plan is confirmed, not assumed.** The two Wan expert configs are
+byte-equal and their module lists are identical, so one export serves both plans.
+That was previously "the configs look identical"; it is now checked.
+
+### The keep-lists, priced on the live model
+
+Phase 0 computed these on a meta-device model. The build path now computes them
+too, through the same `model_probe` code, and they agree exactly:
+
+| build | keep-list holds | quantised | plan-ratio floor | Phase 0 said | guard |
+|---|---|---|---|---|---|
+| Hunyuan conservative | **33.14%** | 66.82% | **0.666** | 33.1%, 0.666 | **fires** |
+| Hunyuan aggressive | 0.50% | 99.46% | 0.503 | 0.3%, 0.502 | silent |
+| Wan, both experts | **1.63%** | 98.34% | **0.508** | 1.6%, 0.508 | silent |
+
+The aggressive number moved from 0.30% to 0.50% because the keep-list was
+changed, and the change is worth recording: the original aggressive list released
+the per-block modulators **and** the timestep embedder at the same time. That
+confounds the experiment with FLUX.1's known failure mode, so a bad result would
+have answered neither question. The two lists now differ in exactly one thing -
+whether `norm1.linear` and `norm1_context.linear` are quantised - and keeping the
+timestep embedder safe in both costs **0.2% of the weight**, which is the price of
+a clean comparison and is not worth arguing about.
+
+Wan gets **one** build. Its aggressive variant holds back 0.0%, because its only
+quantisable modulation module is the shared `time_proj`; a keep-list matching
+nothing is the documented failure that renders noise, and
+`disable_fp8_on_fragile_layers` raises on it by design. There is no second
+experiment to run there.
+
+### Still to build
+
+bf16 exports, then the three FP8 builds. Nothing has been exported yet and no
+GPU has been used in Phase 4 so far.

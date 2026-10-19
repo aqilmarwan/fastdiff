@@ -1219,3 +1219,64 @@ def _enable_first_block_cache(transformer, threshold: float,
     state["hook_installed"] = handle is not None
     print(f"[cache] first-block cache on, threshold {threshold}", flush=True)
     return state
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache}, memory=32_000, timeout=1800)
+def verify_export_spec(variant: str = PRIMARY, height: int = 720,
+                       width: int = 1280, frames: int = 121) -> dict:
+    """Check the Phase 4 VideoSpec against the real checkpoint. CPU, no weights.
+
+    The gate before any export. Two of the more expensive mistakes on this
+    project were diffusers internals that were guessed rather than read, and both
+    produced a plausible result rather than an error, so every field of the spec
+    that the live model can confirm is confirmed here - on a meta-device model,
+    which costs nothing and downloads no weights.
+
+    It also prices both keep-lists against the live module list and compares the
+    result with the Phase 0 prediction made on the same model. Those should agree
+    exactly, because it is the same code; if they do not, that is a finding and
+    the export waits.
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import materialise_from_config, read_config
+    from video_engines import (HUNYUAN_15_720P, attention_cost_ratio,
+                               check_spec_against_model, latent_shape,
+                               spec_vs_config)
+
+    repo = T2V_VARIANTS[variant]
+    spec = HUNYUAN_15_720P
+    cfg = read_config(repo, "transformer/config.json")
+    model = materialise_from_config(cfg)
+
+    report = check_spec_against_model(spec, model, keep_scenarios=None)
+    report["repo"] = repo
+    report["shape"] = latent_shape(spec, height, width, frames)
+    report["frames_axis_span"] = round(
+        attention_cost_ratio(spec, height, width, frames, 1), 1)
+
+    report["declared_vs_config"] = spec_vs_config(spec, cfg)
+    report["config_keys"] = sorted(cfg)
+
+    print(f"\n[spec] === {spec.name} vs {repo} ===\n"
+          f"{json.dumps(report, indent=2, default=str)[:7000]}", flush=True)
+
+    bad = []
+    if report["unknown_inputs"]:
+        bad.append(f"forward does not accept {report['unknown_inputs']}")
+    if report["missing_required_inputs"]:
+        bad.append(f"forward requires {report['missing_required_inputs']}")
+    if report["unmatched_keep_patterns"]:
+        bad.append(f"keep-list patterns matching nothing: "
+                   f"{report['unmatched_keep_patterns']}")
+    for name, cmp in report["declared_vs_config"].items():
+        if not cmp["agrees"]:
+            bad.append(f"{name}: spec {cmp['spec']} vs config {cmp['config']}")
+    report["blocking"] = bad
+    print("\n[spec] " + ("BLOCKING: " + "; ".join(bad) if bad
+                         else "spec agrees with the checkpoint on every "
+                              "checkable field"), flush=True)
+    return report

@@ -50,6 +50,50 @@ def test_specs_reproduce_the_measured_token_counts():
               f"frames -> {shape['tokens']:,} tokens, as measured")
 
 
+def test_latent_geometry_not_just_the_token_count():
+    """The token count alone cannot catch a wrong latent geometry, and did not.
+
+    The first draft of these specs gave Hunyuan an 8x VAE with a 2x2 patch
+    instead of its real 16x VAE with no patch. 8*2 == 16*1, so the token count
+    came out at exactly the measured 111,600 and every test passed - while every
+    shape in dims.json was wrong, and an engine built from it would have bound a
+    [1,32,31,90,160] input to a model expecting [1,65,31,45,80]. So the geometry
+    is pinned here directly, from the Phase 0 config reads.
+    """
+    h, w, f = ENVELOPE["hunyuan"]
+    shape = latent_shape(HUNYUAN_15_720P, h, w, f)
+    assert shape["latent"] == [1, 65, 31, 45, 80], \
+        f"FAIL: Hunyuan binds {shape['latent']}, config says [1, 65, 31, 45, 80]"
+    # 65 is not the VAE's 32: the pipeline concatenates cond latents and a mask.
+    assert shape["vae_latent"] == [1, 32, 31, 45, 80]
+    assert HUNYUAN_15_720P.latent_channels == 65 \
+        and HUNYUAN_15_720P.vae_latent_channels == 32, \
+        "FAIL: an engine built for the VAE's 32 channels renders, wrongly"
+
+    shape = latent_shape(WAN22_A14B, *ENVELOPE["wan"][:2], ENVELOPE["wan"][2])
+    assert shape["latent"] == [1, 16, 21, 90, 160], \
+        f"FAIL: Wan binds {shape['latent']}"
+    print("[vid]   OK Hunyuan binds [1,65,31,45,80] (16x VAE, no patch) and "
+          "Wan [1,16,21,90,160] (8x VAE, 2x2 patch)")
+
+
+def test_neutralised_inputs_are_required_and_deliberately_unbound():
+    """encoder_attention_mask is a *required* argument the engine does not bind.
+
+    That is unusual enough to be stated rather than discovered. It is sound only
+    because the text is trimmed to its real length, which makes the mask
+    all-ones and therefore equivalent to no mask - the structural form of the
+    2.00x Phase 3 measured.
+    """
+    assert "encoder_attention_mask" in HUNYUAN_15_720P.neutralised_inputs
+    bound = set(HUNYUAN_15_720P.transformer_inputs)
+    assert not bound & set(HUNYUAN_15_720P.neutralised_inputs), \
+        "FAIL: an input cannot be both bound and neutralised"
+    # Wan has no mask to neutralise: its text is in cross-attention.
+    assert WAN22_A14B.neutralised_inputs == ()
+    print("[vid]   OK the masks are required by forward and unbound by the graph")
+
+
 def test_hunyuan_joint_sequence_matches_the_mask_phase_2_found():
     """The 12.45 GB mask was [1,1,113585,113585]: 111,600 latents + 1,985 text."""
     h, w, f = ENVELOPE["hunyuan"]
@@ -125,6 +169,8 @@ def test_only_wan_is_moe():
 
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
+    test_latent_geometry_not_just_the_token_count()
+    test_neutralised_inputs_are_required_and_deliberately_unbound()
     test_hunyuan_joint_sequence_matches_the_mask_phase_2_found()
     test_frames_axis_is_quadratic_and_text_axis_is_not()
     test_frame_count_off_the_lattice_raises_with_the_nearest_valid_ones()

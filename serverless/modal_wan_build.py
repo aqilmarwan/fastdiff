@@ -564,3 +564,83 @@ def _write_gif(video, path: str, max_width: int = 640, fps: int = 16) -> None:
         images = [im.resize(size, Image.LANCZOS) for im in images]
     images[0].save(path, save_all=True, append_images=images[1:],
                    duration=int(1000 / fps), loop=0, optimize=True)
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache}, memory=32_000, timeout=1800)
+def verify_export_spec(repo: str = WAN_CANDIDATES[0], height: int = 720,
+                       width: int = 1280, frames: int = 81) -> dict:
+    """Check the Phase 4 VideoSpec against both experts. CPU, no weights.
+
+    The Wan half of the gate, and it checks one thing the Hunyuan half cannot:
+    that the two experts are *the same graph*. Section 8.2's plan is to export
+    once and build twice with different weights, which is only sound if the two
+    configs and both module lists agree exactly. That is asserted here rather
+    than assumed from "the configs look identical".
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import materialise_from_config, read_config
+    from video_engines import (WAN22_A14B, attention_cost_ratio,
+                               check_spec_against_model, latent_shape,
+                               spec_vs_config)
+
+    spec = WAN22_A14B
+    per_expert: dict = {}
+    configs: dict = {}
+    module_lists: dict = {}
+    for expert, sub in zip(spec.experts, ("transformer", "transformer_2")):
+        cfg = read_config(repo, f"{sub}/config.json")
+        model = materialise_from_config(cfg)
+        configs[expert] = {k: v for k, v in cfg.items() if not k.startswith("_")}
+        module_lists[expert] = [n for n, _ in model.named_modules()]
+        per_expert[expert] = check_spec_against_model(
+            spec, model, keep_scenarios=None)
+        per_expert[expert]["subfolder"] = sub
+
+    high, low = spec.experts
+    report = {
+        "spec": spec.name,
+        "repo": repo,
+        "per_expert": per_expert,
+        # One graph, two plans - the claim section 8.2 rests on.
+        "configs_identical": configs[high] == configs[low],
+        "module_lists_identical": module_lists[high] == module_lists[low],
+        "shape": latent_shape(spec, height, width, frames),
+        "frames_axis_span": round(
+            attention_cost_ratio(spec, height, width, frames, 1), 1),
+    }
+
+    cfg = configs[high]
+    report["declared_vs_config"] = spec_vs_config(spec, cfg)
+    report["config_keys"] = sorted(cfg)
+
+    print(f"\n[spec] === {spec.name} vs {repo} ===\n"
+          f"{json.dumps(report, indent=2, default=str)[:9000]}", flush=True)
+
+    bad = []
+    if not report["configs_identical"]:
+        differing = sorted(k for k in set(configs[high]) | set(configs[low])
+                           if configs[high].get(k) != configs[low].get(k))
+        bad.append(f"the two expert configs differ on {differing}, so one graph "
+                   f"cannot serve both plans")
+    if not report["module_lists_identical"]:
+        bad.append("the two experts have different module lists")
+    for expert, rep in per_expert.items():
+        if rep["unknown_inputs"]:
+            bad.append(f"{expert}: forward does not accept {rep['unknown_inputs']}")
+        if rep["missing_required_inputs"]:
+            bad.append(f"{expert}: forward requires {rep['missing_required_inputs']}")
+        if rep["unmatched_keep_patterns"]:
+            bad.append(f"{expert}: keep-list patterns matching nothing: "
+                       f"{rep['unmatched_keep_patterns']}")
+    for name, cmp in report["declared_vs_config"].items():
+        if not cmp["agrees"]:
+            bad.append(f"{name}: spec {cmp['spec']} vs config {cmp['config']}")
+    report["blocking"] = bad
+    print("\n[spec] " + ("BLOCKING: " + "; ".join(bad) if bad
+                         else "spec agrees with both experts on every checkable "
+                              "field, and the two graphs are identical"), flush=True)
+    return report

@@ -42,7 +42,13 @@ class VideoSpec:
     """
 
     name: str
+    # The *transformer's* input channel count, which is not always the VAE's
+    # latent channel count and is the one an engine binds. Hunyuan 1.5 takes 65
+    # where the VAE emits 32, because the pipeline concatenates two more blocks
+    # along the channel axis. An engine built for 32 would be wrong in a way that
+    # renders.
     latent_channels: int
+    vae_latent_channels: int
     vae_spatial_downsample: int
     vae_temporal_downsample: int
     patch_size: tuple[int, int, int]        # (time, height, width)
@@ -58,8 +64,29 @@ class VideoSpec:
     # and that is what removes the need for an attention mask in the graph.
     text_len_max: int = 0
     text_len_padded: int = 0                # what the shipped pipeline pads to
-    keep_exact: tuple[str, ...] = ()
-    keep_contains: tuple[str, ...] = ()
+    # Arguments `forward` requires but the exported graph does not bind, because
+    # they are constant once the text is trimmed. `encoder_attention_mask` is the
+    # case this field exists for: it is a required argument, and at the trimmed
+    # length every text position is real, so the mask is all-ones and equivalent
+    # to no mask at all. Neutralising it at trace time is what turns Phase 3's
+    # 2.00x from a monkeypatch on diffusers' attention dispatcher into a property
+    # of the graph. Listed rather than silently dropped, because a *required*
+    # argument that vanishes from an engine is exactly the kind of thing that
+    # should be written down.
+    neutralised_inputs: tuple[str, ...] = ()
+    # A second conditioning stream, where one exists. Hunyuan 1.5 carries a ByT5
+    # glyph encoder beside Qwen2.5-VL, which is what lets it render legible text,
+    # and it has its own width and its own mask.
+    text_2_dim: int = 0
+    text_2_len: int = 0
+    # One entry per FP8 build of this model: label -> {"exact", "contains"}.
+    # A dict rather than a single pair because on Hunyuan the keep-list is not a
+    # detail to inherit, it is the decision - its modulation is 32.85% of its
+    # weight - and section 8.4 therefore calls for two builds of the same model.
+    # Every pattern here has been confirmed to match at least one module on the
+    # live checkpoint by verify_export_spec; a pattern that matches nothing is
+    # the documented silent failure that builds a valid engine and renders noise.
+    keep_lists: dict = field(default_factory=dict)
     # Wan runs two experts over disjoint halves of the trajectory. The graph is
     # shared; only the weights differ. Named here so the catalog can express
     # "two plans, one logical variant" rather than encoding it in a plan name.
@@ -109,7 +136,9 @@ def latent_shape(spec: VideoSpec, height: int, width: int, frames: int) -> dict:
     tokens = (latent_f // pt) * (latent_h // ph) * (latent_w // pw)
     return {
         "frames": frames, "height": height, "width": width,
+        # What the engine binds, not what the VAE emits.
         "latent": [1, spec.latent_channels, latent_f, latent_h, latent_w],
+        "vae_latent": [1, spec.vae_latent_channels, latent_f, latent_h, latent_w],
         "latent_frames": latent_f,
         "latent_height": latent_h,
         "latent_width": latent_w,
@@ -180,23 +209,51 @@ def write_dims(spec: VideoSpec, onnx_dir: Path, height: int, width: int,
 # diffusers' attention dispatcher and becomes a property of the graph.
 HUNYUAN_15_720P = VideoSpec(
     name="hunyuanvideo15-720p-t2v",
-    latent_channels=32,
-    vae_spatial_downsample=8,
+    # 65 = 32 latents + 32 cond_latents_concat + 1 mask_concat. On the T2V path
+    # the last two are structurally zero - prepare_cond_latents_and_mask says so
+    # in its own docstring - so 33 of 65 input channels carry nothing. The engine
+    # binds all 65 regardless, and that is a binding fact rather than a choice.
+    latent_channels=65,
+    vae_latent_channels=32,
+    # The VAE does all the compression here: 16x spatial inside the VAE and
+    # `patch_size: 1` in the transformer, which is the mirror image of Wan's 8x
+    # plus a 2x2 patch. The two reach the same token count by opposite routes,
+    # and getting this pair wrong cancels out in the token count while making
+    # every shape in dims.json wrong.
+    vae_spatial_downsample=16,
     vae_temporal_downsample=4,
-    patch_size=(1, 2, 2),
-    text_dim=3584,                 # Qwen2.5-VL hidden size
+    patch_size=(1, 1, 1),
+    text_dim=3584,                 # Qwen2.5-VL
     text_len=256,                  # profile opt point, a prompt-length decision
     text_len_max=512,
     text_len_padded=1985,          # measured in Phase 2; 19 real, 1,966 padding
-    transformer_inputs=("hidden_states", "encoder_hidden_states", "timestep",
-                        "guidance"),
+    text_2_dim=1472,               # ByT5 glyph encoder, the legible-text stream
+    text_2_len=256,
+    transformer_inputs=("hidden_states", "timestep", "encoder_hidden_states",
+                        "encoder_hidden_states_2"),
+    neutralised_inputs=("encoder_attention_mask", "encoder_attention_mask_2"),
     notes={
-        "trim": "exported with a dynamic text axis and no attention mask, which "
-                "is what makes Phase 3's 2.00x structural rather than a patch on "
-                "diffusers' attention dispatcher",
-        "verify": "transformer_inputs must be checked against the live forward "
-                  "signature before the export - a diffusers internal has been "
-                  "guessed wrong twice on this project",
+        "trim": "exported with a dynamic text axis and all-ones masks folded "
+                "away, which is what makes Phase 3's 2.00x a property of the "
+                "graph rather than a patch on diffusers' dispatcher",
+        "unused_optional": "timestep_r (use_meanflow is false), image_embeds (I2V)",
+        "zero_channels": "33 of 65 input channels are structurally zero on T2V",
+    },
+    # Two builds, and they differ in exactly one thing: whether the per-block
+    # modulators are quantised. The shared part - entry and exit projections, the
+    # final AdaLN, the timestep embedder - is held back in both, because
+    # releasing it as well would confound the experiment with FLUX.1's known
+    # failure mode and the result would answer neither question.
+    keep_lists={
+        "conservative": {
+            "exact": ("x_embedder", "context_embedder", "proj_out"),
+            "contains": ("norm1.linear", "norm1_context.linear",
+                         "norm_out.linear", "time_text_embed", "time_proj"),
+        },
+        "aggressive": {
+            "exact": ("x_embedder", "context_embedder", "proj_out"),
+            "contains": ("norm_out.linear", "time_text_embed", "time_proj"),
+        },
     },
 )
 
@@ -207,6 +264,7 @@ HUNYUAN_15_720P = VideoSpec(
 WAN22_A14B = VideoSpec(
     name="wan22-a14b-t2v",
     latent_channels=16,
+    vae_latent_channels=16,        # the transformer binds what the VAE emits
     vae_spatial_downsample=8,
     vae_temporal_downsample=4,
     patch_size=(1, 2, 2),
@@ -218,4 +276,158 @@ WAN22_A14B = VideoSpec(
     experts=("high_noise", "low_noise"),
     notes={"boundary_ratio": 0.875,
            "split": "13 of 40 steps high-noise, measured, integer timesteps"},
+    # One build, not two. Wan's per-block modulation is a bare nn.Parameter that
+    # ModelOpt cannot quantise whatever a keep-list says, so there is no
+    # aggressive variant to try: the only Linear in the modulation path is the
+    # shared time_proj, and holding it back costs 1.63% of the weight. Verified
+    # against both experts, whose module lists are identical.
+    keep_lists={
+        "conservative": {
+            "exact": ("proj_out", "patch_embedding"),
+            "contains": ("time_proj", "condition_embedder"),
+        },
+    },
 )
+
+
+def check_spec_against_model(spec: VideoSpec, model,
+                             keep_scenarios: dict | None = None) -> dict:
+    """Confirm a VideoSpec describes the model it claims to, before the export.
+
+    This exists because of a specific, repeated failure on this project: a
+    diffusers internal that was guessed instead of read. The module path
+    `transformer_hunyuan_video1_5` (real: `transformer_hunyuan_video15`) and a
+    boundary comparison in sigma space rather than integer-timestep space both
+    cost an hour of H200 time, and neither raised - they produced a plausible
+    result. So every field of the spec that can be checked against the live model
+    is checked here, on a meta-device model, for free.
+
+    Returns a report; the caller decides what is fatal. Nothing is logged as a
+    pass that was not actually tested.
+    """
+    import inspect
+
+    sig = inspect.signature(type(model).forward)
+    accepted = [p for p in sig.parameters if p != "self"]
+    required = [p for p, v in sig.parameters.items()
+                if p != "self" and v.default is inspect.Parameter.empty]
+
+    declared = tuple(spec.transformer_inputs) + tuple(spec.neutralised_inputs)
+    unknown = [n for n in declared if n not in accepted]
+    # A required argument is satisfied either by being bound as an engine input
+    # or by being neutralised at trace time. Anything else is fatal: the trace
+    # would raise, or worse, trace with a default that is not what serving sends.
+    missing_required = [n for n in required if n not in declared]
+    omitted = [n for n in accepted if n not in declared]
+
+    module_names = [n for n, _ in model.named_modules()]
+    unmatched: dict = {}
+    for label, keep in (spec.keep_lists or {}).items():
+        miss_exact = [k for k in keep.get("exact", ()) if k not in module_names]
+        miss_contains = [k for k in keep.get("contains", ())
+                         if not any(k in n for n in module_names)]
+        if miss_exact or miss_contains:
+            unmatched[label] = {"exact": miss_exact, "contains": miss_contains}
+
+    report = {
+        "spec": spec.name,
+        "model_class": type(model).__name__,
+        "forward_accepts": accepted,
+        "forward_requires": required,
+        # A name in the spec that forward does not accept is fatal: the export
+        # would trace with the wrong argument order or raise a TypeError.
+        "unknown_inputs": unknown,
+        # A required argument the spec omits is fatal for the same reason.
+        "missing_required_inputs": missing_required,
+        # Omitted optional arguments are a decision, not an error - dropping
+        # `attention_mask` is the entire point of the trimmed graph - so they are
+        # reported for reading rather than flagged.
+        "omitted_optional_inputs": omitted,
+        "neutralised_inputs": list(spec.neutralised_inputs),
+        # Fatal. A keep-list pattern that matches nothing on this checkpoint is
+        # the failure that cost FLUX.2 a whole bring-up: four of FLUX.1's seven
+        # patterns matched nothing, which looked like success at build time.
+        "unmatched_keep_patterns": unmatched,
+        "ok": not (unknown or missing_required or unmatched),
+    }
+
+    keep_scenarios = keep_scenarios or spec.keep_lists
+    if keep_scenarios:
+        from model_probe import (keep_list_warning, param_rows,
+                                 predicted_plan_ratio, quantised_param_share)
+
+        rows = param_rows(model)
+        priced = {}
+        for label, keep in keep_scenarios.items():
+            exact = tuple(keep.get("exact", ()))
+            contains = tuple(keep.get("contains", ()))
+            sub = quantised_param_share(rows, exact=exact, contains=contains)
+            priced[label] = {
+                "kept_by_keeplist_share": round(sub["kept_by_keeplist_share"], 4),
+                "quantised_share": round(sub["quantised_share"], 4),
+                "plan_ratio_floor": round(
+                    predicted_plan_ratio(sub["quantised_share"]), 3),
+                "warning": keep_list_warning(sub),
+                "unmatched_exact": [k for k in exact if k not in module_names],
+                "unmatched_contains": [k for k in contains
+                                       if not any(k in n for n in module_names)],
+            }
+        report["keep_scenarios"] = priced
+        report["total_params"] = rows and sum(r[2] for r in rows)
+    return report
+
+
+# The config field names each architecture actually uses, read in Phase 0 and
+# recorded in the architecture docs. A lookup rather than a chain of `or`s,
+# because an `or` chain silently takes the first key that happens to exist and
+# that is how the first draft of these specs ended up with the VAE's channel
+# count instead of the transformer's.
+CONFIG_FIELDS = {
+    "hunyuanvideo15-720p-t2v": {
+        "latent_channels": "in_channels",
+        "text_dim": "text_embed_dim",
+        "text_2_dim": "text_embed_2_dim",
+        "patch_spatial": "patch_size",
+        "patch_temporal": "patch_size_t",
+    },
+    "wan22-a14b-t2v": {
+        "latent_channels": "in_channels",
+        "text_dim": "text_dim",
+        "patch_spatial": None,          # Wan declares patch_size as a 3-tuple
+        "patch_temporal": None,
+    },
+}
+
+
+def spec_vs_config(spec: VideoSpec, cfg: dict) -> dict:
+    """Compare the spec's declared constants against the checkpoint's own config.
+
+    Every field in a VideoSpec is a value someone read out of a config file, and
+    the point of writing them down is that they stop being re-read - which means
+    they can drift, or be wrong from the start. They were: the first draft had
+    Hunyuan's VAE at 8x with a 2x2 patch rather than 16x with no patch, which
+    gives the same token count and a completely wrong latent shape.
+    """
+    fields = CONFIG_FIELDS.get(spec.name, {})
+    out: dict = {}
+
+    def compare(name, declared, actual):
+        out[name] = {"spec": declared, "config": actual,
+                     "agrees": declared == actual}
+
+    compare("latent_channels", spec.latent_channels,
+            cfg.get(fields.get("latent_channels", "in_channels")))
+    compare("text_dim", spec.text_dim, cfg.get(fields.get("text_dim", "text_dim")))
+    if spec.text_2_dim:
+        compare("text_2_dim", spec.text_2_dim,
+                cfg.get(fields.get("text_2_dim", "")))
+
+    spatial_key, temporal_key = fields.get("patch_spatial"), fields.get("patch_temporal")
+    if spatial_key:
+        # A scalar spatial patch applied to both axes, plus a separate temporal one.
+        actual = (cfg.get(temporal_key), cfg.get(spatial_key), cfg.get(spatial_key))
+    else:
+        patch = cfg.get("patch_size")
+        actual = tuple(patch) if isinstance(patch, (list, tuple)) else patch
+    compare("patch_size", spec.patch_size, actual)
+    return out
