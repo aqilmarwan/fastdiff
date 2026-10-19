@@ -421,7 +421,8 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
                    width: int = 832, frames: int = 25, seed: int = 20261019,
                    shift: float | None = None, guidance: float | None = None,
                    runs: int = 1, gif: bool = True,
-                   tile_vae: bool = False) -> dict:
+                   tile_vae: bool = False,
+                   drop_trivial_mask: bool = False) -> dict:
     """A bf16 reference render, timed, with the frames kept for scoring.
 
     The headline number this produces is **the VAE decode share of total time**.
@@ -479,15 +480,21 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
     # switched on quietly.
     if tile_vae and hasattr(pipe.vae, "enable_tiling"):
         pipe.vae.enable_tiling()
+
+    mask_stats = _drop_trivial_attention_mask() if drop_trivial_mask else None
     print(f"[hyr] shift {effective_shift}, guidance {guidance_used}, "
-          f"vae tiling {tile_vae}", flush=True)
+          f"vae tiling {tile_vae}, drop trivial mask {drop_trivial_mask}",
+          flush=True)
 
     out: dict = {"repo": repo, "variant": variant, "prompt": prompt,
                  "prompt_index": prompt_index, "height": height, "width": width,
                  "frames": frames, "steps": steps, "seed": seed,
                  "shift": effective_shift, "guidance": guidance_used,
                  "load_seconds": round(load_seconds, 1),
-                 "vae_tiling": tile_vae, "runs": []}
+                 "vae_tiling": tile_vae,
+                 "drop_trivial_mask": drop_trivial_mask, "runs": []}
+    if mask_stats is not None:
+        out["mask_stats"] = mask_stats
 
     for run in range(runs):
         where = f"/clips/hunyuan/{tag}/run{run}"
@@ -749,8 +756,10 @@ def benchmark_attention_mask(seq_lens: str = "8192,16384,32768,65536",
     for seq in [int(s) for s in seq_lens.split(",") if s.strip()]:
         row: dict = {"seq": seq, "heads": heads, "head_dim": head_dim,
                      "mask_gb": round(seq * seq / 1e9, 2)}
-        q, k, v = (torch.randn(1, heads, seq, head_dim, device="cuda",
-                               dtype=torch.bfloat16) for _ in range(3))
+        shape = (1, heads, seq, head_dim)
+        q = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+        k = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+        v = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
 
         def timed(mask):
             for _ in range(warmup):
@@ -799,3 +808,59 @@ def benchmark_attention_mask(seq_lens: str = "8192,16384,32768,65536",
     print("\n[attn] === SUMMARY ===", flush=True)
     print(json.dumps(results, indent=2), flush=True)
     return {"results": results}
+
+
+def _drop_trivial_attention_mask() -> dict:
+    """Pass `None` instead of an all-True mask, and count how often that happens.
+
+    `benchmark_attention_mask` measured the dense mask costing **1.94x** on
+    attention at the envelope shape, 183 ms against 355. The mask is all-True
+    over the video tokens by construction - the processor's own `F.pad` fills
+    them with `value=True` - so wherever the text is not padded it is all-True
+    everywhere and means nothing.
+
+    This patches the dispatcher rather than the processor, because the mask is
+    built inside the processor and passing `None` in would crash its `F.pad`.
+    The mask is therefore still constructed and still costs its 12.45 GB; only
+    the attention call is spared. That makes this a *lower* bound on the win,
+    and a clean one: the only thing that changed is whether a tensor of all
+    `True` was handed to the kernel, so the output must be identical. If it is
+    not, the mask was not trivial and this must not be used.
+
+    Returns the counters, so a render can say how many calls were actually
+    spared instead of assuming all of them were.
+    """
+    import inspect
+
+    import torch
+
+    import diffusers
+
+    # Find the dispatcher through the processor's own module globals rather
+    # than guessing an import path - guessing one has failed twice here.
+    processor = getattr(diffusers.models.transformers.transformer_hunyuan_video15
+                        if hasattr(diffusers.models.transformers,
+                                   "transformer_hunyuan_video15") else None,
+                        "HunyuanVideo15AttnProcessor2_0", None)
+    if processor is None:
+        cls = getattr(diffusers, "HunyuanVideo15Transformer3DModel")
+        module = inspect.getmodule(cls)
+        processor = getattr(module, "HunyuanVideo15AttnProcessor2_0")
+    module = inspect.getmodule(processor)
+    original = module.dispatch_attention_fn
+    stats = {"calls": 0, "mask_dropped": 0, "mask_kept": 0, "mask_none": 0}
+
+    def patched(query, key, value, attn_mask=None, **kwargs):
+        stats["calls"] += 1
+        if attn_mask is None:
+            stats["mask_none"] += 1
+        elif attn_mask.dtype == torch.bool and bool(attn_mask.all()):
+            stats["mask_dropped"] += 1
+            attn_mask = None
+        else:
+            stats["mask_kept"] += 1
+        return original(query, key, value, attn_mask=attn_mask, **kwargs)
+
+    module.dispatch_attention_fn = patched
+    print(f"[hyr] patched {module.__name__}.dispatch_attention_fn", flush=True)
+    return stats
