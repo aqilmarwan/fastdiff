@@ -530,6 +530,49 @@ class VideoVerdict:
         return parts[0] + " " + "; ".join(parts[1:])
 
 
+def widen_floor(floor: dict[str, float], reference: dict, benchmark: dict,
+                label: str = "a change known not to matter",
+                ) -> tuple[dict[str, float], dict[str, float]]:
+    """Raise every tolerance to at least what an irrelevant change moves.
+
+    Repeated bf16 HunyuanVideo 1.5 runs on an H200 are byte-identical, so the
+    measured noise floor is exactly 0.0 on every metric. That is a real
+    measurement and a good one - it means an FP8 difference is attributable to
+    the quantisation and nothing else - but a tolerance of zero makes the gate
+    infinitely strict, failing a candidate that differs in the last bit of one
+    pixel. Widening it by an arbitrary epsilon would be inventing a number.
+
+    So the tolerance comes from a second measurement instead: render the same
+    prompt and seed with a change that is known not to affect quality, and take
+    the movement it causes as the smallest difference worth calling a
+    regression. VAE tiling is the case this was built for - a memory
+    optimisation with no claim to better output, which nevertheless changes the
+    decoder's arithmetic.
+
+    Returns the widened floor and, separately, the amount each metric was
+    widened by, because a gate whose tolerance came from somewhere other than
+    its own reference runs has to say so.
+    """
+    widened = dict(floor)
+    applied: dict[str, float] = {}
+    for name, metric in METRICS.items():
+        if not metric.judged or name not in reference or name not in benchmark:
+            continue
+        ref, bench = reference[name], benchmark[name]
+        if np.isnan(ref) or np.isnan(bench):
+            continue
+        moved = abs(bench - ref)
+        if moved > widened.get(name, 0.0):
+            applied[name] = moved - widened.get(name, 0.0)
+            widened[name] = moved
+    if not applied:
+        raise ValueError(
+            f"{label} moved no metric beyond the existing floor, so it cannot "
+            f"set one. Either the benchmark render was identical to the "
+            f"reference, or it is not measuring what you think it is.")
+    return widened, applied
+
+
 def judge(reference: dict, candidate: dict, floor: dict[str, float]) -> VideoVerdict:
     """Compare a candidate clip against the reference profile, tolerance-aware.
 

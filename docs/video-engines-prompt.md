@@ -70,11 +70,35 @@ What it establishes, and what it cost to get right:
   is four metrics of our own with stated definitions. Calling a proxy by a
   benchmark's name would make the catalogs unreadable against published figures.
 
-The one part of section 5 still outstanding is the **measured** noise floor,
-which needs real clips and therefore a GPU. It is the first thing Phase 2 should
-produce, before any FP8 engine exists.
+**Phase 2 is substantially complete, 2026-10-19,** on a single H200. Two of
+Phase 0's written-down predictions are falsified, which is what pre-registering
+them was for:
 
-Phase 2 onwards needs a green-light.
+- **The measured noise floor is exactly zero.** Four identical bf16 Hunyuan runs
+  produce byte-identical PNGs - one checksum across four runs. Section 5's
+  premise, that attention kernels scatter run to run, is false here. That is the
+  strongest possible footing for an FP8 claim and it breaks the gate, because a
+  zero tolerance fails a one-bit difference. The replacement is `widen_floor`:
+  take the tolerance from a change known not to matter, measured, rather than
+  from an invented epsilon.
+- **Wan's expert split is 30/70, not the predicted 12/88.** The prediction forgot
+  the scheduler's flow shift. The closed form now in `model_probe.py` reproduces
+  the scheduler exactly and returns the wrong answer at shift 1.0, which pins the
+  error. Both experts must now be quantised; leaving the high-noise one in bf16
+  caps any speed-up at 1.43x.
+- **Decision 3 is wrong about the VAE on latency and right on memory.** The 3D
+  decoder is 0.6% of wall clock at 720p, so it is not worth an engine - but it
+  OOMs at 145.7 GB on the locked 121-frame envelope, and tiling cuts that to
+  17.7 GB. Tiling is a precondition of the envelope, not an option.
+- **Hunyuan renders at shift 7.0, not 9.0,** settled by measurement and by
+  looking at the frames, as section 4 insisted rather than guessed.
+- `motion_energy` is new, because three temporal metrics all improve when a clip
+  merely moves less and none of them could be read without it.
+
+Still outstanding in Phase 2: the 121-frame envelope clip with tiling, the
+tolerance measurement from `tile720`, and Wan at 720p.
+
+Phase 3 onwards needs a green-light.
 
 ---
 

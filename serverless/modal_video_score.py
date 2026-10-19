@@ -106,6 +106,63 @@ def measure_noise_floor(tag: str = "floor720", model: str = "hunyuan",
 
 @app.function(image=score_image, volumes={"/clips": clips}, memory=32_000,
               timeout=3600)
+def measure_tolerance(reference_tag: str = "floor720",
+                      benchmark_tag: str = "tile720", model: str = "hunyuan",
+                      benchmark_run: int = 0, flow: str = "farneback",
+                      prompt: str = "", limit: int | None = None) -> dict:
+    """Set the gate's tolerance from a change that is known not to matter.
+
+    `measure_noise_floor` came back exactly zero: four bf16 runs of Hunyuan 1.5
+    are byte-identical. A zero tolerance would fail a candidate differing in one
+    bit, so the floor has to come from a second measurement - the same prompt and
+    seed rendered with VAE tiling on, a memory optimisation that changes the
+    decoder's arithmetic and claims nothing about quality.
+
+        modal run serverless/modal_video_score.py::measure_tolerance \
+            --reference-tag floor720 --benchmark-tag tile720
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/inference")
+    from video_backends import resolve_flow, score_clip_file
+    from video_score import SCORING_PROMPTS, reference_profile, widen_floor
+
+    ref_root = f"/clips/{model}/{reference_tag}"
+    runs = _runs_under(ref_root)
+    prompt = prompt or SCORING_PROMPTS[0]
+    estimator = resolve_flow(flow)
+
+    reports = [score_clip_file(runs[0], prompt, flow=estimator, limit=limit)]
+    reports += [score_clip_file(p, prompt, flow=estimator, reference=runs[0],
+                                limit=limit) for p in runs[1:]]
+    expected, measured = reference_profile(reports)
+
+    bench_path = f"/clips/{model}/{benchmark_tag}/run{benchmark_run}"
+    benchmark = score_clip_file(bench_path, prompt, flow=estimator,
+                                reference=runs[0], limit=limit)
+    widened, applied = widen_floor(measured, expected, benchmark,
+                                   label=f"{benchmark_tag} against {reference_tag}")
+
+    out = {"reference_tag": reference_tag, "benchmark_tag": benchmark_tag,
+           "reference_runs": len(runs), "expected": expected,
+           "measured_floor": measured, "benchmark": benchmark,
+           "tolerance": widened, "widened_by": applied}
+    with open(f"{ref_root}/tolerance.json", "w") as fh:
+        json.dump(out, fh, indent=2, default=str)
+    clips.commit()
+    print(f"\n[score] === TOLERANCE from {benchmark_tag} ===", flush=True)
+    for name in sorted(widened):
+        base = expected.get(name)
+        rel = (widened[name] / abs(base)) if base else None
+        print(f"[score]   {name:22s} +/- {widened[name]:.4f}"
+              + (f"  ({100 * rel:.2f}% of {base:.4f})" if rel else ""),
+              flush=True)
+    return out
+
+
+@app.function(image=score_image, volumes={"/clips": clips}, memory=32_000,
+              timeout=3600)
 def compare(reference_tag: str = "floor720", candidate_tag: str = "shift7",
             model: str = "hunyuan", candidate_run: int = 0,
             flow: str = "farneback", prompt: str = "",

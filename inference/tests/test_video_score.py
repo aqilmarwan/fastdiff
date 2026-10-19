@@ -448,3 +448,62 @@ def test_a_border_wider_than_the_frame_is_an_error_not_a_nan():
         vs.warp_residual(frames, flows, border=6)
     # Comfortably inside the frame, so it still measures.
     assert vs.warp_residual(frames, flows, border=2) == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------------------
+# A zero noise floor, and where tolerance comes from instead
+
+
+def test_a_zero_floor_fails_everything_which_is_why_widen_floor_exists():
+    """Four byte-identical runs give tolerance 0.0 on every metric.
+
+    This is the measured situation, not a hypothetical: bf16 HunyuanVideo 1.5
+    on an H200 is deterministic. The gate is unusable until the floor comes
+    from somewhere else.
+    """
+    runs = [{"backends": {}, "warp_residual": 16.5721, "flicker": 9.9963,
+             "jerk": 6.9103, "pixel_delta": 0.0} for _ in range(4)]
+    expected, tolerance = vs.reference_profile(runs)
+    assert all(t == 0.0 for t in tolerance.values())
+    nudged = dict(expected, warp_residual=16.5722)
+    assert not vs.judge(expected, nudged, tolerance).passed
+
+
+def test_widen_floor_takes_its_tolerance_from_an_irrelevant_change():
+    reference = {"backends": {}, "warp_residual": 16.0, "flicker": 10.0}
+    benchmark = {"backends": {}, "warp_residual": 16.2, "flicker": 9.7}
+    widened, applied = vs.widen_floor({"warp_residual": 0.0, "flicker": 0.0},
+                                      reference, benchmark)
+    assert widened["warp_residual"] == pytest.approx(0.2)
+    assert widened["flicker"] == pytest.approx(0.3)
+    assert applied["flicker"] == pytest.approx(0.3)
+    # A candidate inside that band now passes, and one outside it still fails.
+    inside = {"backends": {}, "warp_residual": 16.15, "flicker": 10.2}
+    assert vs.judge(reference, inside, widened).passed
+    outside = {"backends": {}, "warp_residual": 16.9, "flicker": 10.0}
+    assert not vs.judge(reference, outside, widened).passed
+
+
+def test_widening_never_narrows_a_floor_that_was_already_wider():
+    """A measured spread larger than the benchmark's movement wins."""
+    reference = {"backends": {}, "warp_residual": 16.0}
+    benchmark = {"backends": {}, "warp_residual": 16.1, "flicker": 9.0}
+    widened, applied = vs.widen_floor({"warp_residual": 5.0, "flicker": 0.0},
+                                      dict(reference, flicker=10.0), benchmark)
+    assert widened["warp_residual"] == pytest.approx(5.0)
+    assert "warp_residual" not in applied
+
+
+def test_a_benchmark_that_changed_nothing_cannot_set_a_floor():
+    """Silently returning a zero floor would hide a broken benchmark render."""
+    same = {"backends": {}, "warp_residual": 16.0}
+    with pytest.raises(ValueError, match="moved no metric"):
+        vs.widen_floor({"warp_residual": 0.0}, same, dict(same))
+
+
+def test_widening_ignores_diagnostics_because_they_are_never_judged():
+    reference = {"backends": {}, "warp_residual": 16.0, "motion_energy": 7.0}
+    benchmark = {"backends": {}, "warp_residual": 16.2, "motion_energy": 2.0}
+    widened, applied = vs.widen_floor({"warp_residual": 0.0}, reference, benchmark)
+    assert "motion_energy" not in widened
+    assert "motion_energy" not in applied
