@@ -95,8 +95,19 @@ them was for:
 - `motion_energy` is new, because three temporal metrics all improve when a clip
   merely moves less and none of them could be read without it.
 
-Still outstanding in Phase 2: the 121-frame envelope clip with tiling, the
-tolerance measurement from `tile720`, and Wan at 720p.
+Both models now have a measured envelope render, written up in
+`docs/video-phase2-results.md`. The headline there outranks everything above:
+**Wan delivers the same five seconds 3.69x faster than HunyuanVideo 1.5**, while
+running a larger transformer, and the best FP8 result this repo has ever measured
+is 1.35x. Model choice is worth more than quantising either model, and roughly 2x
+of Hunyuan's cost is not explained by sequence length or parameter count. That
+unexplained 2x is the first thing Phase 3 should chase, because it is larger than
+anything Phase 4 can win.
+
+Still outstanding in Phase 2: Wan's noise floor and tolerance, which do not
+inherit Hunyuan's zero because Wan uses an fp32 VAE and a second-order multistep
+solver; and a re-render of Hunyuan's quality reference at shift 7.0, since the
+envelope clip was timed at 9.0 before 7.0 was shown to be better.
 
 Phase 3 onwards needs a green-light.
 

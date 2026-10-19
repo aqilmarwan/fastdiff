@@ -1,0 +1,119 @@
+# Phase 2: both models at the locked envelope, bf16, one H200
+
+Measured 2026-10-19. 720p, five seconds, single H200, true CFG, bf16. Frame
+counts differ because the models differ: Wan runs at 16 fps and HunyuanVideo 1.5
+at 24, so five seconds is 81 frames against 121.
+
+| | HunyuanVideo 1.5 | Wan 2.2 A14B |
+|---|---|---|
+| frames / fps | 121 / 24 | 81 / 16 |
+| steps | 50 | 40 |
+| tokens | 111,600 | 75,600 |
+| active params per call | 8.33B | 14.29B |
+| transformer, per call | 36176 ms | 12106 ms |
+| transformer share | 99.5% | 98.6% |
+| VAE decode | 15.96 s (0.4%) | 11.69 s (1.2%) |
+| peak VRAM | 88.4 GB | 77.9 GB |
+| **total per clip** | **3636 s** | **984 s** |
+| **per second of video** | **721 s** | **194 s** |
+
+## The headline: model choice is worth 3.7x, FP8 at best 1.35x
+
+Wan delivers the same five seconds **3.69x faster end to end, 2.95x per step**,
+while running a *larger* transformer - 14.29B active against 8.33B. The best FP8
+result this repo has ever measured, on FLUX.2-dev, was 1.35x. **The choice
+between these two models is worth more than quantising either of them.**
+
+That reframes the deliverable. The brief asks for "a defensible answer to does
+FP8 pay on video, and where", and the honest Phase 2 answer is that it is the
+second question to ask. The first is which model, and the second is how many
+steps.
+
+## And the gap is larger than sequence length explains
+
+Within HunyuanVideo 1.5, going from 46,800 to 111,600 tokens moved the per-call
+cost by 5.09x, an exponent of **1.87** - attention dominating, with a linear
+remainder. Across the two models, Hunyuan has 1.476x Wan's tokens and costs
+2.99x per call, an exponent of **2.81**. Sequence length does not account for
+it, and neither does parameter count, which points the other way.
+
+So something structural is costing HunyuanVideo 1.5 roughly 2x beyond its
+sequence length. Candidates, none yet tested:
+
+- **The 65-channel input.** `latent_model_input` concatenates
+  `[latents, cond_latents_concat, mask_concat]` at 32 + 32 + 1, and on the T2V
+  path the last 33 channels are **zeros** - `prepare_cond_latents_and_mask` says
+  so itself. That is the patch embedder only, so it should not cost 2x, but it
+  is free to remove and worth eliminating before measuring anything else.
+- **Two text encoders.** Qwen2.5-VL plus a byT5 glyph stream, against Wan's
+  single umT5, and the conditioning tokens join the attention sequence. The
+  token counts above are video tokens only.
+- **Attention structure.** Whether either model factorises spatial and temporal
+  attention rather than running full 3D over the whole sequence.
+
+This is the first question Phase 3 should answer, because 2x of unexplained cost
+is larger than anything Phase 4 can win.
+
+## What this does to the FP8 case
+
+Phase 0 predicted FP8 pays for Wan (98.3% of weight quantised, plan-size floor
+0.508) and loses for Hunyuan under a FLUX-style keep-list (66.8%, floor 0.666).
+Nothing in Phase 2 contradicts that - it is a prediction about weights, and
+Phase 2 measured time and memory.
+
+But Phase 2 does change what a win would be worth. At a 99% transformer share
+the Amdahl ceiling is high, so there is room; the problem is that FP8 shrinks
+*weights* and at 111,600 tokens the pipeline is spending its time in *attention*,
+whose cost is set by sequence length and precision of the attention kernel, not
+by the size of the projection matrices. A 1.35x on the linear part of an 1.87
+exponent is a small number.
+
+The two cheap wins Decision 6 sequenced first attack the right term:
+
+- **Distillation** cuts the step count directly, and both models ship official
+  distilled checkpoints. 50 steps to 8 would be 6.25x, against FP8's 1.35x.
+- **Caching** exploits redundancy between adjacent steps, again on step count
+  rather than weight precision.
+
+Decision 6 was made before any of this was measured and it looks better now than
+it did then.
+
+## Residency, and what it unlocks
+
+Both models fit one H200 at the envelope with large margins: 88.4 GB and 77.9 GB
+of 141 GB. For Hunyuan that margin exists only because of VAE tiling, which took
+peak from 115.8 GB to 44.6 GB at 49 frames and made the 121-frame decode possible
+at all - it OOMs at 145.7 GB without.
+
+The margin is the point. The FLUX.2 FP8 export OOMed twice during the TensorRT
+build and had to be traced on CPU. Here there is 50-60 GB free with the pipeline
+resident, so Phase 4's largest known risk is substantially retired.
+
+## Quality, by eye
+
+Both clips are correct: a recognisable retriever, coherent gait across the full
+five seconds, consistent anatomy and collar, no flicker or morphing. Neither
+needed a second attempt.
+
+They differ in how they read the prompt - "a golden retriever running through
+shallow surf, water spraying, side view":
+
+- **Hunyuan** gets *golden* right, a clearly yellow retriever in warm low light,
+  but renders "shallow surf" as wet sand with very little standing water.
+- **Wan** gets *surf* right, with real waves, spray and depth, but its dog is
+  reddish-brown and reads closer to a fox-red Labrador than a golden retriever.
+
+Neither is wrong and the difference is not a quality ranking. It is a reason the
+scoring prompts must stay fixed across every comparison, which
+`inference/video_score.py` enforces by keeping scoring and calibration prompt
+sets disjoint and asserting it.
+
+## What Phase 2 still owes
+
+- Wan noise floor and tolerance. Hunyuan's is measured and is **exactly zero**,
+  byte-identical across four runs, with the gate's tolerance taken from VAE
+  tiling instead. Wan uses an fp32 VAE and a second-order multistep solver, so
+  it does not inherit that result and has to be measured.
+- Hunyuan's envelope clip was rendered at shift 9.0, before shift 7.0 was shown
+  to be better. It is valid as a timing measurement, which is what it was for,
+  but the quality reference should be re-rendered at 7.0.
