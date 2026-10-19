@@ -101,25 +101,43 @@ On branch `feat/video-phase0`, in another session, under
 
 ### 1.3 What a clip costs, and what the market charges
 
-At about $4.50 an hour for an H200, Wan 2.2 A14B's full-quality clip is about **$1.23 of
-GPU**. The market, as surveyed on 2026-10-19 (re-verify before any price ships, 11.3 of
-the frontend prompt):
+At about $4 an hour for an H200, Wan 2.2 A14B's full-quality clip is about **$1.09 of
+GPU** (984 s, measured on the engine track). The market, read off each seller's own model
+page on 2026-10-19 and recorded in `web/lib/pricing/market.ts` (re-verify before any price
+ships, 11.3 of the frontend prompt):
 
-| Seller | Model | Price |
-|---|---|---|
-| Replicate | Wan 2.2 Fast, 720p | $0.10 a clip |
-| Replicate | Wan 2.2 Fast, 480p | $0.05 a clip |
-| fal | Wan 2.2 A14B T2V | $0.08 a second ($0.40 for 5 s) |
-| Replicate | Wan 2.2 (standard) | $0.45 a generation |
+| Seller | Product | 480p | 720p |
+|---|---|---|---|
+| Replicate | `wan-2.2-t2v-fast` (A14B, distilled) | $0.05 | **$0.10** a clip |
+| Replicate | `wan-2.2-i2v-fast` (A14B, distilled, base) | $0.05 | **$0.11** a clip |
+| Replicate | `wan-2.2-5b-fast` (TI2V-5B, distilled) | $0.0125 | **$0.025** a clip |
+| fal | `wan/v2.2-a14b/text-to-video` | $0.04/s | $0.08/s (about $0.40 a clip) |
+| fal | `wan/v2.2-5b/text-to-video` | | $0.15 a clip |
+
+So the lines to beat are **$0.10 for Cinema T2V, $0.11 for Cinema I2V, and $0.025 for
+Quick**. Quick's is the hard one: under two and a half cents for a 720p clip.
 
 The cheap sellers run **distilled** models. So do we, or video is the one thing on
 Centshot that is not cheap. That is why decision 4 exists.
 
 **Wan2.2-Lightning** (lightx2v, **Apache-2.0**): 4-step distillation LoRAs for the A14B
 T2V and I2V models, one per expert, run **without CFG**, at 480p and 720p. From the
-measured 12.1 s per transformer call: 4 calls plus an 11.7 s VAE decode is about 60 s,
-or about **$0.075 a clip** before any FP8 gain. That is the arithmetic the launch rests on,
-and the engine gate must replace it with a measurement.
+measured run (984 s for 80 transformer calls), the engine track projects **62 s and $0.068
+a clip at 4 steps** and 110 s and $0.122 at 8 steps. So **Cinema's price stands or falls on
+Lightning's 4-step quality**: 8 steps is over the line before storage, moderation and idle
+time are added. Lightning 4-step passing the temporal harness against the bf16 reference is
+a hard gate on the Cinema launch, not a quality nice-to-have. These are projections, scaled
+by call count; the engine gate must replace them with a measurement.
+
+Two more engine-track findings shape the product:
+
+- **Cold start**: 642 s for the first pull of about 70 GB of A14B weights, then 102 s from a
+  Modal cache volume. The cache volume is a precondition of the serving app, and Cinema's
+  `wakeSeconds` starts from 102 s.
+- **Wan is not reproducible across containers**: one container in four diverges by about
+  10/255. A seed makes a clip *again*, not *identically*; copy must not promise a
+  bit-identical re-render, and the temporal gate for Wan is coarse (about ±24% on flicker,
+  against ±0.17% for Hunyuan), which gate reviewers must be told.
 
 ### 1.4 How Higgsfield presents video, and what to take from it
 
@@ -909,11 +927,15 @@ stage clip budget.
 
 For the founder to hand to the engine session. It reflects decisions 2 to 6 and 9 above.
 
-1. **Serving is green-lit**, after the benchmark result, for Wan 2.2 only at launch.
+1. **Serving is green-lit**, after the benchmark result, for Wan 2.2 only at launch. (The
+   engine session applies this only on the founder's confirmation in that session, which
+   is right: a peer session's relay is not authorisation.)
 2. **Add Wan 2.2 TI2V-5B** (Apache-2.0, 1280 x 704 and 704 x 1280, 121 frames at 24 fps,
    the 4x16x16 VAE): a bring-up with its own Phase 0, a distilled path (verify the
    licence of any third-party distilled checkpoint before use), engines and measurements.
-3. **Add I2V**: Wan 2.2 I2V-A14B with Lightning's I2V LoRAs, and TI2V-5B's image mode.
+3. **Add I2V**: Wan 2.2 I2V-A14B with Lightning's I2V LoRAs, and TI2V-5B's image mode. This
+   brings forward the engine brief's decision 8 ("T2V first, I2V after"): a reordering,
+   not a reversal.
 4. **Distillation first** for A14B: Lightning 4-step, no CFG, both experts, T2V and I2V,
    measured against the bf16 full-step reference with the temporal harness, before any
    FP8 work on these paths.
