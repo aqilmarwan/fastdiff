@@ -406,11 +406,31 @@ with a paired t of -0.61 once six seeds were rendered each way. The shift
 comparison's deltas - warp residual -3.9%, flicker -7.1%, jerk -4.0% - are
 *smaller* than the ones that turned out to be noise.
 
-So the shift question is being re-run as a paired study, four seeds per shift at
-720p, and until it reports the official value stands. The visual reading that
-accompanied it - more water spray at 7.0, less smearing of the front legs - was
-three frames of one clip against three of another, which is the same error in a
-different medium.
+The paired study has now reported. Four seeds per shift, 720p, 49 frames, 50
+steps, same seeds both sides:
+
+| metric | mean delta, 7.0 against 9.0 | split | paired t |
+|---|---|---|---|
+| warp_residual | -2.99% | 3 down / 1 up | -0.97 |
+| jerk | -3.27% | 3 down / 1 up | -0.56 |
+| flicker | -2.66% | 3 down / 1 up | -0.48 |
+| motion_energy | -0.32% | 3 down / 1 up | -0.05 |
+
+**No significant difference.** Three degrees of freedom need about `t = 3.18` to
+clear p = 0.05 and the largest here is 0.97. There is a consistent hint - all
+four metrics negative, 3 of 4 seeds down on each - but at this sample size that
+is what noise looks like, and the effect if real is about 3%, against the 3.9 to
+7.1% the single pair appeared to show.
+
+**Conclusion: use 9.0, the authors' value.** Not because 7.0 was shown worse,
+but because nothing was shown, and an unsupported measurement is not grounds to
+override the people who trained the model. Establishing a 3% effect would need
+roughly an order of magnitude more seeds, and it is not worth the GPU time for a
+parameter the authors have already chosen.
+
+The visual reading that accompanied the original claim - more water spray at
+7.0, less smearing of the front legs - was three frames of one clip against
+three of another, which is the same error in a different medium.
 
 
 ## Phase 2: the 121-frame envelope, with tiling

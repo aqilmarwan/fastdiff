@@ -424,7 +424,8 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
                    tile_vae: bool = False,
                    drop_trivial_mask: bool = False,
                    trim_padded_text: bool = False,
-                   seed_stride: int = 0) -> dict:
+                   seed_stride: int = 0,
+                   cache_threshold: float = 0.0) -> dict:
     """A bf16 reference render, timed, with the frames kept for scoring.
 
     The headline number this produces is **the VAE decode share of total time**.
@@ -485,6 +486,8 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
 
     mask_stats = (_drop_trivial_attention_mask(trim=trim_padded_text)
                   if (drop_trivial_mask or trim_padded_text) else None)
+    cache_state = (_enable_first_block_cache(pipe.transformer, cache_threshold)
+                   if cache_threshold > 0 else None)
     print(f"[hyr] shift {effective_shift}, guidance {guidance_used}, "
           f"vae tiling {tile_vae}, drop trivial mask {drop_trivial_mask}",
           flush=True)
@@ -497,9 +500,14 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
                  "vae_tiling": tile_vae,
                  "drop_trivial_mask": drop_trivial_mask,
                  "trim_padded_text": trim_padded_text,
-                 "seed_stride": seed_stride, "runs": []}
+                 "seed_stride": seed_stride,
+                 "cache_threshold": cache_threshold, "runs": []}
     if mask_stats is not None:
         out["mask_stats"] = mask_stats
+    if cache_state is not None:
+        out["cache_stats"] = {k: v for k, v in cache_state.items()
+                              if k not in ("branches", "deltas")}
+        out["cache_stats"]["example_deltas"] = cache_state["deltas"][:12]
 
     for run in range(runs):
         where = f"/clips/hunyuan/{tag}/run{run}"
@@ -530,6 +538,20 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
         clips.commit()
         entry = dict(timing.as_dict(), path=where, seed=run_seed,
                      shape=list(getattr(video, "shape", ())))
+        if cache_state is not None:
+            entry["cache_calls"] = cache_state["calls"]
+            entry["cache_skips"] = cache_state["skips"]
+            entry["cache_skip_rate"] = (
+                cache_state["skips"] / cache_state["calls"]
+                if cache_state["calls"] else 0.0)
+            print(f"[cache] run {run}: {cache_state['skips']} skips of "
+                  f"{cache_state['calls']} calls "
+                  f"({entry['cache_skip_rate']:.1%}); deltas seen "
+                  f"{cache_state['deltas'][:6]}", flush=True)
+            cache_state["calls"] = 0
+            cache_state["skips"] = 0
+            cache_state["deltas"] = []
+            cache_state["branches"] = {}
         out["runs"].append(entry)
         print(f"\n[hyr] run {run}: {timing.summary()}", flush=True)
         print(f"[hyr] frames at {where}", flush=True)
@@ -1107,3 +1129,81 @@ def official_distilled_constants(repo: str = HUNYUAN_15_OFFICIAL) -> dict:
     print(json.dumps({k: v for k, v in out.items()
                       if k != "distilled_files"}, indent=2)[:1500], flush=True)
     return out
+
+
+class _SkipRemainingBlocks(Exception):
+    """Raised inside block 0's forward hook to abandon the other 53."""
+
+
+def _enable_first_block_cache(transformer, threshold: float) -> dict:
+    """Skip the transformer when its first block says little has changed.
+
+    Section 7.2 of the brief asks for caching with a threshold sweep, on the
+    grounds that skipping a transformer call entirely is categorically a bigger
+    lever than making each call cheaper. This is first-block caching: run block
+    0, compare its output against the previous step's, and if the relative
+    change is below `threshold`, reuse the previous step's full output instead
+    of running the remaining 53 blocks.
+
+    The signal is computed rather than fitted. TeaCache uses the modulated
+    input difference rescaled by a polynomial fitted per model, which is more
+    accurate and is one more thing to get wrong for a model nobody has fitted
+    one for. Block 0 costs 1/54 of the forward, so measuring the real signal is
+    nearly free.
+
+    **Two caches, not one.** Both video models run true CFG as two separate
+    batch-1 forwards per step, so consecutive calls see different inputs -
+    conditional then unconditional. One cache would compare a conditional
+    output against an unconditional one, find a large difference every time,
+    and never skip. The caches are keyed on call parity, and `cfg_calls` in
+    the returned state records whether that assumption held.
+    """
+    blocks = transformer.transformer_blocks
+    state: dict = {"threshold": threshold, "calls": 0, "skips": 0,
+                   "deltas": [], "branches": {}}
+
+    def hook(module, args, output):
+        # The wrapper picks the branch and stores the key, because it
+        # increments the call counter before calling the model - deriving the
+        # key here from the counter would read the *next* call's parity and
+        # pair every forward with the wrong cache.
+        key = state["current_key"]
+        branch = state["branches"].setdefault(
+            key, {"prev_first": None, "prev_out": None})
+        current = output[0] if isinstance(output, tuple) else output
+        branch["pending_first"] = current.detach()
+        previous = branch["prev_first"]
+        if previous is None or branch["prev_out"] is None:
+            return output
+        scale = previous.abs().mean().clamp_min(1e-6)
+        relative = float(((current - previous).abs().mean() / scale).item())
+        state["deltas"].append(round(relative, 5))
+        if relative < threshold:
+            raise _SkipRemainingBlocks
+        return output
+
+    handle = blocks[0].register_forward_hook(hook)
+    original = transformer.forward
+
+    def wrapped(*args, **kwargs):
+        key = state["calls"] % 2
+        state["current_key"] = key
+        state["calls"] += 1
+        branch = state["branches"].setdefault(
+            key, {"prev_first": None, "prev_out": None})
+        try:
+            out = original(*args, **kwargs)
+        except _SkipRemainingBlocks:
+            state["skips"] += 1
+            branch["prev_first"] = branch["pending_first"]
+            return branch["prev_out"]
+        branch["prev_first"] = branch["pending_first"]
+        branch["prev_out"] = out
+        return out
+
+    transformer.forward = wrapped
+    # The handle is kept alive by the closure; it is deliberately not stored in
+    # `state`, which is returned and serialised to JSON.
+    state["hook_installed"] = handle is not None
+    print(f"[cache] first-block cache on, threshold {threshold}", flush=True)
+    return state

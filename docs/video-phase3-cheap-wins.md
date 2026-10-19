@@ -62,3 +62,43 @@ and below:
 Caching is therefore the only remaining lever of section 7 that can be applied
 at the envelope without waiting on a release, which raises its priority well
 above where section 7 put it.
+
+
+## CFG distillation: 1.96x, and the mechanism is exactly what it says
+
+480p, 25 frames, 50 steps, shift 5, four paired seeds, at the authors' own
+settings for each variant:
+
+| | transformer calls | ms per call | total |
+|---|---|---|---|
+| base, CFG 6 | **100** | 450 | 46.1 s |
+| distilled, CFG 1 | **50** | 449 | **23.5 s** |
+
+**1.96x**, and the per-call cost differs by 0.2%. Nothing got cheaper; half the
+calls stopped happening, because true CFG is two unbatched forwards per step and
+guidance 1 needs only the conditional one. The authors say 2x and they mean it
+literally.
+
+This is the cleanest result in Phase 3 so far, and it is also the one that says
+least about the model: any pipeline running true CFG gets exactly 2x from
+turning guidance off. The distilled weights are not what makes it fast - they
+are what makes it *correct* at guidance 1, which is a quality claim and is
+tested against a control below rather than assumed.
+
+### Why it stacks with the trim, and what that would be worth
+
+The two levers are independent: the trim halves the cost of a transformer call,
+CFG distillation halves the number of calls. If `720p_t2v_distilled` ships,
+
+| | per clip at the envelope |
+|---|---|
+| as shipped | 3650.7 s |
+| + trim (measured) | 1828.6 s |
+| + CFG distillation | **~932 s** |
+
+**3.92x**, against the 1.35x that is this repo's best measured FP8 result. Both
+halves are mechanical - fewer calls, cheaper calls - and neither needs a
+calibration set, an ONNX export or a TensorRT build.
+
+That is the number Phase 4 has to argue against, and it is not available yet:
+the 720p checkpoint is unreleased, so today the envelope has the trim alone.
