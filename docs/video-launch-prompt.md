@@ -817,7 +817,16 @@ Cinema, for **T2V and I2V**, at **1280 x 720 and 720 x 1280** (Quick: 1280 x 704
 3. **Measured** warm render time (p50 and p95 over at least 10 clips), cold start time,
    peak VRAM, and GPU cost per clip, in the catalog, the way image variants carry metrics.
 4. A **quality gate pass** against the bf16 full-step reference with the temporal
-   harness, and a by-eye review of the gate clips.
+   harness, and a by-eye review of the gate clips. **Motion energy is scored, not just
+   reported.** Dropping classifier-free guidance, which Lightning does, cost HunyuanVideo
+   1.5 about half its on-screen motion (motion energy -49.7%, t = -7.3 over four paired
+   seeds; engine track, 2026-10-19), and a calmer clip then scores *better* on warp
+   residual and jerk because it has less to get wrong. So a distilled engine passes only
+   if its motion energy is within a stated band of the reference (set from the reference
+   runs' own spread, like every other tolerance), and the by-eye review asks "does it move
+   as much as the reference?" for every gate clip. Motion energy also counts the scene
+   (water, mist), so a shortfall is an upper bound on lost animation; a reviewer judges the
+   subject's motion separately.
 5. Licence records: Wan 2.2 Apache-2.0; Lightning Apache-2.0; any other distilled
    checkpoint's licence verified and recorded.
 
