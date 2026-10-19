@@ -248,7 +248,116 @@ nothing is the documented failure that renders noise, and
 `disable_fp8_on_fragile_layers` raises on it by design. There is no second
 experiment to run there.
 
+### Five failed exports, and what each one taught
+
+The bf16 export is five attempts deep, and **not one of the five failures was a
+bug in the export code**. Each was a fact about the model that had to be
+discovered, and four of the five would have shipped silently as a wrong engine
+if the thing that caught them had not been there.
+
+| attempt | died on | the fact underneath |
+|---|---|---|
+| 1 | `dynamic_axes` is not recommended under dynamo | torch 2.9 made dynamo the default and wants `dynamic_shapes`; the FP8 path still needs the old dialect |
+| 2 | `inputs has 1 elements, but dynamic_shapes has 4` | the wrapper takes `*args`, so torch.export sees one pytree node holding a tuple |
+| 3 | `layer_norm(): input must be Tensor, not NoneType` | `image_embeds` defaults to None and is consumed **unconditionally** |
+| 4 | `GuardOnDataDependentSymNode: Eq(u0, 1)` | the forward reorders three conditioning streams with boolean indexing |
+| 5 | the equivalence gate, at 1.5e-02 | the gate was measuring the wrong thing - see below |
+
+Attempt 3 is the one worth dwelling on. `forward_requires` - the check that
+caught four spec errors before any GPU ran - did not catch `image_embeds`,
+because **a default of `None` says nothing about whether the body tolerates
+`None`.** A signature is not a contract. The only way to know was to read the
+body, which is now the third time on this project that reading beat inferring.
+
+### What reading it found: 1,985 = 729 + 256 + 1000
+
+HunyuanVideo 1.5 does not hand its blocks three conditioning streams. It
+concatenates them in validity order,
+
+    [valid_image, valid_byt5, valid_mllm, invalid_image, invalid_byt5, invalid_mllm]
+
+with a matching mask - so **every masked position is already at the tail**. And
+it decides which task it is running by inspecting a value:
+`is_t2v = torch.all(image_embeds == 0)`, after which the 729-token vision stream
+is multiplied by `0.0` and masked out entirely.
+
+729 vision semantic tokens + 256 ByT5 + 1000 Qwen2.5-VL = **1,985**, which is
+exactly the text positions Phase 2 measured inside the 12.45 GB attention mask
+on an H200. Source-reading reproducing an independent measurement to the digit
+is the check that the reading was right, and it is now a test.
+
+Three consequences, and they are what Phase 4 is actually built on:
+
+1. **The trim is a truncation.** Everything it removes was masked, so it is
+   exact by construction rather than approximately right. Phase 3 got the same
+   2.00x by patching diffusers' attention dispatcher to `index_select` inside
+   5,400 attention calls; the engine does it once, from input shapes rather than
+   from the mask's contents, so it survives into the graph.
+2. **The mask is dropped, not set to all-ones.** diffusers builds it
+   unconditionally, with no branch to skip:
+   `mask.view(b,1,1,S).repeat(1,1,S,1) & ...` at `S = 113,585`. There is nowhere
+   to put an all-ones short circuit, and leaving the ops in is worse than
+   useless: in the T2V graph the mask would be a `torch.ones` constant, which
+   ONNX constant-folding would fold into a 12.45 GB *constant baked into the
+   engine*. The operations must be absent, not constant.
+3. **A T2V engine and an I2V engine are different engines.** `image_embeds` is
+   bound as zeros, which bakes the T2V branch in. That is what locked decision 8
+   ("T2V first, I2V after") already implied; it is now a property of the
+   artifact, recorded in `dims.json`, because feeding a real image to a T2V
+   engine would take the T2V branch and ignore it in silence.
+
+So the conditioning assembly is ours, and only that: the RoPE, the time
+embedding, both context embedders, all 54 blocks, the output projection and the
+unpatchify are the model's own modules in the model's own order.
+
+### The gate that failed, and why it was the gate that was wrong
+
+A bespoke graph needs a proof that it is the same model, and the first version
+of that proof compared a full forward against bf16 epsilon. It failed at
+**1.5e-02**, twice epsilon. Three measurements sorted out what that meant:
+
+| measurement | result | what it rules out |
+|---|---|---|
+| control: pad the mllm stream to 1000 vs 500, same real tokens | **exactly 0.0** | there is no accumulation noise floor to normalise against, and masked positions are neutral *to the bit* |
+| one block, latent stream | 4.0e-06 | the attention truncation |
+| one block, text stream | 6.0e-04 | the stream assembly |
+| ByT5 embedder | **exactly 0.0** | the unmasked embedder |
+| token refiner | 4.4e-03 | the masked embedder - the worst component, still under epsilon |
+| **one full forward, 54 blocks** | **1.5e-02** | nothing: it is 3.4x the worst component |
+
+Every component is equivalent to within bf16 accumulation. One forward is not,
+by a factor of 3.4. That is `docs/video-amplification.md`'s thesis arriving
+somewhere new - **Phase 2 measured this same trim at 8.87e-06 per attention call
+and the finished clip was 7.14% different** - and it means the structural claim
+is testable per component and *not* testable on the output. So the gate is per
+component, and the forward numbers are reported as context without a verdict.
+
+One detail that decides where the gate may run: the token refiner comparison is
+**exactly zero on CPU and 4.4e-03 on an H200**. The noise floor is a property of
+the kernels, so a gate that passes on a laptop says nothing about the card that
+serves, and this one runs on the card.
+
+It also moved off the CPU for a plainer reason. For one revision the gate ran
+inside the bf16 export on CPU, where two 8.33B forwards over a 9,185-token joint
+sequence cost most of an hour - more than the export it was guarding. **A gate
+nobody can afford to run is not a gate.** On an H200 it is a minute.
+
+### Two bugs the gate found in itself
+
+Both would have reported success:
+
+- The maskless processor was installed by duck-typing any module with `to_q` and
+  `add_q_proj`, which caught the token refiner's own attention - a module with a
+  different processor, no `norm_q`, and no mask problem. It now matches the
+  processor class it replaces, which is narrower and says what it means.
+- Installing it mutates the model, and the gate uses one model for both arms. On
+  the second frame count the "reference" was already maskless, so it compared the
+  graph against itself and reported a perfect match. A green result that proves
+  nothing is worse than a red one, so the processors are snapshotted and
+  restored.
+
 ### Still to build
 
-bf16 exports, then the three FP8 builds. Nothing has been exported yet and no
-GPU has been used in Phase 4 so far.
+The bf16 ONNX, then the three FP8 builds. GPU spend in Phase 4 so far is four
+short H200 runs for the equivalence work and the component isolation, well
+inside the estimate; every spec check and the bf16 export itself run on CPU.
