@@ -335,6 +335,76 @@ def check_determinism(tags: str = "floor720,floor720b", model: str = "hunyuan",
     return out
 
 
+@app.function(image=score_image, volumes={"/clips": clips}, memory=32_000,
+              timeout=3600)
+def paired_metrics(tag_a: str = "seeds-masked", tag_b: str = "seeds-trim",
+                   model: str = "hunyuan", flow: str = "farneback",
+                   prompt: str = "", limit: int | None = None) -> dict:
+    """Two tags rendered over the same seeds, compared per seed.
+
+    A single pair of clips cannot tell a systematic change from one draw of a
+    chaotic process. Rendering the same N seeds both ways and pairing them can:
+    if an optimisation makes clips stiller, every pair moves the same way, and
+    if it merely moves them, the signs scatter.
+
+    Reports the per-seed deltas, how many went each way, and a paired t
+    statistic, because "all six moved down" and "they averaged down" are
+    different claims and only the first is evidence.
+    """
+    import json
+    import sys
+
+    import numpy as np
+
+    sys.path.insert(0, "/root/inference")
+    from video_backends import resolve_flow, score_clip_file
+    from video_score import METRICS, SCORING_PROMPTS
+
+    prompt = prompt or SCORING_PROMPTS[0]
+    estimator = resolve_flow(flow)
+    runs_a = _runs_under(f"/clips/{model}/{tag_a}")
+    runs_b = _runs_under(f"/clips/{model}/{tag_b}")
+    if len(runs_a) != len(runs_b):
+        raise ValueError(f"{tag_a} has {len(runs_a)} runs and {tag_b} has "
+                         f"{len(runs_b)}; pairing needs the same seeds")
+
+    scored_a = [score_clip_file(r, prompt, flow=estimator, limit=limit)
+                for r in runs_a]
+    scored_b = [score_clip_file(r, prompt, flow=estimator, limit=limit)
+                for r in runs_b]
+
+    out: dict = {"tag_a": tag_a, "tag_b": tag_b, "pairs": len(runs_a),
+                 "metrics": {}}
+    print(f"\n[paired] {len(runs_a)} seeds, {tag_b} against {tag_a}", flush=True)
+    for name in METRICS:
+        pairs = [(a[name], b[name]) for a, b in zip(scored_a, scored_b)
+                 if name in a and name in b
+                 and not (np.isnan(a[name]) or np.isnan(b[name]))]
+        if len(pairs) < 2:
+            continue
+        deltas = np.array([b - a for a, b in pairs], dtype=float)
+        down = int((deltas < 0).sum())
+        spread = float(deltas.std(ddof=1))
+        # Paired t: is the mean delta distinguishable from zero given how much
+        # the deltas themselves scatter?
+        t = (float(deltas.mean()) / (spread / np.sqrt(len(deltas)))
+             if spread > 0 else None)
+        row = {"n": len(deltas), "mean_delta": float(deltas.mean()),
+               "std_delta": spread, "down": down, "up": len(deltas) - down,
+               "t": t, "deltas": deltas.round(4).tolist(),
+               "mean_relative": float(
+                   deltas.mean() / np.mean([a for a, _ in pairs]))
+               if np.mean([a for a, _ in pairs]) else None}
+        out["metrics"][name] = row
+        rel = row["mean_relative"]
+        print(f"[paired]   {name:22s} mean {row['mean_delta']:+9.4f}"
+              + (f" ({100 * rel:+6.2f}%)" if rel is not None else "")
+              + f"  {down} down / {len(deltas) - down} up"
+              + (f"  t={t:+.2f}" if t is not None else ""), flush=True)
+    print(json.dumps(out, indent=2, default=str)[:3000], flush=True)
+    return out
+
+
 @app.function(image=score_image, volumes={"/clips": clips}, timeout=600)
 def list_clips() -> dict:
     """What has been rendered, so a scoring pass does not guess at tags."""

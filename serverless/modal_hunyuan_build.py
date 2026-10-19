@@ -423,7 +423,8 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
                    runs: int = 1, gif: bool = True,
                    tile_vae: bool = False,
                    drop_trivial_mask: bool = False,
-                   trim_padded_text: bool = False) -> dict:
+                   trim_padded_text: bool = False,
+                   seed_stride: int = 0) -> dict:
     """A bf16 reference render, timed, with the frames kept for scoring.
 
     The headline number this produces is **the VAE decode share of total time**.
@@ -495,12 +496,18 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
                  "load_seconds": round(load_seconds, 1),
                  "vae_tiling": tile_vae,
                  "drop_trivial_mask": drop_trivial_mask,
-                 "trim_padded_text": trim_padded_text, "runs": []}
+                 "trim_padded_text": trim_padded_text,
+                 "seed_stride": seed_stride, "runs": []}
     if mask_stats is not None:
         out["mask_stats"] = mask_stats
 
     for run in range(runs):
         where = f"/clips/hunyuan/{tag}/run{run}"
+        # seed_stride 0 keeps every run identical, which is what a noise floor
+        # needs. A non-zero stride walks the seed instead, which is what a
+        # paired comparison needs: the same N seeds rendered two ways, so a
+        # difference between the two is not N different samples.
+        run_seed = seed + run * seed_stride
         reset_peak_vram()
         timing_targets = [("transformer", pipe.transformer, "forward"),
                           ("vae_decode", pipe.vae, "decode"),
@@ -512,7 +519,7 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
                 width=width,
                 num_frames=frames,
                 num_inference_steps=steps,
-                generator=torch.Generator("cuda").manual_seed(seed),
+                generator=torch.Generator("cuda").manual_seed(run_seed),
                 output_type="np",
             )
         timing.peak_vram_gb = peak_vram_gb()
@@ -521,7 +528,7 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
         if gif:
             _write_gif(video, f"/clips/hunyuan/{tag}/run{run}.gif")
         clips.commit()
-        entry = dict(timing.as_dict(), path=where,
+        entry = dict(timing.as_dict(), path=where, seed=run_seed,
                      shape=list(getattr(video, "shape", ())))
         out["runs"].append(entry)
         print(f"\n[hyr] run {run}: {timing.summary()}", flush=True)
