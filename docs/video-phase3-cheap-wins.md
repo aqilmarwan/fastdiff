@@ -240,5 +240,77 @@ the 76%-and-up sweep produced.
 Which leaves the question this project keeps having to answer properly. A 42-52%
 motion drop on **one sample** is exactly the shape of evidence that turned out
 to be noise for the trim, and exactly the shape that turned out to be real for
-CFG distillation. Guessing which from a single pair has been wrong twice. Four
-paired seeds each way are rendering.
+CFG distillation. Guessing which from a single pair has been wrong twice.
+
+### Paired, four seeds each way, threshold 0.020
+
+| metric | mean delta | split | paired t |
+|---|---|---|---|
+| **motion_energy** | **-31.9%** | **4 down / 0 up** | **-3.62** |
+| jerk | -29.9% | 4 down / 0 up | -2.61 |
+| warp_residual | -25.8% | 4 down / 0 up | -2.23 |
+| flicker | -57.7% | 4 down / 0 up | -1.33 |
+
+Three degrees of freedom need `t = 3.18` two-tailed at p = 0.05. **Motion energy
+clears it**; the others do not, though every metric is 4 of 4 seeds down.
+
+**So caching is real and it is not free: 1.43x for about a third of the
+on-screen motion.** The single-sample 42-52% was an overestimate, as single
+samples have been throughout, but the effect it pointed at is there.
+
+## The pattern across every lever measured
+
+| lever | speed | what it skips | motion cost |
+|---|---|---|---|
+| trim padded text | **2.00x** | nothing - same arithmetic | **-3.5%**, n.s. (6 seeds) |
+| caching @ 0.020 | 1.43x | 34% of transformer calls | **-31.9%**, t=-3.62 |
+| CFG distillation | 1.96x | 50% of transformer calls | **-49.7%**, t=-7.32 |
+
+Read down the last two columns. **Every optimisation that skips computation in
+the denoising loop costs motion, roughly in proportion to how much it skips.
+The one that skips nothing costs nothing.**
+
+That is a more useful rule than any individual number here, and it is not what
+the brief expected. Section 7 framed the cheap wins as free speed to be measured
+before quantisation; what they actually are is a **trade of motion for time**,
+priced differently by each method. A still video is cheap. The whole difficulty
+is that the metrics which look like quality - flicker, jerk, warp residual - all
+*improve* when motion is traded away, so the trade is invisible without a
+measure that is reported and never scored.
+
+### A prediction for Phase 4, recorded now
+
+FP8 is an approximation of the same computation, so by this rule **FP8 will cost
+motion too**, and its quality gate must watch `motion_energy` or it will read a
+quantised model's stillness as an improvement in temporal stability.
+
+If FP8 turns out to cost motion at a worse rate per unit of speed-up than
+caching does - 1.35x for more than a third - then it is dominated by a cache
+that needs no calibration set, no ONNX export and no TensorRT build, and
+`docs/fp8-when-it-pays.md` should say so plainly.
+
+## Section 7.1: the decision, in writing
+
+Section 7.1 requires a written decision at this point, and a stop.
+
+1. **FP8 will be quantising the base model, not a distilled one.** There is no
+   distilled checkpoint for 720p text-to-video and none announced with a date.
+   The catalog entries will be comparable with the FLUX ones in that respect.
+2. **The trim is adopted as the baseline.** 2.00x, arithmetic-exact per call, no
+   measurable quality cost at six paired seeds. Every later measurement,
+   including the FP8 reference, is taken against the trimmed pipeline. A proper
+   implementation - trimming `encoder_hidden_states` once in the pipeline rather
+   than re-deriving keep indices in 5,400 attention calls - belongs in Phase 4
+   with the engine work.
+3. **Caching is not adopted, and is kept as a priced fallback.** 1.43x for a
+   third of the motion is a bad trade when 2.00x is available for nothing. It
+   becomes interesting only if a step-distilled checkpoint lands and the step
+   count drops far enough that the trade changes.
+4. **The honest headline for `docs/fp8-when-it-pays.md`**: on video, the largest
+   measured win was **not quantisation and not on anyone's list** - it was
+   2.00x from deleting padding that forced an attention mask. Any FP8 result on
+   these models has to be reported against that baseline, not against the
+   as-shipped pipeline, or it will claim credit for work the trim did.
+
+**Stopping here as section 7.1 requires.** Phase 4 needs its own green-light.
+

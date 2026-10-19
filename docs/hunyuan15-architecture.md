@@ -476,3 +476,26 @@ and well inside any claim this project would make.
 
 So the shift is a free choice on latency and is settled on quality alone. Every
 later reference render uses 7.0.
+
+
+## Phase 3: the cheap wins, measured
+
+Full working in `docs/video-phase3-cheap-wins.md`. The table section 7.1 asks
+for, at 480p with 50 steps, four paired seeds per arm:
+
+| lever | speed | what it skips | motion cost |
+|---|---|---|---|
+| trim padded text | **2.00x** | nothing - same arithmetic | -3.5%, not significant |
+| caching @ 0.020 | 1.43x | 34% of transformer calls | **-31.9%**, t=-3.62 |
+| CFG distillation | 1.96x | 50% of transformer calls | **-49.7%**, t=-7.32 |
+| step distillation | - | - | does not exist for T2V |
+
+**Every optimisation that skips computation in the denoising loop costs motion,
+roughly in proportion to how much it skips. The one that skips nothing costs
+nothing.** Flicker, jerk and warp residual all *improve* when motion is traded
+away, so the trade is invisible without `motion_energy`, which is reported and
+never scored.
+
+Adopted: the trim, as the baseline for every later measurement including FP8.
+Not adopted: caching, kept as a priced fallback. Unavailable: distillation at
+the 720p text-to-video envelope.
