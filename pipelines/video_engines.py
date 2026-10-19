@@ -88,6 +88,13 @@ class VideoSpec:
     # engine would take the T2V branch and silently ignore it.
     image_tokens: int = 0
     image_dim: int = 0
+    # The dtype the timestep is traced at, and it is not the same for the two
+    # models. Hunyuan's time_embed keeps whatever it is given, so a float32
+    # timestep makes the modulation float32 and attention then fails with
+    # "query.dtype: BFloat16 ... value.dtype: float". Wan's sinusoidal
+    # projection produces float32 regardless of its input. So this is a measured
+    # per-model fact, not a convention, and "model" means the weights' dtype.
+    timestep_dtype: str = "model"
     # One entry per FP8 build of this model: label -> {"exact", "contains"}.
     # A dict rather than a single pair because on Hunyuan the keep-list is not a
     # detail to inherit, it is the decision - its modulation is 32.85% of its
@@ -462,25 +469,21 @@ def video_dummies(spec: VideoSpec, shape: dict, device="cpu", dtype=None,
 
     dtype = dtype or torch.bfloat16
     kw = {"device": device, "dtype": dtype}
+    timestep_dtype = (dtype if spec.timestep_dtype == "model"
+                      else getattr(torch, spec.timestep_dtype))
     _, channels, lf, lh, lw = shape["latent"]
     tlen = text_len or spec.text_len
 
     available = {
         "hidden_states": lambda: torch.randn(1, channels, lf, lh, lw, **kw),
-        # float32, not the model dtype, because that is what a flow-match
-        # scheduler produces: `scheduler.timesteps` is float32 and the pipeline
-        # expands it unchanged. Tracing it as bf16 made Wan fail with "Input
-        # type (float) and bias type (c10::BFloat16)" - its embedder casts to
-        # float32 internally and then hands the result to a bf16 Linear - and
-        # would have given Hunyuan an engine whose timestep binding disagreed
-        # with its own pipeline.
-        #
         # The value is 500.0 rather than 0.5 or 1.0 on purpose: Wan picks its
         # expert by comparing the *integer* timestep against a boundary, so a
         # value at the boundary would trace the wrong expert, and Phase 2's
-        # measurement of 13-of-40 steps turned on exactly that comparison.
+        # measurement of 13-of-40 steps turned on exactly that comparison. The
+        # dtype is the spec's, because the two models disagree about it - see
+        # VideoSpec.timestep_dtype.
         "timestep": lambda: torch.tensor([500.0], device=device,
-                                         dtype=torch.float32),
+                                         dtype=timestep_dtype),
         "encoder_hidden_states": lambda: torch.randn(1, tlen, spec.text_dim, **kw),
         "encoder_hidden_states_2": lambda: torch.randn(
             1, spec.text_2_len or tlen, spec.text_2_dim, **kw),
@@ -717,6 +720,35 @@ def text_dynamic_shapes(spec: VideoSpec, dynamo: bool, varargs: bool = True):
     return {"dynamic_shapes": (flat,) if varargs else flat}
 
 
+def model_dtype(model):
+    """The dtype the model's *compute* is in, by parameter count.
+
+    `next(model.parameters()).dtype` is the usual idiom and it is a landmine on
+    any model that keeps part of itself in fp32. Wan declares
+
+        _keep_in_fp32_modules = ['rope', 'time_embedder', 'scale_shift_table',
+                                 'norm1', 'norm2', 'norm3']
+
+    so after loading at bf16 it holds 0.03B float32 parameters beside 14.26B
+    bf16 ones - and one of the float32 ones comes first in iteration order. A
+    dummy built from that reported dtype is float32, and the export dies at the
+    very first Conv3d with "Input type (float) and bias type (c10::BFloat16)",
+    which names the symptom and not the cause.
+
+    Counting answers the question that was actually being asked: what dtype do
+    the weights that do the work have. Note that `flux_engines` uses the
+    `next(parameters())` idiom too; it has not bitten there because neither FLUX
+    transformer declares `_keep_in_fp32_modules`, which is luck rather than
+    design.
+    """
+    counts: dict = {}
+    for param in model.parameters():
+        counts[param.dtype] = counts.get(param.dtype, 0) + param.numel()
+    if not counts:
+        raise ValueError(f"{type(model).__name__} has no parameters")
+    return max(counts, key=lambda d: counts[d])
+
+
 def joint_text_keep(spec: VideoSpec, text_len: int | None = None) -> int:
     """How many joint-text positions a T2V graph needs: the valid ones.
 
@@ -760,13 +792,13 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
                                   "neutralised_inputs": list(spec.neutralised_inputs),
                                   "text_trim_required": bool(spec.neutralised_inputs),
                                   "joint_text_keep": joint_text_keep(spec),
-                                  "timestep_dtype": "float32",
+                                  "timestep_dtype": spec.timestep_dtype,
                                   "image_tokens": spec.image_tokens,
                                   "task": "t2v" if spec.image_tokens else "single"})
 
     transformer = transformer.eval()
     device = next(transformer.parameters()).device
-    dtype = next(transformer.parameters()).dtype
+    dtype = model_dtype(transformer)
     # The bespoke graph assembles the conditioning itself, so the dispatcher-level
     # mask patching is only for architectures that trace as they ship.
     bespoke = spec.name in GRAPH_BUILDERS
@@ -1316,7 +1348,7 @@ def verify_component_equivalence(transformer, spec: VideoSpec,
     import torch
 
     device = next(transformer.parameters()).device
-    dtype = next(transformer.parameters()).dtype
+    dtype = model_dtype(transformer)
     kw = {"dtype": dtype, "device": device}
     eps = float(torch.finfo(dtype).eps)
     shipped_pad = spec.text_len_padded - spec.image_tokens - spec.text_2_len
@@ -1324,7 +1356,7 @@ def verify_component_equivalence(transformer, spec: VideoSpec,
     torch.manual_seed(0)
     text = torch.randn(1, text_len, spec.text_dim, **kw)
     text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
-    timestep = torch.tensor([500.0], device=device, dtype=torch.float32)
+    timestep = torch.tensor([500.0], device=device, dtype=dtype)
 
     def relative(a, b) -> float:
         scale = a.float().abs().mean().clamp_min(1e-12)
@@ -1426,12 +1458,12 @@ def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
     shape = latent_shape(spec, height, width, frames)
     _, channels, lf, lh, lw = shape["latent"]
     device = next(transformer.parameters()).device
-    dtype = next(transformer.parameters()).dtype
+    dtype = model_dtype(transformer)
     kw = {"device": device, "dtype": dtype}
 
     torch.manual_seed(0)
     latent = torch.randn(1, channels, lf, lh, lw, **kw)
-    timestep = torch.tensor([500.0], device=device, dtype=torch.float32)
+    timestep = torch.tensor([500.0], device=device, dtype=dtype)
     text = torch.randn(1, text_len, spec.text_dim, **kw)
     text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
     image = torch.zeros(1, spec.image_tokens, spec.image_dim, **kw)

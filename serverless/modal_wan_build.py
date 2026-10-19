@@ -735,7 +735,23 @@ def export_wan_bf16(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
     tf = cls.from_pretrained(repo, subfolder=subfolder,
                              dtype=torch.bfloat16).eval()
     n = sum(p.numel() for p in tf.parameters())
-    print(f"[exp] loaded {n / 1e9:.2f}B params, {n * 2 / 1e9:.1f} GB bf16",
+    # Measured, not asserted. "28.6 GB bf16" was this function's own arithmetic
+    # and said nothing about what was actually loaded, while the export failed
+    # with "Input type (float) and bias type (c10::BFloat16)" at the very first
+    # Conv3d - which only makes sense if the dtypes are not uniform. diffusers
+    # keeps some modules in fp32 on purpose (_keep_in_fp32_modules), and a
+    # dummy built from `next(parameters()).dtype` cannot know that.
+    by_dtype: dict[str, int] = {}
+    for param in tf.parameters():
+        key = str(param.dtype)
+        by_dtype[key] = by_dtype.get(key, 0) + param.numel()
+    conv = tf.patch_embedding
+    print(f"[exp] loaded {n / 1e9:.2f}B params; parameter dtypes "
+          f"{ {k: round(v / 1e9, 2) for k, v in by_dtype.items()} } B\n"
+          f"[exp] first() {next(tf.parameters()).dtype}, patch_embedding "
+          f"weight {conv.weight.dtype} bias "
+          f"{None if conv.bias is None else conv.bias.dtype}, "
+          f"keep_in_fp32 {getattr(type(tf), '_keep_in_fp32_modules', None)}",
           flush=True)
 
     result = export_video_transformer(tf, out, spec, height, width, frames,
@@ -753,3 +769,44 @@ def export_wan_bf16(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
     print(f"\n[exp] wrote {out}: {size / 1e9:.1f} GB\n"
           f"{json.dumps(result, indent=2)}", flush=True)
     return result
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_wan_timestep() -> dict:
+    """What dtype Wan's condition embedder wants, read rather than guessed.
+
+    Wan's bf16 export fails with "Input type (float) and bias type
+    (c10::BFloat16)" at **both** a bf16 and a float32 timestep, which rules out
+    the obvious explanation and means the float32 appears inside the embedder.
+    Two guesses have already been spent here; the body is cheaper to read.
+
+    The class comes from the model's own module, never from a name written here.
+    """
+    import inspect
+
+    import diffusers
+
+    cls = diffusers.WanTransformer3DModel
+    module = inspect.getmodule(cls)
+    out: dict = {"module": module.__name__}
+
+    fsrc = inspect.getsource(cls.forward).splitlines()
+    out["forward_timestep_lines"] = [
+        f"{i}: {line}" for i, line in enumerate(fsrc, 1) if 40 <= i <= 70]
+
+    embedder = type(cls.__init__.__annotations__.get("x", object))  # unused
+    for name, obj in vars(module).items():
+        if inspect.isclass(obj) and "TimeText" in name:
+            out["embedder_class"] = name
+            out["embedder_forward"] = inspect.getsource(obj.forward)[:2500]
+            out["embedder_init"] = [
+                line.strip() for line in inspect.getsource(obj.__init__).splitlines()
+                if "time_embedder" in line or "timesteps_proj" in line
+                or "time_proj" in line]
+    del embedder
+
+    for key, value in out.items():
+        print(f"\n[ts] === {key} ===", flush=True)
+        print(value if isinstance(value, str) else "\n".join(map(str, value)),
+              flush=True)
+    return out

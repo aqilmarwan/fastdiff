@@ -31,6 +31,7 @@ from video_engines import (  # noqa: E402
     latent_shape,
     expected_keep_count,
     joint_text_keep,
+    model_dtype,
     takes_varargs,
     trim_joint_text,
     text_dynamic_shapes,
@@ -360,6 +361,31 @@ def test_expected_keep_count_is_counted_not_guessed():
         raise AssertionError("FAIL: a keep-list matching nothing must raise")
 
 
+def test_model_dtype_counts_rather_than_taking_the_first():
+    """Wan keeps six modules in fp32, and one of them iterates first.
+
+    After loading at bf16 it holds 0.03B float32 parameters beside 14.26B bf16
+    ones, so `next(parameters()).dtype` reports float32 and a dummy built from
+    it dies at the first Conv3d with a message that names the symptom. Counting
+    by parameter answers the question that was being asked.
+    """
+    import torch
+
+    class Mixed(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            # First in iteration order, and deliberately the minority.
+            self.norm = torch.nn.Linear(4, 4).float()
+            self.body = torch.nn.Linear(512, 512).bfloat16()
+
+    model = Mixed()
+    assert next(model.parameters()).dtype is torch.float32, \
+        "FAIL: the fixture must reproduce the trap, not avoid it"
+    assert model_dtype(model) is torch.bfloat16, \
+        f"FAIL: model_dtype said {model_dtype(model)}"
+    print("[vid]   OK model_dtype ignores a float32 minority that iterates first")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -375,4 +401,5 @@ if __name__ == "__main__":
     test_profiles_pin_the_latent_and_open_only_the_text()
     test_dynamic_text_axis_is_built_for_both_exporters()
     test_expected_keep_count_is_counted_not_guessed()
+    test_model_dtype_counts_rather_than_taking_the_first()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
