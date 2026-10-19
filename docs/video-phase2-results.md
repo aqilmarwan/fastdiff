@@ -59,6 +59,14 @@ rather than one per token:
 as long.** Hunyuan is not doing more work; it is using the card three times
 worse. The whole gap is utilisation.
 
+> **Half of it has since been recovered.** The cause was padded text forcing a
+> dense attention mask; trimming it is arithmetic-exact and takes the envelope
+> clip from 3650.7 s to **1828.6 s**, utilisation from 17.0% to **34.1%**, and
+> peak VRAM from 88.4 GB to 64.0 GB. HunyuanVideo 1.5 is now 1.86x slower than
+> Wan rather than 3.71x. See `docs/video-amplification.md`. The table below is
+> the as-shipped measurement, kept because the FP8 argument it supports is
+> unchanged and because the prediction it falsified was made against it.
+
 That also explains the 2.81 exponent, which was never a real scaling law: it was
 two different utilisation regimes being fitted as though they were one curve.
 
@@ -96,8 +104,19 @@ onto an unmasked flash path is worth more than FP8 and distillation combined.**
 If it is already unmasked, the cause is shape, and shape is not fixable - in
 which case Wan is simply the better engine and the catalog should say so.
 
-Either way this is the first question Phase 3 should answer, because 3x of
-utilisation is larger than anything Phase 4 can win.
+### Tested: the prediction was right, and for a reason it did not name
+
+The attention is masked, and the mask hides nothing but padded text - 1,966
+positions of 113,585, carrying a prompt of about 19 tokens in a stream padded to
+1,985. The prediction said "forcing it onto an unmasked flash path"; the actual
+move is to trim the padding, after which no mask is needed. **2.00x, exact to
+8.87e-06 relative, 450x below bf16 epsilon.** More than FP8's best measured
+result and distillation has not been tried yet.
+
+Hypothesis 1 therefore accounts for half the gap. Hypotheses 2 and 3 - 16 heads
+at dim 2048, and 108 attention-and-FFN pairs against Wan's 40 - are left holding
+the remaining 1.86x, and both are shape, which is not fixable. If that stands,
+Wan is the faster engine by a clear margin and the catalog should say so.
 
 ## What this does to the FP8 case
 

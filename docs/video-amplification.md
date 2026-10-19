@@ -86,14 +86,48 @@ HunyuanVideo 1.5 is byte-identical across containers and Wan 2.2 is not. That
 now reads as Wan's kernel selection varying between processes, amplified the
 same way - not as Wan being a sloppier model. The two facts have one mechanism.
 
+## At 50 steps it does not happen
+
+The obvious worry about the 8-step result is that more steps means more
+compounding. The envelope render settles it the other way: 121 frames at 720p,
+50 steps, shift 7.0, trimmed against masked, and the two clips are the **same
+sample**. Same composition, same lighting, same gait phase at every frame index
+checked, differing only in water detail.
+
+So the amplification is a property of how far the trajectory is from
+convergence, not of how many chances it has to compound. At 8 steps the
+sampler is nowhere near its attractor and a sub-epsilon nudge picks a different
+one; at 50 it is close enough that the same nudge is absorbed.
+
+That is a useful thing to know before Phase 3 reports on distillation, which
+exists to cut exactly this step count. **A distilled model is more sensitive to
+numerical change than the model it came from**, so an FP8 result measured at 8
+steps will look worse than the same engine at 50 for reasons that have nothing
+to do with the quantisation.
+
+## And the speed-up at the envelope
+
+| | masked | trimmed |
+|---|---|---|
+| transformer per call | 36314 ms | **18106 ms** |
+| total per clip | 3650.7 s | **1828.6 s** |
+| peak VRAM | 88.4 GB | **64.0 GB** |
+| H200 utilisation | 17.0% | **34.1%** |
+
+**2.00x, and 24.4 GB.** 5,400 attention calls trimmed from 113,585 tokens to
+111,619 - the same 1,966 padded positions as at 480p, because the text padding
+is a fixed width.
+
+Against Wan 2.2 at the same envelope, HunyuanVideo 1.5 was 3.71x slower and is
+now **1.86x**. The gap that `docs/video-phase2-results.md` called structural
+was half padding.
+
 ## What is still open
 
-- Whether the 14.6% motion drop is systematic or one sample of a distribution.
-  It is a single pair of clips and the trajectory is chaotic, so a different
-  sample is expected; a *consistently stiller* model would be a real regression.
-  Settling it needs several trimmed and untrimmed renders, compared as
-  distributions rather than as a pair.
-- Whether the difference shrinks at 50 steps, where the trajectory is better
-  converged, or grows, since there are more steps to compound through.
-
-Neither changes the speed result, which is arithmetic-exact and measured.
+- Whether the 14.6% motion drop seen at 8 steps is systematic or one sample of
+  a distribution. It does not appear at 50 steps, which is the envelope and the
+  configuration that matters, but a distilled model runs at 8.
+- Whether Wan carries the same padding cost. Its text goes through
+  cross-attention rather than the self-attention sequence, so the mask question
+  is different and the 1,966 tokens are much cheaper, but it has not been
+  measured.
