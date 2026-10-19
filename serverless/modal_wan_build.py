@@ -810,3 +810,255 @@ def inspect_wan_timestep() -> dict:
         print(value if isinstance(value, str) else "\n".join(map(str, value)),
               flush=True)
     return out
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=140_000, timeout=14400)
+def capture_wan_calibration(repo: str = WAN_CANDIDATES[0], prompts: int = 2,
+                            steps: int = 20, keep: int = 8,
+                            height: int = 720, width: int = 1280,
+                            frames: int = 81, seed: int = 20261019) -> dict:
+    """Capture both experts' inputs in one run, and split them by timestep.
+
+    Section 8.3's hard requirement for this model: each expert only ever sees
+    its own half of the trajectory, so one calibration loop over the whole
+    schedule covers neither correctly. Capturing from the running pipeline makes
+    the split fall out of the data - every sample carries the timestep it was
+    taken at - rather than depending on a boundary computed here.
+
+    And the boundary is read from the pipeline rather than from
+    `boundary_ratio * num_train_timesteps`, because Phase 2 established that
+    `WanPipeline` compares the **integer** timestep: the closed form in sigma
+    space predicted 12 of 40 high-noise steps and the pipeline ran 13, with step
+    12's sigma of 0.875156 truncating to exactly the boundary. Getting that
+    wrong here would calibrate one expert on a step the other runs.
+
+    Both experts are captured in one pass, which is the only way to get them
+    from the same trajectory - and therefore the only way the two FP8 plans are
+    comparable.
+    """
+    import json
+    import pathlib
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from diffusers import AutoencoderKLWan, WanPipeline
+
+    from video_engines import (WAN22_A14B, capture_transformer_inputs,
+                               split_by_expert, thin_calibration)
+    from video_score import CALIBRATION_PROMPTS, assert_disjoint
+
+    assert_disjoint()
+    spec = WAN22_A14B
+    out = pathlib.Path("/onnx") / f"{spec.name}-calibration"
+    out.mkdir(parents=True, exist_ok=True)
+
+    vae = AutoencoderKLWan.from_pretrained(repo, subfolder="vae",
+                                           torch_dtype=torch.float32)
+    pipe = WanPipeline.from_pretrained(repo, vae=vae,
+                                       torch_dtype=torch.bfloat16).to("cuda")
+    if hasattr(pipe.vae, "enable_tiling"):
+        pipe.vae.enable_tiling()
+
+    boundary_ratio = pipe.config.get("boundary_ratio")
+    num_train = pipe.scheduler.config.num_train_timesteps
+    boundary = boundary_ratio * num_train
+    print(f"[cal] boundary_ratio {boundary_ratio} -> integer timestep "
+          f"boundary {boundary}", flush=True)
+
+    # Two hooks, because the pipeline holds two transformers and only runs one
+    # per step. Each store therefore contains exactly that expert's steps, and
+    # split_by_expert is then a check on the capture rather than the mechanism.
+    stores: dict[str, list] = {"high_noise": [], "low_noise": []}
+    handles = [
+        capture_transformer_inputs(pipe.transformer, stores["high_noise"]),
+        capture_transformer_inputs(pipe.transformer_2, stores["low_noise"]),
+    ]
+
+    started = time.time()
+    for i in range(prompts):
+        prompt = CALIBRATION_PROMPTS[i % len(CALIBRATION_PROMPTS)]
+        print(f"[cal] prompt {i}: {prompt[:60]}", flush=True)
+        pipe(prompt=prompt, height=height, width=width, num_frames=frames,
+             num_inference_steps=steps,
+             generator=torch.Generator("cuda").manual_seed(seed + i))
+    calls = [h.stop() for h in handles]
+    elapsed = time.time() - started
+
+    meta: dict = {
+        "repo": repo, "spec": spec.name, "prompts": prompts, "steps": steps,
+        "boundary_ratio": boundary_ratio, "boundary_timestep": boundary,
+        "seconds": round(elapsed, 1), "seed": seed, "calls_per_expert": calls,
+        "height": height, "width": width, "frames": frames, "experts": {},
+    }
+    for expert, store in stores.items():
+        samples = thin_calibration(store, keep=keep * prompts)
+        torch.save(samples, out / f"samples-{expert}.pt")
+        timesteps = [float(s["timestep"].flatten()[0]) for s in samples]
+        # The check: every sample this expert ran must fall on its own side of
+        # the integer boundary. If one does not, the capture is wrong and so is
+        # everything calibrated from it.
+        split = split_by_expert(samples, boundary)
+        wrong = len(split["low_noise" if expert == "high_noise" else "high_noise"])
+        meta["experts"][expert] = {
+            "captured": len(store), "kept": len(samples),
+            "timesteps": timesteps,
+            "timestep_range": [min(timesteps), max(timesteps)] if timesteps else [],
+            "on_wrong_side_of_boundary": wrong,
+            "fields": sorted(samples[0]) if samples else [],
+        }
+        print(f"[cal] {expert}: {len(store)} forwards, kept {len(samples)}, "
+              f"timesteps {min(timesteps):.0f}-{max(timesteps):.0f}, "
+              f"{wrong} on the wrong side of {boundary}", flush=True)
+
+    (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+    onnx_cache.commit()
+    print(f"\n[cal] {json.dumps(meta, indent=2)}", flush=True)
+
+    misplaced = {e: d["on_wrong_side_of_boundary"]
+                 for e, d in meta["experts"].items()
+                 if d["on_wrong_side_of_boundary"]}
+    if misplaced:
+        raise RuntimeError(
+            f"captured samples fall on the wrong side of the integer boundary "
+            f"{boundary}: {misplaced}. Either the boundary read here is wrong or "
+            f"the pipeline routes differently than Phase 2 measured, and "
+            f"calibrating per expert on this data would train each one on steps "
+            f"the other runs.")
+    return meta
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=400_000, cpu=16.0, timeout=28800)
+def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
+                   keep_list: str = "conservative", height: int = 720,
+                   width: int = 1280, frames: int = 81,
+                   force: bool = False) -> dict:
+    """FP8 ONNX for one Wan expert, calibrated on that expert's own steps.
+
+    One keep-list, not two. Wan's per-block modulation is a bare
+    `scale_shift_table` parameter that ModelOpt cannot quantise whatever a
+    keep-list says, so keeping it safe is free by construction and there is no
+    aggressive variant to try - its only quantisable modulation module is the
+    shared `time_proj`, and holding that back costs 1.63% of the weight.
+    Dropping it too would hold back 0.0%, which
+    `disable_fp8_on_fragile_layers` raises on by design.
+
+    Phase 0 predicted a plan-size ratio of 0.50 to 0.58 here against a floor of
+    0.508, and that FP8 pays. A ratio above 0.75 would falsify the share-based
+    method outright rather than just this prediction, which is why section 8.5
+    says to stop and report on it instead of benchmarking it.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+    import modelopt.torch.quantization as mtq
+
+    from flux_engines import (convert_fp8_zero_points,
+                              disable_fp8_on_fragile_layers,
+                              prepare_fp8_export)
+    from model_probe import read_config
+    from video_engines import (WAN22_A14B, KeepListSpec, calibration_loop,
+                               expected_keep_count, export_video_transformer,
+                               latent_shape, video_profiles)
+
+    spec = WAN22_A14B
+    if expert not in spec.experts:
+        raise ValueError(f"expert must be one of {spec.experts}, got {expert!r}")
+    if keep_list not in spec.keep_lists:
+        raise ValueError(f"keep_list must be one of {sorted(spec.keep_lists)}")
+    keep = spec.keep_lists[keep_list]
+    subfolder = "transformer" if expert == "high_noise" else "transformer_2"
+    shape = latent_shape(spec, height, width, frames)
+    out = (pathlib.Path("/onnx")
+           / f"{spec.name}-{width}x{height}-{frames}f-fp8-{expert}")
+
+    if (out / "transformer.onnx").exists() and not force:
+        print(f"[fp8] already exported, reusing {out}", flush=True)
+        onnx_cache.commit()
+        return {"onnx_dir": str(out), "reused": True, "expert": expert}
+
+    calib_dir = pathlib.Path("/onnx") / f"{spec.name}-calibration"
+    samples_path = calib_dir / f"samples-{expert}.pt"
+    if not samples_path.exists():
+        raise RuntimeError(
+            f"no calibration for {expert} at {samples_path}; run "
+            f"capture_wan_calibration first. This expert only ever sees its own "
+            f"half of the trajectory, so calibrating it on the full schedule - "
+            f"or on the other expert's steps - covers neither correctly.")
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors; weights_only=True loads tensors only, never pickled code
+    samples = torch.load(samples_path, map_location="cpu", weights_only=True)
+    calib_meta = json.loads((calib_dir / "meta.json").read_text())
+    span = calib_meta["experts"][expert]["timestep_range"]
+    print(f"[fp8] {len(samples)} captured forwards for {expert}, timesteps "
+          f"{span[0]:.0f}-{span[1]:.0f} (boundary "
+          f"{calib_meta['boundary_timestep']})", flush=True)
+
+    def vram(tag: str) -> None:
+        free, total = torch.cuda.mem_get_info()
+        print(f"[fp8] {tag}: {(total - free) / 1e9:.1f} GB of {total / 1e9:.1f} GB",
+              flush=True)
+
+    cfg = read_config(repo, f"{subfolder}/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    tf = cls.from_pretrained(repo, subfolder=subfolder,
+                             dtype=torch.bfloat16).to("cuda").eval()
+    n_params = sum(p.numel() for p in tf.parameters())
+    print(f"[fp8] loaded {cfg['_class_name']} {expert}: "
+          f"{n_params / 1e9:.2f}B params", flush=True)
+    vram("transformer loaded")
+
+    min_expected = expected_keep_count(tf, keep)
+    print(f"[fp8] keep-list '{keep_list}' should protect {min_expected} modules",
+          flush=True)
+
+    mtq.quantize(tf, mtq.FP8_DEFAULT_CFG,
+                 lambda m: calibration_loop(m, samples, spec, device="cuda"))
+    vram("after PTQ")
+
+    kept = disable_fp8_on_fragile_layers(
+        tf, spec=KeepListSpec.of(spec, keep_list), min_expected=min_expected)
+    print(f"[fp8] kept {kept} fragile modules out of FP8", flush=True)
+
+    rescaled = prepare_fp8_export(tf)
+    print(f"[fp8] rescaled {rescaled} quantizers (amax x 127/448 -> INT8 Q/DQ)",
+          flush=True)
+
+    # Calibrate on the GPU, trace on the CPU: the legacy exporter runs a real
+    # forward and retains every activation, which OOMed a 140 GB H200 on FLUX.2
+    # at half this size.
+    print("[fp8] moving to CPU for the trace", flush=True)
+    tf = tf.to("cpu")
+    torch.cuda.empty_cache()
+    vram("after moving to CPU")
+
+    result = export_video_transformer(tf, out, spec, height, width, frames,
+                                      precision="fp8", dynamo=False)
+    n_zp = convert_fp8_zero_points(out / "transformer.onnx")
+    print(f"[fp8] rewrote {n_zp} zero-points to E4M3", flush=True)
+
+    profiles = {k: [list(s) for s in v]
+                for k, v in video_profiles(spec, shape).items()}
+    (out / "profiles.json").write_text(json.dumps(profiles, indent=2))
+    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
+    result.update({"expert": expert, "subfolder": subfolder,
+                   "keep_list": keep_list, "kept_modules": kept,
+                   "min_expected": min_expected, "rescaled": rescaled,
+                   "zero_points": n_zp, "params": n_params,
+                   "bytes_on_disk": size,
+                   "calibration_timestep_range": span})
+    onnx_cache.commit()
+    print(f"\n[fp8] wrote {out}: {size / 1e9:.1f} GB\n"
+          f"{json.dumps(result, indent=2, default=str)}", flush=True)
+    return result
