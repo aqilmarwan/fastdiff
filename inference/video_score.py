@@ -172,6 +172,20 @@ def _as_float(frames) -> np.ndarray:
     return out * 255.0 if out.max() <= 1.0 else out
 
 
+def _frame_as_float(frame) -> np.ndarray:
+    """[H, W, C] float32 in 0-255. The single-frame counterpart to `_as_float`.
+
+    Seam checking compares one frame against one frame, so it cannot reuse
+    `_as_float`, which requires at least two frames because every other metric
+    here is temporal.
+    """
+    arr = np.asarray(frame)
+    if arr.ndim != 3 or arr.shape[-1] not in (1, 3):
+        raise ValueError(f"expected a single [H, W, C] frame, got {arr.shape}")
+    out = arr.astype(np.float32)
+    return out * 255.0 if out.max() <= 1.0 else out
+
+
 def mean_pixel_delta(reference, candidate) -> float:
     """Mean absolute difference between two clips, on a 0-255 scale."""
     a, b = _as_float(reference), _as_float(candidate)
@@ -473,6 +487,11 @@ def reference_profile(reports: Sequence[dict],
         expected[name] = float(np.mean(values))
         if n < MIN_SAMPLES_PER_METRIC:
             continue
+        # A diagnostic is never judged, so a tolerance for it would appear in
+        # the gate's table meaning nothing. Its expected value is still
+        # recorded, because reading the judged metrics depends on it.
+        if not METRICS[name].judged:
+            continue
         spread = float(np.std(values, ddof=1))
         tolerance[name] = (_t_quantile(confidence, n - 1) * spread
                            * float(np.sqrt(1.0 + 1.0 / n)))
@@ -528,6 +547,73 @@ class VideoVerdict:
         if self.unmeasured:
             parts.append("not measured: " + ", ".join(sorted(self.unmeasured)))
         return parts[0] + " " + "; ".join(parts[1:])
+
+
+def seam_spikes(reference, candidate, border: int = 4, window: int = 21,
+                z_threshold: float = 5.0) -> dict:
+    """Locate narrow, regularly spaced differences: the signature of tiled decode.
+
+    Tiled VAE decode splits the latent, decodes each tile and blends the seams.
+    When the blend is wrong the result is a grid of thin lines, and a mean pixel
+    difference will not show it: the lines are a handful of columns out of 1280,
+    so they vanish into an average that content edges already dominate.
+
+    Two things separate a seam from ordinary numerical disagreement. A seam is
+    **narrow** - one to three pixels against a locally smooth background, which a
+    z-score against a moving average finds. And a seam is **periodic**, because
+    tiles are a fixed size, which the gaps between detections show. Content edges
+    are neither: they are broad and they land wherever the subject is.
+
+    Returns the detections per axis and their gaps, so the caller can see the
+    evidence rather than trust a boolean. Checked against HunyuanVideo 1.5 at
+    720p with tiling on: 5 column and 4 row detections, in 2-3 pixel clusters
+    343 and 428 apart, sitting on the water splash and the dog's ear. Irregular
+    and on content, so not seams.
+    """
+    a, b = _frame_as_float(reference), _frame_as_float(candidate)
+    if a.shape != b.shape:
+        raise ValueError(f"frames differ in shape: {a.shape} vs {b.shape}")
+    diff = np.abs(a - b).mean(axis=-1)
+    if border:
+        if 2 * border >= min(diff.shape):
+            raise ValueError(f"border {border} leaves no pixels in {diff.shape}")
+        diff = diff[border:-border, border:-border]
+    out: dict = {"mean_abs_diff": float(diff.mean()),
+                 "max_abs_diff": float(diff.max())}
+    half = window // 2
+    for axis, label in ((0, "column"), (1, "row")):
+        profile = diff.mean(axis=axis)
+        local = profile - np.convolve(profile, np.ones(window) / window,
+                                      mode="same")
+        spread = float(local.std())
+        if spread == 0.0:
+            out[label] = {"positions": [], "gaps": [], "max_z": 0.0}
+            continue
+        z = local / spread
+        # The moving average is unreliable within half a window of each end, and
+        # a frame edge is not a seam.
+        inner = z[half:-half] if len(z) > window else z
+        hits = (np.where(inner > z_threshold)[0] + half + border).tolist()
+        out[label] = {"positions": hits,
+                      "gaps": np.diff(hits).tolist() if len(hits) > 1 else [],
+                      "max_z": float(inner.max())}
+    return out
+
+
+def looks_periodic(gaps: Sequence[int], minimum: int = 8,
+                   tolerance: float = 0.1) -> bool:
+    """Do these gaps repeat at one spacing, as tile boundaries would?
+
+    Clusters of adjacent pixels are collapsed first, because a seam two pixels
+    wide reports a gap of 1 that says nothing about tile size. What is left has
+    to repeat: a constant spacing within `tolerance`, over at least three
+    boundaries, is a grid. Anything else is content.
+    """
+    wide = [g for g in gaps if g >= minimum]
+    if len(wide) < 2:
+        return False
+    mean = float(np.mean(wide))
+    return mean > 0 and all(abs(g - mean) <= tolerance * mean for g in wide)
 
 
 def widen_floor(floor: dict[str, float], reference: dict, benchmark: dict,

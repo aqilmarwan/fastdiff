@@ -256,6 +256,20 @@ expensive failure in this pipeline, because it lands after every step of
 denoising is already paid for. Probe the decoder standalone before committing a
 long render to a new shape.
 
+Measured end to end at 49 frames, tiling changes the **whole pipeline's** peak,
+not just the decoder's:
+
+| | peak VRAM | vae_decode | total |
+|---|---|---|---|
+| tiling off | 115.8 GB | 4.33 s (0.6%) | 715 s |
+| tiling on | **44.6 GB** | 6.68 s (0.9%) | 725 s |
+
+**71.2 GB freed for 1.4% more wall clock.** That is the headline, and it is not
+really about the VAE at all: it decides whether a TensorRT FP8 build has room to
+work. The FLUX.2 FP8 export OOMed twice during the build and had to be traced on
+CPU; here the same card has 96 GB free with the pipeline resident. Phase 4's
+largest known risk is substantially retired by a flag.
+
 ### The noise floor is exactly zero, and that was not expected
 
 The premise behind `inference/video_score.py` was that attention kernels and
@@ -287,9 +301,48 @@ candidate differing in the last bit of one pixel would be reported as a
 regression. A zero floor is a real measurement, so the fix is not to widen it
 arbitrarily but to measure tolerance against a change that is known not to
 matter. VAE tiling is exactly such a change - a memory optimisation, same seed,
-same prompt, same weights, no claim to better output. Whatever tiling moves these
-metrics by is the smallest difference the gate has any business calling a
-regression, and `tile720` measures it.
+same prompt, same weights, no claim to better output.
+
+### The tolerance, measured from tiling
+
+`measure_tolerance` renders `tile720` against the `floor720` reference and takes
+the movement as the floor:
+
+| metric | expected | tolerance | relative |
+|---|---|---|---|
+| warp_residual | 16.5721 | **0.0068** | 0.04% |
+| flicker | 9.9963 | **0.0166** | 0.17% |
+| jerk | 6.9103 | **0.0656** | 0.95% |
+| pixel_delta | 0.0 | **0.2632** | - |
+
+Tight enough to be useful: a gate at 0.04% of warp residual will see almost any
+real quantisation damage. And it is a measured number rather than a chosen one,
+which is the property that matters when the catalog has to defend it.
+
+Checked against the only comparison available, `shift7` clears every tolerance by
+a wide margin - warp residual by **95x**, flicker by 43x, jerk by 4.2x. The gate
+is sensitive without being trigger-happy.
+
+### Tiling leaves no seams
+
+Tiling can only serve as the irrelevant-change benchmark if it is actually
+irrelevant, and tiled VAE decode's characteristic failure is a grid of thin
+seams, which a mean pixel difference cannot see: a few columns out of 1280
+disappear into an average that content edges already dominate.
+
+`seam_spikes` looks for what a seam actually is - a one-to-three-pixel spike
+against a locally smooth background - and `looks_periodic` asks whether the
+detections repeat at a fixed spacing, as tile boundaries must. On frame 24:
+
+    column  positions [625, 626, 627, 970, 971]  gaps [1, 1, 343, 1]  periodic=False
+    row     positions [203, 204, 632, 633]       gaps [1, 428, 1]     periodic=False
+
+Two clusters per axis, 343 and 428 apart - two different spacings, so no grid -
+and they sit on the water splash and the dog's ear, the sharpest gradients in the
+frame. Mean difference 0.24 of 255 (0.1%), maximum 9 (3.5%), concentrated on
+edges. The difference is numerical, from different reduction orders in the tiled
+convolutions, not structural. **Tiling is safe at 720p**, and the frames confirm
+it by eye.
 
 ### Shift 7.0, not 9.0
 

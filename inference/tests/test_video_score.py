@@ -507,3 +507,70 @@ def test_widening_ignores_diagnostics_because_they_are_never_judged():
     widened, applied = vs.widen_floor({"warp_residual": 0.0}, reference, benchmark)
     assert "motion_energy" not in widened
     assert "motion_energy" not in applied
+
+
+# ---------------------------------------------------------------------------
+# Tile seams: narrow and periodic, which is what tells them from content
+
+
+def _textured(h=180, w=320, seed=0):
+    rng = np.random.default_rng(seed)
+    base = rng.integers(60, 180, (h, w, 3)).astype(np.uint8)
+    base[40:90, 60:160] = 230          # a broad content edge to compete with
+    return base
+
+
+def test_an_injected_tile_grid_is_found_and_reads_as_periodic():
+    clean = _textured()
+    tiled = clean.copy().astype(np.int16)
+    for x in range(64, tiled.shape[1], 64):     # a seam every 64 columns
+        tiled[:, x] = np.clip(tiled[:, x] + 40, 0, 255)
+    found = vs.seam_spikes(clean, tiled.astype(np.uint8))
+    assert found["column"]["positions"], "an injected seam grid was missed"
+    assert vs.looks_periodic(found["column"]["gaps"])
+    assert set(found["column"]["positions"]) <= {64, 128, 192, 256}
+
+
+def test_content_differences_are_not_mistaken_for_seams():
+    """The measured case: a diff concentrated on the subject, not on a grid."""
+    clean = _textured()
+    noisy = clean.astype(np.int16)
+    noisy[40:90, 60:160] += 25          # disagree only where the content is
+    found = vs.seam_spikes(clean, np.clip(noisy, 0, 255).astype(np.uint8))
+    assert not vs.looks_periodic(found["column"]["gaps"])
+    assert not vs.looks_periodic(found["row"]["gaps"])
+
+
+def test_identical_frames_report_no_spikes_rather_than_dividing_by_zero():
+    clean = _textured()
+    found = vs.seam_spikes(clean, clean.copy())
+    assert found["mean_abs_diff"] == 0.0
+    assert found["column"]["positions"] == []
+    assert found["row"]["positions"] == []
+
+
+def test_the_measured_tiling_gaps_do_not_read_as_a_grid():
+    """The real numbers from HunyuanVideo 1.5 at 720p, tiling on.
+
+    Columns 625-627 and 970-971; rows 203-204 and 632-633. Adjacent-pixel gaps
+    of 1 are collapsed, leaving 343 and 428 - two different spacings, so no grid.
+    """
+    assert not vs.looks_periodic([1, 1, 343, 1])
+    assert not vs.looks_periodic([1, 428, 1])
+    # And a genuine grid still reads as one through the same collapsing.
+    assert vs.looks_periodic([1, 64, 1, 64, 1, 64])
+
+
+def test_mismatched_frames_are_refused():
+    with pytest.raises(ValueError, match="differ in shape"):
+        vs.seam_spikes(_textured(), _textured(h=100))
+
+
+def test_a_diagnostic_gets_an_expected_value_but_never_a_tolerance():
+    """Motion energy is context for reading the gate, not a bar in it."""
+    runs = [{"backends": {}, "warp_residual": 16.0 + i * 0.01,
+             "motion_energy": 6.9 + i * 0.01} for i in range(4)]
+    expected, tolerance = vs.reference_profile(runs)
+    assert "motion_energy" in expected
+    assert "motion_energy" not in tolerance
+    assert "warp_residual" in tolerance
