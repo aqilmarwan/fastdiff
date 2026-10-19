@@ -422,7 +422,8 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
                    shift: float | None = None, guidance: float | None = None,
                    runs: int = 1, gif: bool = True,
                    tile_vae: bool = False,
-                   drop_trivial_mask: bool = False) -> dict:
+                   drop_trivial_mask: bool = False,
+                   trim_padded_text: bool = False) -> dict:
     """A bf16 reference render, timed, with the frames kept for scoring.
 
     The headline number this produces is **the VAE decode share of total time**.
@@ -481,7 +482,8 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
     if tile_vae and hasattr(pipe.vae, "enable_tiling"):
         pipe.vae.enable_tiling()
 
-    mask_stats = _drop_trivial_attention_mask() if drop_trivial_mask else None
+    mask_stats = (_drop_trivial_attention_mask(trim=trim_padded_text)
+                  if (drop_trivial_mask or trim_padded_text) else None)
     print(f"[hyr] shift {effective_shift}, guidance {guidance_used}, "
           f"vae tiling {tile_vae}, drop trivial mask {drop_trivial_mask}",
           flush=True)
@@ -492,7 +494,8 @@ def render_hunyuan(tag: str = "smoke", variant: str = PRIMARY,
                  "shift": effective_shift, "guidance": guidance_used,
                  "load_seconds": round(load_seconds, 1),
                  "vae_tiling": tile_vae,
-                 "drop_trivial_mask": drop_trivial_mask, "runs": []}
+                 "drop_trivial_mask": drop_trivial_mask,
+                 "trim_padded_text": trim_padded_text, "runs": []}
     if mask_stats is not None:
         out["mask_stats"] = mask_stats
 
@@ -761,20 +764,23 @@ def benchmark_attention_mask(seq_lens: str = "8192,16384,32768,65536",
         k = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
         v = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
 
-        def timed(mask):
+        # Explicit arguments rather than a closure: the loop deletes q, k and v
+        # at the end of each iteration to free 400 MB before the next sequence
+        # length, and a closure over a deleted name is a trap.
+        def timed(query, key, value, mask):
             for _ in range(warmup):
-                F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+                F.scaled_dot_product_attention(query, key, value, attn_mask=mask)
             torch.cuda.synchronize()
             start = time.perf_counter()
             for _ in range(iters):
-                F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+                F.scaled_dot_product_attention(query, key, value, attn_mask=mask)
             torch.cuda.synchronize()
             return (time.perf_counter() - start) / iters
 
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
         try:
-            row["unmasked_ms"] = round(timed(None) * 1000, 2)
+            row["unmasked_ms"] = round(timed(q, k, v, None) * 1000, 2)
             row["unmasked_peak_gb"] = round(
                 torch.cuda.max_memory_allocated() / 1e9, 2)
         except torch.OutOfMemoryError as exc:
@@ -788,7 +794,7 @@ def benchmark_attention_mask(seq_lens: str = "8192,16384,32768,65536",
             base = torch.ones(1, seq, device="cuda", dtype=torch.bool)
             m1 = base.view(1, 1, 1, seq).repeat(1, 1, seq, 1)
             mask = (m1 & m1.transpose(2, 3)).bool()
-            row["masked_ms"] = round(timed(mask) * 1000, 2)
+            row["masked_ms"] = round(timed(q, k, v, mask) * 1000, 2)
             row["masked_peak_gb"] = round(
                 torch.cuda.max_memory_allocated() / 1e9, 2)
             del mask, m1, base
@@ -810,7 +816,7 @@ def benchmark_attention_mask(seq_lens: str = "8192,16384,32768,65536",
     return {"results": results}
 
 
-def _drop_trivial_attention_mask() -> dict:
+def _drop_trivial_attention_mask(trim: bool = False) -> dict:
     """Pass `None` instead of an all-True mask, and count how often that happens.
 
     `benchmark_attention_mask` measured the dense mask costing **1.94x** on
@@ -848,7 +854,8 @@ def _drop_trivial_attention_mask() -> dict:
         processor = getattr(module, "HunyuanVideo15AttnProcessor2_0")
     module = inspect.getmodule(processor)
     original = module.dispatch_attention_fn
-    stats = {"calls": 0, "mask_dropped": 0, "mask_kept": 0, "mask_none": 0}
+    stats = {"calls": 0, "mask_dropped": 0, "mask_kept": 0, "mask_none": 0,
+             "mask_trimmed": 0}
 
     def patched(query, key, value, attn_mask=None, **kwargs):
         stats["calls"] += 1
@@ -857,10 +864,106 @@ def _drop_trivial_attention_mask() -> dict:
         elif attn_mask.dtype == torch.bool and bool(attn_mask.all()):
             stats["mask_dropped"] += 1
             attn_mask = None
+        elif trim:
+            # The mask factorises as `base & base.T`, and `base[0]` is True
+            # because it is a video token, so row 0 is `base` itself. Every
+            # False in it is a padded text position that contributes nothing
+            # to any kept output. Dropping those keys and values makes the
+            # mask unnecessary, which puts the call back on the flash path.
+            base = attn_mask[0, 0, 0]
+            keep = base.nonzero(as_tuple=True)[0]
+            stats["mask_trimmed"] += 1
+            stats.setdefault("trimmed_from", int(base.numel()))
+            stats.setdefault("trimmed_to", int(keep.numel()))
+            out = original(query.index_select(1, keep),
+                           key.index_select(1, keep),
+                           value.index_select(1, keep), attn_mask=None,
+                           **kwargs)
+            # Masked query positions are padding and are discarded downstream;
+            # zeros there cannot reach a kept output, because the mask excluded
+            # them from every kept query's attention in the first place.
+            full = out.new_zeros(out.shape[0], base.numel(), *out.shape[2:])
+            full.index_copy_(1, keep, out)
+            return full
         else:
             stats["mask_kept"] += 1
+            if "masked_positions" not in stats:
+                # The mask is `base & base.T`, and `base` is True over every
+                # video token because the processor's F.pad fills them that
+                # way, so row 0 is `base` itself. Counting its False entries
+                # says how many positions the 12.45 GB tensor exists to hide -
+                # and therefore whether trimming the padding would remove the
+                # need for it entirely.
+                row = attn_mask[0, 0, 0]
+                stats["mask_shape"] = list(attn_mask.shape)
+                stats["mask_width"] = int(row.numel())
+                stats["masked_positions"] = int((~row).sum().item())
+                stats["mask_gb"] = round(attn_mask.numel() / 1e9, 2)
+                print(f"[hyr] mask {stats['mask_shape']} = "
+                      f"{stats['mask_gb']} GB, hiding "
+                      f"{stats['masked_positions']} of {stats['mask_width']} "
+                      f"positions", flush=True)
         return original(query, key, value, attn_mask=attn_mask, **kwargs)
 
     module.dispatch_attention_fn = patched
     print(f"[hyr] patched {module.__name__}.dispatch_attention_fn", flush=True)
     return stats
+
+
+@app.function(image=render_image, gpu="H200", timeout=1200)
+def verify_trim_equivalence(seq: int = 12905, pad: int = 1966,
+                            heads: int = 16, head_dim: int = 128) -> dict:
+    """Is trimming the padded keys the same answer, or merely a faster one?
+
+    Masked attention over padded keys and unmasked attention over the kept keys
+    should be identical for every kept query: the mask is `base & base.T`, so a
+    kept query's row is `base`, exactly the set trimming keeps. If that holds
+    numerically to bf16 resolution then any difference a trimmed render shows is
+    the diffusion trajectory amplifying rounding, not the optimisation changing
+    the answer. If it does not hold, the trim is wrong.
+
+    Defaults are the shapes measured at 480p with 25 frames: 12,905 tokens of
+    which 1,966 are padded text.
+    """
+    import json
+
+    import torch
+    import torch.nn.functional as F
+
+    torch.manual_seed(0)
+    shape = (1, heads, seq, head_dim)
+    q = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+    k = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+    v = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+
+    base = torch.ones(seq, device="cuda", dtype=torch.bool)
+    base[seq - pad:] = False                     # padding sits at the tail
+    mask = (base.view(1, 1, 1, seq) & base.view(1, 1, seq, 1)).bool()
+    keep = base.nonzero(as_tuple=True)[0]
+
+    with torch.no_grad():
+        masked = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        trimmed = F.scaled_dot_product_attention(
+            q.index_select(2, keep), k.index_select(2, keep),
+            v.index_select(2, keep), attn_mask=None)
+        # Compare only the kept queries. The masked positions are padding and
+        # are discarded downstream, so their value is not part of the claim.
+        ref = masked.index_select(2, keep).float()
+        got = trimmed.float()
+        diff = (ref - got).abs()
+        scale = ref.abs().mean().clamp_min(1e-6)
+
+    out = {"seq": seq, "pad": pad, "kept": int(keep.numel()),
+           "max_abs_diff": float(diff.max()),
+           "mean_abs_diff": float(diff.mean()),
+           "mean_magnitude": float(scale),
+           "relative_mean": float(diff.mean() / scale),
+           # bf16 carries about 3 decimal digits, so ~1e-2 relative is the
+           # floor for any two different reduction orders at this length.
+           "bf16_epsilon": 2 ** -8}
+    print(json.dumps(out, indent=2), flush=True)
+    print(f"\n[trim] kept {out['kept']} of {seq}; max abs diff "
+          f"{out['max_abs_diff']:.5f}, relative mean "
+          f"{out['relative_mean']:.2e} against bf16 eps {out['bf16_epsilon']:.2e}",
+          flush=True)
+    return out

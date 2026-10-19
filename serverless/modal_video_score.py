@@ -227,6 +227,56 @@ def compare(reference_tag: str = "floor720", candidate_tag: str = "shift7",
 
 @app.function(image=score_image, volumes={"/clips": clips}, memory=32_000,
               timeout=3600)
+def diff_clips(reference: str = "hunyuan/smoke/run0",
+               candidate: str = "hunyuan/masktrim/run0",
+               flow: str = "farneback", prompt: str = "",
+               limit: int | None = None) -> dict:
+    """Two clips, every metric, no tolerance and no verdict.
+
+    `compare` needs four reference runs to build a floor, which is right when
+    the question is "did this regress". It is in the way when the question is
+    "how far apart are these two", as it is for an optimisation that changes
+    the arithmetic and must be shown not to change the picture.
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/inference")
+    from video_backends import resolve_flow, score_clip_file
+    from video_score import METRICS, SCORING_PROMPTS
+
+    prompt = prompt or SCORING_PROMPTS[0]
+    estimator = resolve_flow(flow)
+    ref_path, cand_path = f"/clips/{reference}", f"/clips/{candidate}"
+    ref = score_clip_file(ref_path, prompt, flow=estimator, limit=limit)
+    cand = score_clip_file(cand_path, prompt, flow=estimator,
+                           reference=ref_path, limit=limit)
+
+    deltas = {}
+    for name in METRICS:
+        if name in ref and name in cand:
+            base = ref[name]
+            deltas[name] = {
+                "reference": base, "candidate": cand[name],
+                "delta": cand[name] - base,
+                "relative": (cand[name] - base) / abs(base) if base else None}
+    out = {"reference": reference, "candidate": candidate,
+           "pixel_delta": cand.get("pixel_delta"), "metrics": deltas}
+    print(f"\n[diff] {candidate} against {reference}", flush=True)
+    print(f"[diff]   pixel_delta {cand.get('pixel_delta'):.4f} of 255 "
+          f"({100 * cand.get('pixel_delta', 0) / 255:.3f}%)", flush=True)
+    for name, row in sorted(deltas.items()):
+        rel = row["relative"]
+        print(f"[diff]   {name:22s} {row['reference']:10.4f} -> "
+              f"{row['candidate']:10.4f}  {row['delta']:+.4f}"
+              + (f"  ({100 * rel:+.2f}%)" if rel is not None else ""),
+              flush=True)
+    print(json.dumps(out, indent=2, default=str)[:2000], flush=True)
+    return out
+
+
+@app.function(image=score_image, volumes={"/clips": clips}, memory=32_000,
+              timeout=3600)
 def check_determinism(tags: str = "floor720,floor720b", model: str = "hunyuan",
                       limit: int | None = None) -> dict:
     """Do these renders produce the same pixels? Across runs and across containers.
