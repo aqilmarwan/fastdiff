@@ -9,8 +9,10 @@
  */
 
 import type { ModeId } from "@/lib/pricing/config";
+import type { VideoModeId } from "@/lib/pricing/video";
 
-export type MediaKind = "still" | "resolve" | "seed-loop" | "concept-morph" | "social-cut";
+/** "clip": one generation by a video model (docs/video-launch-prompt.md, 12), from a shot in scripts/media/video-shots.json. */
+export type MediaKind = "still" | "resolve" | "seed-loop" | "concept-morph" | "social-cut" | "clip";
 
 export type Aspect = "1:1" | "16:9" | "21:9" | "9:16";
 
@@ -40,8 +42,10 @@ export type MediaItem = {
   /** The model's output size, before any post step. */
   width: number;
   height: number;
-  model: "sdxl" | "flux-schnell";
-  mode: ModeId;
+  model: "sdxl" | "flux-schnell" | "wan2.2-a14b" | "wan2.2-ti2v-5b";
+  mode: ModeId | VideoModeId;
+  /** Video model clips only: the shot it was made from (video-shots.json), and how. */
+  shot?: { id: string; task: "t2v" | "i2v"; preset?: string; source?: string };
   variantId: string;
   steps: number;
   guidance: number;

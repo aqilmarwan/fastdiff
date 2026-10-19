@@ -14,23 +14,27 @@
 
 import type { ReactNode } from "react";
 
-import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
+import { formatClipUsd, formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
 import type { Saving } from "@/lib/pricing/market";
 
+/** What a price is for: images keep four places so they line up; clips are in cents. */
+type Unit = "image" | "clip";
+const money = (usd: number, unit: Unit) => (unit === "clip" ? formatClipUsd(usd) : formatUsd(usd));
+
 /** A price as a tag: on image tiles, plan cards, anywhere money is the point. */
-export function PriceTag({ usd, className = "" }: { usd: number; className?: string }) {
+export function PriceTag({ usd, unit = "image", className = "" }: { usd: number; unit?: Unit; className?: string }) {
   return (
     <span
       className={`inline-flex items-center bg-price px-1.5 py-0.5 text-xs font-semibold tabular-nums text-on-price ${className}`}
     >
-      {formatUsd(usd)}
+      {money(usd, unit)}
     </span>
   );
 }
 
 /** A price inside a sentence or a row: mint text, tabular figures. */
-export function Price({ usd, className = "" }: { usd: number; className?: string }) {
-  return <span className={`tabular-nums text-price ${className}`}>{formatUsd(usd)}</span>;
+export function Price({ usd, unit = "image", className = "" }: { usd: number; unit?: Unit; className?: string }) {
+  return <span className={`tabular-nums text-price ${className}`}>{money(usd, unit)}</span>;
 }
 
 /** The compact receipt for a grid tile or a list row: time and price. */
@@ -45,6 +49,11 @@ export function ReceiptChip({ usd, seconds }: { usd: number; seconds: number }) 
 
 export type ReceiptLine = { label: string; value: ReactNode };
 
+/** A saving on an image or on a clip: the same shape, against its own market reference. */
+type ReceiptSaving = Pick<Saving, "usd" | "fraction"> & {
+  reference: { usd: number; price: Pick<Saving["reference"]["price"], "competitor" | "verifiedOn"> };
+};
+
 /**
  * The full receipt: one enormous number, the fine print beneath.
  *
@@ -56,6 +65,7 @@ export function Receipt({
   paidUsd,
   seconds,
   images,
+  unit = "image",
   lines = [],
   saving,
   note,
@@ -63,18 +73,20 @@ export function Receipt({
   paidUsd: number;
   seconds: number;
   images: number;
+  /** What was made: images, or a clip. */
+  unit?: Unit;
   /** Extra rows, e.g. model and mode. Paid, time and images are always shown. */
   lines?: ReceiptLine[];
-  saving: Saving | null;
+  saving: ReceiptSaving | null;
   /** Replaces the footnote, e.g. on a free image, where the useful line is what it would have cost. */
   note?: ReactNode;
 }) {
   const rows: ReceiptLine[] = [
     ...lines,
-    { label: "Images", value: images.toLocaleString("en-US") },
+    { label: unit === "clip" ? "Clips" : "Images", value: images.toLocaleString("en-US") },
     { label: "Time", value: formatSeconds(seconds) },
     // When the headline is already what was paid, a "Paid" row only repeats it.
-    ...(saving ? [{ label: "Paid", value: formatUsd(paidUsd) }] : []),
+    ...(saving ? [{ label: "Paid", value: money(paidUsd, unit) }] : []),
   ];
 
   return (
@@ -83,7 +95,7 @@ export function Receipt({
       {/* A percentage is two or three glyphs; a price like $0.0009 is seven, and at
           the percentage's size it runs out of the panel. */}
       <p className={`display mt-2 tabular-nums ${saving || paidUsd === 0 ? "text-7xl" : "text-5xl"}`}>
-        {saving ? formatPercent(saving.fraction) : formatUsd(paidUsd)}
+        {saving ? formatPercent(saving.fraction) : money(paidUsd, unit)}
       </p>
 
       <dl className="mt-6 grid grid-cols-[repeat(auto-fit,minmax(4rem,1fr))] gap-x-3 gap-y-4 border-t border-current pt-4 text-sm">
@@ -100,8 +112,8 @@ export function Receipt({
           note
         ) : saving ? (
           <>
-            {formatUsd(saving.usd)} less per image than {saving.reference.price.competitor} at{" "}
-            {formatUsd(saving.reference.usd)}, the cheapest comparable price we found (checked{" "}
+            {money(saving.usd, unit)} less per {unit} than {saving.reference.price.competitor} at{" "}
+            {money(saving.reference.usd, unit)}, the cheapest comparable price we found (checked{" "}
             {formatDay(saving.reference.price.verifiedOn)}).
           </>
         ) : (

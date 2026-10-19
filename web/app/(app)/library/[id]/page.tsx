@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Download, Sparkles } from "lucide-react";
+import { Clapperboard, Download, Sparkles } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
 
 import { CopyAsCode } from "@/components/studio/CopyAsCode";
@@ -12,19 +12,29 @@ import { microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatSeconds } from "@/lib/pricing/format";
 import type { Actor } from "@/lib/repo/actor";
 import { getGeneration } from "@/lib/repo/generations";
+import { settleIfOverdue } from "@/lib/video/reconcile";
+import { videoAllowed } from "@/lib/video/service";
 
-export const metadata: Metadata = { title: "Image" };
+import { ClipDetail } from "./ClipDetail";
 
-/** One image: full size, its receipt, and the ways to use it or make more like it. */
+export const metadata: Metadata = { title: "Library" };
+
+/** One image or clip: full size, its receipt, and the ways to use it or make more like it. */
 export default async function LibraryImagePage({ params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   const { id } = await params;
   if (!session?.user?.id) redirect(`/signin?callbackUrl=${encodeURIComponent(`/library/${id}`)}`);
   const actor: Actor = { userId: session.user.id, apiKeyId: null, via: "session" };
 
-  const job = await getGeneration(actor, id);
+  let job = await getGeneration(actor, id).catch(() => null);
   // Another owner's id and a missing one look the same, as everywhere.
   if (!job) notFound();
+  if (job.kind === "video") {
+    // A clip past its deadline is settled on sight, as when the studio polls it.
+    if (await settleIfOverdue(job)) job = (await getGeneration(actor, id))!;
+    return <ClipDetail clip={job} />;
+  }
+  const canAnimate = job.status === "succeeded" && (await videoAllowed(actor));
 
   const mode = job.mode ? modeById(job.mode) : undefined;
   const succeeded = job.status === "succeeded";
@@ -67,6 +77,11 @@ export default async function LibraryImagePage({ params }: { params: Promise<{ i
           <LinkButton href={again} variant="primary">
             <Sparkles size={15} aria-hidden /> Make more
           </LinkButton>
+          {canAnimate ? (
+            <LinkButton href={`/studio?${new URLSearchParams({ tab: "video", image: job.id })}`} variant="secondary" className="col-span-2">
+              <Clapperboard size={15} aria-hidden /> Animate
+            </LinkButton>
+          ) : null}
         </div>
 
         <Receipt

@@ -7,7 +7,21 @@
 
 import { describe, expect, it } from "vitest";
 
-import { formatBalance, formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
+import { formatBalance, formatClipUsd, formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
+
+describe("formatClipUsd", () => {
+  it.each([
+    [0.09, "$0.09"],
+    [0.02, "$0.02"],
+    [0.025, "$0.025"],
+    [0.0125, "$0.0125"],
+    [0.1, "$0.10"],
+    [0.122, "$0.12"],
+    [0, "$0"],
+  ])("%s -> %s", (value, expected) => {
+    expect(formatClipUsd(value)).toBe(expected);
+  });
+});
 
 describe("formatUsd", () => {
   it.each([

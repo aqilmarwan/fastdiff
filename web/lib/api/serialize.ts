@@ -63,6 +63,7 @@ export function serializeVideo(row: Generation, media: { video: SignedUrl | null
     priceMicros: row.priceMicros,
     sourceId: row.sourceId,
     uploadId: row.uploadId,
+    crop: row.startCrop ?? null,
     video: signed(media.video),
     poster: signed(media.poster),
     metrics: row.videoMetrics ?? null,

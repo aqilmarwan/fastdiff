@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { recordedMedia } from "@/lib/media";
 import { checkPrompt } from "@/lib/moderation/rules";
 import { VIDEO_FORMAT_IDS, VIDEO_MODE_IDS } from "@/lib/pricing/video";
-import { PRESET_IDS, composePrompt } from "@/lib/video/presets";
+import { PRESET_IDS, composePrompt, promptWords } from "@/lib/video/presets";
 
 type Shot = {
   id: string;
@@ -78,6 +78,11 @@ describe("the video shot list", () => {
       expect(members.map((shot) => shot.mode).sort(), pair).toEqual(["cinema", "quick"]);
       expect(new Set(members.map((shot) => shot.prompt)).size, pair).toBe(1);
     }
+  });
+
+  it("gives back the creator's own words from every recorded prompt", () => {
+    for (const shot of shots) expect(promptWords(prompt(shot), shot.preset), shot.id).toBe(shot.prompt.trim());
+    expect(promptWords("The camera slowly pushes in, by hand", "push-in")).toBe("The camera slowly pushes in, by hand");
   });
 
   it("previews every camera preset on one scene", () => {

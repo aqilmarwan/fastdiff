@@ -41,3 +41,9 @@ export function composePrompt(prompt: string, presetId: string | null | undefine
   const words = prompt.trim();
   return preset ? `${preset.template} ${words}` : words;
 }
+
+/** The creator's own words back out of a recorded prompt: composePrompt, undone. */
+export function promptWords(prompt: string, presetId: string | null | undefined): string {
+  const preset = presetById(presetId);
+  return preset && prompt.startsWith(`${preset.template} `) ? prompt.slice(preset.template.length + 1) : prompt;
+}

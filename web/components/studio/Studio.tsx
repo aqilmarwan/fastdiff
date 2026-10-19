@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Download, Expand, Loader2, Repeat2, X } from "lucide-react";
+import { ArrowUp, Clapperboard, Download, Expand, Loader2, Repeat2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -43,12 +43,15 @@ export function Studio({
   initialPrompt = "",
   autoGenerate = false,
   showcase = [],
+  onAnimate,
 }: {
   modes: ModeCard[];
   initialPrompt?: string;
   autoGenerate?: boolean;
   /** Resolve clips for the empty state (section 18.5 H); none until rendered. */
   showcase?: MediaItem[];
+  /** Hands an image to the Video tab as its start image; absent where video is not on offer. */
+  onAnimate?: (job: Job) => void;
 }) {
   const [reel, setReel] = useState(0);
   const { wallet } = useWallet();
@@ -107,7 +110,8 @@ export function Studio({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) {
+      // Not while this side is a hidden tab: the other side's own "/" is listening.
+      if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) && promptRef.current?.checkVisibility()) {
         event.preventDefault();
         promptRef.current?.focus();
       }
@@ -123,7 +127,7 @@ export function Studio({
     : `Generate ${n} · ${formatUsd(microsToUsd(totalMicros))}`;
 
   return (
-    <div className="lg:grid lg:h-[calc(100dvh-3.5rem)] lg:grid-cols-[18rem_1fr] xl:grid-cols-[18rem_1fr_24rem]">
+    <div className="lg:grid lg:h-full lg:grid-cols-[18rem_1fr] xl:grid-cols-[18rem_1fr_24rem]">
       {/* ------------------------------------------------------------ rail */}
       <aside aria-label="Settings" className="space-y-7 border-b border-line bg-ink-2 p-5 lg:overflow-y-auto lg:border-r lg:border-b-0">
         <fieldset>
@@ -404,6 +408,7 @@ export function Studio({
           canGenerate={!outOfFree && !cannotAfford && !submitting}
           onUpscale={() => void upscale(shown)}
           canUpscale={canUpscale}
+          onAnimate={onAnimate && !visitor ? () => onAnimate(shown) : undefined}
         />
       ) : (
         <aside className="hidden border-l border-line p-6 xl:block">
@@ -427,6 +432,14 @@ export function Studio({
             void upscale(selected);
           }}
           canUpscale={canUpscale}
+          onAnimate={
+            onAnimate && !visitor
+              ? () => {
+                  setSelectedId(null);
+                  onAnimate(selected);
+                }
+              : undefined
+          }
         />
       ) : null}
     </div>
@@ -497,6 +510,7 @@ function Detail({
   canGenerate,
   onUpscale,
   canUpscale,
+  onAnimate,
 }: {
   job: Job;
   variant: "column" | "sheet";
@@ -507,6 +521,7 @@ function Detail({
   canGenerate: boolean;
   onUpscale: () => void;
   canUpscale: boolean;
+  onAnimate?: () => void;
 }) {
   const mode = job.mode ? modeById(job.mode) : undefined;
   const upscaled = Boolean(job.sourceId);
@@ -564,6 +579,11 @@ function Detail({
             <Expand size={15} aria-hidden /> Upscale 2x · {formatUsd(microsToUsd(UPSCALE_PRICE_MICROS))}
           </Button>
         )}
+        {onAnimate && job.status === "succeeded" ? (
+          <Button onClick={onAnimate} variant="secondary" className="col-span-2">
+            <Clapperboard size={15} aria-hidden /> Animate
+          </Button>
+        ) : null}
       </div>
 
       {/* Keyed on the job, so each new image's receipt prints rather than swapping in place. */}

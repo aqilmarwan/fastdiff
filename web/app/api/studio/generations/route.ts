@@ -1,5 +1,7 @@
 /**
  * POST /api/studio/generations -- the studio's generate button.
+ * GET  /api/studio/generations -- the signed-in creator's recent finished
+ *      images, newest first: what the video composer offers to animate.
  *
  * Speaks the creator's language: a mode and a batch, not an engine and steps.
  * Two kinds of caller, one route:
@@ -40,7 +42,7 @@ import {
 import { balanceMicros } from "@/lib/repo/credits";
 import type { Actor } from "@/lib/repo/actor";
 import type { Generation } from "@/lib/db/schema";
-import { createGenerations, getGenerationsByIds } from "@/lib/repo/generations";
+import { createGenerations, getGenerationsByIds, listGenerations } from "@/lib/repo/generations";
 import { withImageUrl } from "@/lib/storage/images";
 
 /**
@@ -158,3 +160,14 @@ function start(request: Request, actor: Actor, jobs: Generation[], wallet: Recor
   });
   return { body: {}, status: 202, stream };
 }
+
+/** Recent finished images, as tiles: no image bytes, which the image route serves by id. */
+export const GET = authenticated(
+  "/api/studio/generations",
+  async ({ actor }) => {
+    const { items } = await listGenerations(actor, { limit: 24, offset: 0, status: "succeeded", sort: "created_at", order: "desc" });
+    return ok({ data: items.map((row) => ({ id: row.id, prompt: row.prompt, width: row.width, height: row.height })) });
+  },
+  { keys: false, anonymous: "off" },
+);
+

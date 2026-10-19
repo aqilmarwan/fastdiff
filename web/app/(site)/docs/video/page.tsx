@@ -6,7 +6,7 @@ import { Container } from "@/components/site/Container";
 import { TextLink } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { microsToUsd } from "@/lib/pricing/config";
-import { formatUsd } from "@/lib/pricing/format";
+import { formatClipUsd } from "@/lib/pricing/format";
 import { VIDEO_MODES, clipSeconds } from "@/lib/pricing/video";
 import { videoRollout } from "@/lib/video/service";
 
@@ -141,7 +141,7 @@ export default function VideoDocsPage() {
                 {mode.sizes["9:16"].height}, {mode.fps} fps, {clipSeconds(mode).toFixed(1)} s
               </p>
             </div>
-            <p className="font-mono text-sm text-price tabular-nums">{formatUsd(microsToUsd(mode.priceMicros))}</p>
+            <p className="font-mono text-sm text-price tabular-nums">{formatClipUsd(microsToUsd(mode.priceMicros))}</p>
           </div>
         ))}
       </div>

@@ -225,6 +225,7 @@ export const videoSchema = z
     }),
     sourceId: z.string().nullable(),
     uploadId: z.string().nullable(),
+    crop: cropBox.nullable().meta({ description: "The part of the start image used, when it was not the whole of it." }),
     video: signedUrlSchema.nullable().meta({ description: "The MP4, silent. Null until the job succeeds." }),
     poster: signedUrlSchema.nullable(),
     metrics: videoMetricsSchema.nullable(),
