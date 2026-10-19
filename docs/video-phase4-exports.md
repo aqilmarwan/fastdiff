@@ -47,11 +47,20 @@ the token count linearly and the token count enters self-attention
 | 49 | 13 | 46,800 | 0.18x |
 | **121** | **31** | **111,600** | **1.00x** |
 
-A profile spanning 1 to 121 frames spans a factor of **970 in the dominant term**.
+A profile spanning 1 to 121 frames spans a factor of **961 in the dominant term**.
 TensorRT picks kernels at the opt point and tolerates the rest; there is no
 tiling or tile-quantisation strategy that is good at both ends of a 970x range.
 The FLUX engines are per-resolution for the same reason at a far smaller
 dynamic range, and that decision has held.
+
+**And the same test, applied to the text axis, gives the opposite answer.** Total
+self-attention sequence is `tokens + text`, so moving Hunyuan's text length from
+its real 19 to a 512 ceiling moves the dominant term by **0.89%**. So the text
+axis is *dynamic* and the frames axis is pinned, from one criterion rather than
+two conventions - and that is what removes the attention mask from the graph
+entirely. Phase 3's 2.00x stops being a monkeypatch on diffusers' attention
+dispatcher and becomes a property of the exported engine: variable-length
+prompts, no padding, no mask, nothing to hide.
 
 The cost, stated rather than hidden: **a 3-second clip has no engine.** It either
 gets its own build or runs on the 5-second engine with padded frames, and padding

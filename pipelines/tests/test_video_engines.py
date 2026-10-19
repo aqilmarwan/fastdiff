@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Video engine shape arithmetic. Pure, no torch, no GPU, no checkpoint.
+
+The point of these tests is that Phase 4's shape decisions are checkable before
+a GPU is touched. Two of them are worth more than the rest:
+
+  * the specs reproduce the token counts the *instrumented* Phase 2 run reported,
+    111,600 and 75,600, from config values alone. Those numbers came out of a
+    running pipeline on an H200; if the arithmetic here agrees, the engine will
+    be built at the shape the reference was measured at, and if it disagreed the
+    FP8 comparison would be against a different model.
+  * the quadratic argument that decided section 8.1 is asserted rather than
+    asserted-in-prose, including the part that cuts the other way: the same test
+    that forces frames to be static permits text to be dynamic.
+
+Run:  python pipelines/tests/test_video_engines.py
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from video_engines import (  # noqa: E402
+    HUNYUAN_15_720P,
+    WAN22_A14B,
+    attention_cost_ratio,
+    latent_shape,
+    write_dims,
+)
+
+# The locked envelope from decision 4, per model, with each model's own fps.
+ENVELOPE = {"hunyuan": (720, 1280, 121), "wan": (720, 1280, 81)}
+
+
+def test_specs_reproduce_the_measured_token_counts():
+    """Phase 2 measured these on an H200. The configs must predict them exactly."""
+    for spec, key, expected in ((HUNYUAN_15_720P, "hunyuan", 111_600),
+                                (WAN22_A14B, "wan", 75_600)):
+        h, w, f = ENVELOPE[key]
+        shape = latent_shape(spec, h, w, f)
+        assert shape["tokens"] == expected, (
+            f"FAIL: {spec.name} predicts {shape['tokens']:,} tokens, the "
+            f"instrumented Phase 2 run measured {expected:,}"
+        )
+        print(f"[vid]   OK {spec.name}: {f}f -> {shape['latent_frames']} latent "
+              f"frames -> {shape['tokens']:,} tokens, as measured")
+
+
+def test_hunyuan_joint_sequence_matches_the_mask_phase_2_found():
+    """The 12.45 GB mask was [1,1,113585,113585]: 111,600 latents + 1,985 text."""
+    h, w, f = ENVELOPE["hunyuan"]
+    shape = latent_shape(HUNYUAN_15_720P, h, w, f)
+    shipped = shape["tokens"] + HUNYUAN_15_720P.text_len_padded
+    assert shipped == 113_585, \
+        f"FAIL: shipped joint sequence {shipped:,}, Phase 2 measured 113,585"
+    # And the whole point of Phase 3: the trim removes text, never latents.
+    assert shape["joint_sequence"] < shipped, "FAIL: the trim must shorten the sequence"
+    print(f"[vid]   OK shipped joint sequence {shipped:,} = 113,585, trimmed to "
+          f"{shape['joint_sequence']:,}")
+
+
+def test_frames_axis_is_quadratic_and_text_axis_is_not():
+    """Section 8.1's reasoning, as an assertion. Both halves of it."""
+    h, w, _ = ENVELOPE["hunyuan"]
+    # Frames: a 1-to-121 profile spans a factor of hundreds in attention work.
+    wide = attention_cost_ratio(HUNYUAN_15_720P, h, w, frames=121, reference_frames=1)
+    assert wide > 500, f"FAIL: a 1-to-121 frame profile only spans {wide:.0f}x"
+
+    # Text: the same measure over the whole text range barely moves.
+    tokens = latent_shape(HUNYUAN_15_720P, h, w, 121)["tokens"]
+    narrow = ((tokens + HUNYUAN_15_720P.text_len_max) / (tokens + 19)) ** 2
+    assert narrow < 1.02, \
+        f"FAIL: a dynamic text axis would cost {100 * (narrow - 1):.1f}%, not free"
+    print(f"[vid]   OK frames span {wide:.0f}x so they are pinned; text spans "
+          f"{100 * (narrow - 1):.2f}% so it is dynamic")
+
+
+def test_frame_count_off_the_lattice_raises_with_the_nearest_valid_ones():
+    """A frame count that is not k*4+1 lets the VAE's padding pick the shape."""
+    h, w, _ = ENVELOPE["wan"]
+    try:
+        latent_shape(WAN22_A14B, h, w, 80)
+    except ValueError as exc:
+        assert "77" in str(exc) and "81" in str(exc), \
+            f"FAIL: the error must name the nearest valid counts, got: {exc}"
+        print("[vid]   OK 80 frames raises and offers 77 or 81")
+    else:
+        raise AssertionError("FAIL: 80 frames must not silently become 21 latent frames")
+
+
+def test_odd_resolution_raises_rather_than_rounding():
+    try:
+        latent_shape(WAN22_A14B, 721, 1280, 81)
+    except ValueError as exc:
+        assert "721" in str(exc), f"FAIL: unhelpful error {exc}"
+        print("[vid]   OK a height off the downsample lattice raises")
+    else:
+        raise AssertionError("FAIL: 721 must not round to 90 latent rows")
+
+
+def test_dims_json_is_written_before_anything_and_is_readable():
+    """The brief requires dims.json *before* the export, and serving reads it."""
+    h, w, f = ENVELOPE["wan"]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = write_dims(WAN22_A14B, Path(tmp), h, w, f, precision="fp8")
+        dims = json.loads(path.read_text())
+    assert dims["tokens"] == 75_600 and dims["precision"] == "fp8"
+    assert dims["static"] is True, "FAIL: the frames axis is pinned, say so in the file"
+    assert dims["experts"] == ["high_noise", "low_noise"], \
+        "FAIL: dims.json must record that this variant is two plans"
+    assert dims["latent"] == [1, 16, 21, 90, 160], f"FAIL: latent {dims['latent']}"
+    print(f"[vid]   OK dims.json records {dims['latent']} and two experts")
+
+
+def test_only_wan_is_moe():
+    assert WAN22_A14B.is_moe and not HUNYUAN_15_720P.is_moe
+    # The catalog needs the expert list, not a name convention, per section 8.2.
+    assert len(WAN22_A14B.experts) == 2
+    print("[vid]   OK Wan is two plans and one graph; Hunyuan is one of each")
+
+
+if __name__ == "__main__":
+    test_specs_reproduce_the_measured_token_counts()
+    test_hunyuan_joint_sequence_matches_the_mask_phase_2_found()
+    test_frames_axis_is_quadratic_and_text_axis_is_not()
+    test_frame_count_off_the_lattice_raises_with_the_nearest_valid_ones()
+    test_odd_resolution_raises_rather_than_rounding()
+    test_dims_json_is_written_before_anything_and_is_readable()
+    test_only_wan_is_moe()
+    print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
