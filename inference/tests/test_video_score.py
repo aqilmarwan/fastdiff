@@ -22,8 +22,11 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import video_score as vs  # noqa: E402
 
 from video_score import (  # noqa: E402
     CALIBRATION_PROMPTS,
@@ -373,3 +376,75 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
     print("\n[vid] all video-score tests passed")
+
+
+# ---------------------------------------------------------------------------
+# Motion energy: context, never a verdict
+
+
+def _flow_field(dx: float, dy: float, n: int = 4, size: int = 8):
+    return [np.full((size, size, 2), (dx, dy), dtype=np.float32) for _ in range(n)]
+
+
+def test_motion_energy_reads_the_flow_magnitude():
+    assert vs.motion_energy(_flow_field(3.0, 4.0)) == pytest.approx(5.0)
+    assert vs.motion_energy(_flow_field(0.0, 0.0)) == pytest.approx(0.0)
+
+
+def test_motion_energy_refuses_an_empty_clip_rather_than_returning_zero():
+    """Zero motion and no measurement are different claims."""
+    with pytest.raises(ValueError):
+        vs.motion_energy([])
+
+
+def test_a_stiller_clip_wins_on_every_temporal_metric_which_is_why_this_exists():
+    """The confound, demonstrated: less motion scores better on flicker and jerk.
+
+    Without motion energy alongside them, a candidate that simply froze would
+    pass the gate as an improvement.
+    """
+    still = vs.score_clip(np.zeros((6, 48, 48, 3), dtype=np.uint8),
+                          flows=_flow_field(0.0, 0.0, n=5, size=48),
+                          backends={"flow": "fixture"})
+    moving = vs.score_clip(np.zeros((6, 48, 48, 3), dtype=np.uint8),
+                           flows=[np.full((48, 48, 2), (i, 0), dtype=np.float32)
+                                  for i in range(5)],
+                           backends={"flow": "fixture"})
+    assert still["jerk"] < moving["jerk"]
+    assert still["motion_energy"] < moving["motion_energy"]
+
+
+def test_judge_reports_motion_as_context_and_never_as_pass_or_fail():
+    """A large motion change must not alter the verdict in either direction."""
+    reference = {"backends": {}, "warp_residual": 1.0, "motion_energy": 10.0}
+    candidate = {"backends": {}, "warp_residual": 1.0, "motion_energy": 2.0}
+    verdict = vs.judge(reference, candidate, {"warp_residual": 0.1})
+    assert verdict.passed
+    assert verdict.diagnostic["motion_energy"] == pytest.approx(-8.0)
+    assert "motion_energy" not in verdict.better
+    assert "motion_energy" not in verdict.worse
+    assert "motion_energy" not in verdict.unfloored
+    assert "context: motion_energy -8" in verdict.summary()
+
+
+def test_an_unfloored_diagnostic_does_not_fail_the_gate():
+    """`unfloored` fails closed, but a metric nobody scores has no floor to miss."""
+    reference = {"backends": {}, "warp_residual": 1.0, "motion_energy": 10.0}
+    candidate = {"backends": {}, "warp_residual": 1.0, "motion_energy": 99.0}
+    verdict = vs.judge(reference, candidate, {"warp_residual": 0.1})
+    assert verdict.passed
+
+
+def test_a_border_wider_than_the_frame_is_an_error_not_a_nan():
+    """Silently returning nan here would remove the metric from the gate.
+
+    An absent metric reads as "not measured" in a verdict, so a frame too small
+    for the default border would quietly drop warp residual - the one metric the
+    harness exists for - instead of complaining.
+    """
+    frames = np.zeros((3, 12, 12, 3), dtype=np.uint8)
+    flows = _flow_field(0.0, 0.0, n=2, size=12)
+    with pytest.raises(ValueError, match="leaves no pixels"):
+        vs.warp_residual(frames, flows, border=6)
+    # Comfortably inside the frame, so it still measures.
+    assert vs.warp_residual(frames, flows, border=2) == pytest.approx(0.0)

@@ -17,7 +17,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import model_probe as mp  # noqa: E402
 
 from model_probe import (  # noqa: E402
     ANCHOR_FLUX1,
@@ -314,3 +318,69 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
     print("\n[probe] all probe tests passed")
+
+
+# ---------------------------------------------------------------------------
+# Mixture-of-experts timestep split
+
+
+def test_unshifted_schedule_reproduces_the_prediction_the_doc_got_wrong():
+    """At shift 1 the threshold is the boundary itself: 12.5% of the trajectory.
+
+    docs/wan22-architecture.md predicted 12% of the work on the high-noise
+    expert. This pins down *why* that was wrong rather than just that it was:
+    12.5% is the right answer for a schedule with no flow shift, and Wan's
+    scheduler config records `flow_shift: 3.0`.
+    """
+    assert mp.high_noise_sigma_threshold(0.875, 1.0) == pytest.approx(0.875)
+    assert mp.high_noise_step_share(0.875, 1.0) == pytest.approx(0.125)
+
+
+def test_the_real_shift_puts_two_and_a_half_times_more_work_on_the_high_expert():
+    """Wan 2.2's own `flow_shift: 3.0` gives 30%, not 12.5%."""
+    assert mp.high_noise_sigma_threshold(0.875, 3.0) == pytest.approx(0.70)
+    assert mp.high_noise_step_share(0.875, 3.0) == pytest.approx(0.30)
+
+
+def test_closed_form_matches_the_measured_eight_step_render():
+    """The 480p smoke render logged 6 high-noise and 10 low-noise calls.
+
+    That is the only direct measurement of the split, so it is the one the
+    closed form has to reproduce exactly.
+    """
+    split = mp.expert_step_split(steps=8, boundary_ratio=0.875, shift=3.0)
+    assert split["high_noise_calls_cfg"] == 6
+    assert split["low_noise_calls_cfg"] == 10
+    assert split["high_noise_steps"] == 3
+
+
+@pytest.mark.parametrize("steps,expected_high", [(40, 12), (50, 15)])
+def test_the_share_is_stable_once_the_grid_is_fine_enough(steps, expected_high):
+    """30% of the trajectory, whatever the step count - 12 steps of 40.
+
+    The doc's "about 5 steps of 40" was wrong by a factor of 2.4, and the error
+    compounds: at 12% a swap strategy pays for itself, at 30% it does not.
+    """
+    split = mp.expert_step_split(steps, boundary_ratio=0.875, shift=3.0)
+    assert split["high_noise_steps"] == expected_high
+    assert split["high_noise_share"] == pytest.approx(0.30, abs=0.005)
+
+
+def test_sigma_schedule_descends_from_one_and_stays_in_range():
+    sigmas = mp.flow_sigmas(steps=20, shift=3.0)
+    assert len(sigmas) == 20
+    assert sigmas[0] == pytest.approx(1.0, abs=1e-3)
+    assert all(sigmas[i] > sigmas[i + 1] for i in range(len(sigmas) - 1))
+    assert sigmas.min() > 0.0 and sigmas.max() <= 1.0
+
+
+def test_a_bigger_shift_hands_the_high_noise_expert_more_work():
+    shares = [mp.high_noise_step_share(0.875, s) for s in (1.0, 3.0, 5.0, 12.0)]
+    assert shares == sorted(shares)
+    assert shares[2] == pytest.approx(0.4167, abs=1e-3)
+
+
+@pytest.mark.parametrize("boundary,shift", [(0.0, 3.0), (1.0, 3.0), (0.875, 0.5)])
+def test_impossible_schedules_are_refused_rather_than_silently_wrong(boundary, shift):
+    with pytest.raises(ValueError):
+        mp.high_noise_sigma_threshold(boundary, shift)

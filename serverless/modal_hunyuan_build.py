@@ -541,3 +541,89 @@ def _write_gif(video, path: str, max_width: int = 640, fps: int = 16) -> None:
         images = [im.resize(size, Image.LANCZOS) for im in images]
     images[0].save(path, save_all=True, append_images=images[1:],
                    duration=int(1000 / fps), loop=0, optimize=True)
+
+
+# The 121-frame reference render finished all 50 denoising steps and then died in
+# the VAE, trying to allocate 53 GiB inside a single `F.normalize`. An hour of
+# H200 time bought nothing. The lesson is that the decoder's memory is a property
+# of the latent shape alone, so it can be measured without denoising anything:
+# feed the decoder the shape the pipeline would have handed it and watch it.
+@app.function(image=render_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache}, timeout=1800)
+def probe_vae_decode(variant: str = PRIMARY, height: int = 720,
+                     width: int = 1280,
+                     frame_counts: str = "49,121",
+                     tilings: str = "False,True") -> dict:
+    """Decode-only memory and latency, per frame count, with tiling on and off.
+
+    This exists because a decoder OOM is the most expensive possible failure in
+    this pipeline: it lands after every step of denoising is already paid for.
+    Running it standalone costs two minutes and tells you the frame count the
+    envelope can actually reach, which is the question Decision 4 ("720p, 5s")
+    turns out to depend on.
+    """
+    import json
+    import time
+
+    import diffusers
+    import torch
+
+    repo = T2V_VARIANTS.get(variant) or OTHER_VARIANTS[variant]
+    vae_cls = getattr(diffusers, "AutoencoderKLHunyuanVideo15")
+    vae = vae_cls.from_pretrained(repo, subfolder="vae",
+                                  torch_dtype=torch.bfloat16).to("cuda")
+    vae.eval()
+
+    spatial = int(getattr(vae, "spatial_compression_ratio", 16))
+    temporal = int(getattr(vae, "temporal_compression_ratio", 4))
+    channels = int(vae.config.latent_channels)
+    scaling = float(getattr(vae.config, "scaling_factor", 1.0) or 1.0)
+    print(f"[vae] {repo}\n[vae] spatial {spatial}x, temporal {temporal}x, "
+          f"{channels} channels, scaling {scaling}", flush=True)
+
+    results = []
+    for frames in [int(f) for f in frame_counts.split(",") if f.strip()]:
+        latent_frames = (frames - 1) // temporal + 1
+        shape = (1, channels, latent_frames, height // spatial, width // spatial)
+        for tiling in [t.strip().lower() == "true" for t in tilings.split(",")]:
+            if tiling:
+                vae.enable_tiling()
+            else:
+                vae.disable_tiling()
+            torch.cuda.empty_cache()
+            torch.cuda.reset_peak_memory_stats()
+            row = {"frames": frames, "latent_shape": list(shape),
+                   "tiling": tiling}
+            # A real latent is roughly unit-normal after the pipeline's own
+            # scaling, so randn is the honest stand-in for shape-driven cost.
+            latent = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
+            try:
+                start = time.perf_counter()
+                with torch.no_grad():
+                    out = vae.decode(latent / scaling, return_dict=False)[0]
+                torch.cuda.synchronize()
+                row["seconds"] = round(time.perf_counter() - start, 3)
+                row["output_shape"] = list(out.shape)
+                row["peak_vram_gb"] = round(
+                    torch.cuda.max_memory_allocated() / 1e9, 2)
+                row["ok"] = True
+                del out
+            except torch.OutOfMemoryError as exc:
+                row["ok"] = False
+                row["error"] = str(exc).split("\n")[0]
+                row["peak_vram_gb"] = round(
+                    torch.cuda.max_memory_allocated() / 1e9, 2)
+            del latent
+            torch.cuda.empty_cache()
+            status = "ok" if row["ok"] else "OOM"
+            print(f"[vae] {frames:4d} frames, tiling {str(tiling):5s}: {status}"
+                  f"  {row.get('seconds', '-')}s"
+                  f"  peak {row['peak_vram_gb']} GB", flush=True)
+            results.append(row)
+
+    out = {"repo": repo, "height": height, "width": width,
+           "spatial_compression": spatial, "temporal_compression": temporal,
+           "latent_channels": channels, "results": results}
+    print("\n[vae] === SUMMARY ===", flush=True)
+    print(json.dumps(out, indent=2), flush=True)
+    return out

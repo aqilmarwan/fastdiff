@@ -435,3 +435,88 @@ def modulation_report(rows: Iterable) -> dict:
                           "another way. Read the forward pass before predicting.",
         }[regime],
     }
+
+
+# --------------------------------------------------------------------------
+# Mixture-of-experts timestep split
+#
+# Wan 2.2 picks between two 14.29B experts on the timestep: `transformer` above
+# the boundary, `transformer_2` below it. How much work each engine does decides
+# whether both must be quantised, whether both must be resident, and whether a
+# single-engine weight swap is worth its cost.
+#
+# docs/wan22-architecture.md predicted "about 5 steps of 40", 12% of the work,
+# by reading the boundary straight off the timestep axis. That is the answer for
+# an unshifted schedule, and no video model uses one. The flow shift pushes every
+# sigma up, so far more steps land above the boundary: the measured split at 8
+# steps was 3 high-noise steps, not 1.
+
+def high_noise_sigma_threshold(boundary_ratio: float, shift: float) -> float:
+    """The *unshifted* sigma above which the high-noise expert is selected.
+
+    The scheduler shifts each sigma by `s*x / (1 + (s-1)*x)` before scaling it to
+    a timestep, so the expert boundary `b` in shifted space corresponds to
+
+        s*x / (1 + (s-1)*x) >= b   <=>   x >= b / (s - b*(s-1))
+
+    The denominator is `s*(1-b) + b`, positive for every `b < 1` and `s >= 1`, so
+    the threshold is always well defined. At `s = 1` it collapses to `b` itself,
+    which is exactly the prediction the architecture doc got wrong.
+    """
+    if not 0.0 < boundary_ratio < 1.0:
+        raise ValueError(f"boundary_ratio must be in (0, 1), got {boundary_ratio}")
+    if shift < 1.0:
+        raise ValueError(f"shift must be >= 1, got {shift}")
+    return boundary_ratio / (shift - boundary_ratio * (shift - 1.0))
+
+
+def high_noise_step_share(boundary_ratio: float, shift: float) -> float:
+    """The fraction of the trajectory the high-noise expert owns.
+
+    Unshifted sigmas are spread evenly over (0, 1], so the share above the
+    threshold is one minus the threshold. This is the continuous limit; a short
+    schedule lands on a coarse grid and can round either way, which is why
+    `expert_step_split` counts the real grid rather than scaling this.
+    """
+    return 1.0 - high_noise_sigma_threshold(boundary_ratio, shift)
+
+
+def flow_sigmas(steps: int, shift: float, num_train_timesteps: int = 1000):
+    """The scheduler's own sigma schedule, reproduced from config alone.
+
+    Mirrors UniPCMultistepScheduler with `use_flow_sigmas` and
+    `use_dynamic_shifting: false`, which is what Wan 2.2's scheduler config
+    selects. Reproducing it here means the expert split is checkable without a
+    GPU, a checkpoint, or diffusers installed.
+    """
+    import numpy as np
+
+    if steps < 1:
+        raise ValueError(f"steps must be >= 1, got {steps}")
+    alphas = np.linspace(1.0, 1.0 / num_train_timesteps, steps + 1)
+    sigmas = 1.0 - alphas
+    return np.flip(shift * sigmas / (1.0 + (shift - 1.0) * sigmas))[:-1].copy()
+
+
+def expert_step_split(steps: int, boundary_ratio: float, shift: float) -> dict:
+    """How many steps each expert runs, and how many forward calls that is.
+
+    Calls are double the steps under true CFG, which both video models use: the
+    conditional and unconditional passes are separate batch-1 forwards, so an
+    8-step render makes 16 transformer calls. That is the number a timing log
+    shows, so it is the number this reports.
+    """
+    sigmas = flow_sigmas(steps, shift)
+    high = int((sigmas >= boundary_ratio).sum())
+    return {
+        "steps": steps,
+        "shift": shift,
+        "boundary_ratio": boundary_ratio,
+        "high_noise_steps": high,
+        "low_noise_steps": steps - high,
+        "high_noise_share": high / steps,
+        "high_noise_calls_cfg": 2 * high,
+        "low_noise_calls_cfg": 2 * (steps - high),
+        "continuous_share": high_noise_step_share(boundary_ratio, shift),
+        "unshifted_share": high_noise_step_share(boundary_ratio, 1.0),
+    }

@@ -125,6 +125,12 @@ class Metric:
     name: str
     lower_is_better: bool
     description: str
+    # Some measurements describe the clip without ranking it. Motion energy is
+    # the case that forced this: a clip that barely moves scores better on
+    # flicker and jerk than one that moves well, so reporting motion as a
+    # quality metric would reward stillness. It is context for reading the
+    # others, and `judge` must never turn it into a verdict.
+    judged: bool = True
 
 
 METRICS: dict[str, Metric] = {
@@ -140,6 +146,9 @@ METRICS: dict[str, Metric] = {
                "mean absolute frame difference where the flow says nothing moved"),
         Metric("jerk", True,
                "mean magnitude of the second difference of the flow field"),
+        Metric("motion_energy", True,
+               "mean optical flow magnitude, in pixels per frame",
+               judged=False),
         Metric("embedding_drift", True,
                "1 - cosine between the first frame's embedding and each later one"),
         Metric("frame_to_frame_drift", True,
@@ -210,6 +219,15 @@ def warp_residual(frames, flows: Sequence[np.ndarray],
     if len(flows) != len(arr) - 1:
         raise ValueError(f"need one flow per consecutive pair: "
                          f"{len(flows)} flows for {len(arr)} frames")
+    # A border wider than half the frame leaves nothing to measure, and numpy's
+    # mean of an empty slice is a warning plus a nan. A nan propagates into the
+    # noise floor as an absent metric, which `judge` then reports as unmeasured -
+    # so the mistake would surface as a missing gate rather than as an error.
+    height, width = arr.shape[1], arr.shape[2]
+    if border and 2 * border >= min(height, width):
+        raise ValueError(
+            f"border {border} leaves no pixels in a {height}x{width} frame; "
+            f"use border < {min(height, width) // 2}")
     dist = distance or (lambda a, b: float(np.abs(a - b).mean()))
     b = border
     total = 0.0
@@ -264,6 +282,26 @@ def jerk(flows: Sequence[np.ndarray]) -> float:
     stack = np.stack([np.asarray(f, dtype=np.float32) for f in flows])
     second = stack[1:] - stack[:-1]
     return float(np.linalg.norm(second, axis=-1).mean())
+
+
+def motion_energy(flows: Sequence[np.ndarray]) -> float:
+    """Mean optical flow magnitude: how much the clip actually moves.
+
+    This is not a quality metric and `judge` does not score it. It exists because
+    every temporal metric here is confounded by motion in the same direction: a
+    clip that moves less has less to flicker and less to stutter, so it wins on
+    flicker, jerk and warp residual at once. Comparing two clips whose flicker
+    differs is meaningless until you know whether their motion does.
+
+    The confound is not hypothetical. Comparing HunyuanVideo 1.5 at shift 7.0
+    against shift 9.0, the shift 7.0 clip scored better on all three temporal
+    metrics - which is either a better clip or a stiller one, and nothing in the
+    harness could tell the two apart.
+    """
+    if not flows:
+        raise ValueError("motion energy needs at least one flow field")
+    stack = np.stack([np.asarray(f, dtype=np.float32) for f in flows])
+    return float(np.linalg.norm(stack, axis=-1).mean())
 
 
 def _cosine(a: np.ndarray, b: np.ndarray) -> float:
@@ -322,6 +360,7 @@ def score_clip(frames, flows: Sequence[np.ndarray] | None = None,
     if flows is not None:
         report["warp_residual"] = warp_residual(frames, flows)
         report["flicker"] = flicker(frames, flows)
+        report["motion_energy"] = motion_energy(flows)
         if len(flows) >= 2:
             report["jerk"] = jerk(flows)
     else:
@@ -453,6 +492,9 @@ class VideoVerdict:
     unmeasured: list[str] = field(default_factory=list)
     #: Metrics with no floor, so movement cannot be judged either way.
     unfloored: dict[str, float] = field(default_factory=dict)
+    #: Descriptive measurements that are reported but never scored, because
+    #: "better" is not defined for them. Motion energy is the only one so far.
+    diagnostic: dict[str, float] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -478,6 +520,11 @@ class VideoVerdict:
                 f"{k} {v:+.4g}" for k, v in sorted(self.better.items())))
         if self.inside_noise:
             parts.append(f"{len(self.inside_noise)} metric(s) inside the noise floor")
+        if self.diagnostic:
+            # Printed alongside the verdict, never folded into it: a reader
+            # comparing flicker needs to see whether motion moved too.
+            parts.append("context: " + ", ".join(
+                f"{k} {v:+.4g}" for k, v in sorted(self.diagnostic.items())))
         if self.unmeasured:
             parts.append("not measured: " + ", ".join(sorted(self.unmeasured)))
         return parts[0] + " " + "; ".join(parts[1:])
@@ -507,6 +554,9 @@ def judge(reference: dict, candidate: dict, floor: dict[str, float]) -> VideoVer
             verdict.unmeasured.append(name)
             continue
         delta = cand - ref
+        if not metric.judged:
+            verdict.diagnostic[name] = delta
+            continue
         if name not in floor:
             verdict.unfloored[name] = delta
             continue

@@ -208,3 +208,117 @@ that OOMed the FLUX.2 FP8 export twice and forced a CPU trace.
 - Whether `720p_i2v_distilled_sparse`'s sparse attention is expressible in a
   TensorRT engine at all. Sparse attention is the one optimisation on this list
   that attacks the 111,600-token sequence rather than the weights.
+
+## Phase 2: measured, bf16, single H200
+
+720x1280, 49 frames, 50 steps, shift 9.0, guidance 6.0, seed 20261019, VAE
+tiling off. Four identical runs.
+
+| bucket | calls | ms per call | share |
+|---|---|---|---|
+| transformer | 100 | 7105 | **99.3%** |
+| vae_decode | 1 | 4330 | 0.6% |
+| text_encode | 2 | 33 | 0.0% |
+| unaccounted | | | 0.03% |
+
+Total **715 s per clip**, peak VRAM **115.8 GB**, weights load in 36-106 s.
+100 transformer calls for 50 steps confirms true CFG as two unbatched forwards,
+which Phase 0 read off the source and this measures.
+
+**Decision 3 is wrong about the VAE, on latency.** The 3D decoder is 0.6% of the
+wall clock, not the third that put it in scope. Quantising the transformer alone
+caps the achievable speed-up at 1.0/(1-0.993) = 141x, so the decoder is not worth
+an engine. It stays in scope for one reason only, below.
+
+### The decoder is a memory problem, not a latency one
+
+The 121-frame reference render completed all 50 denoising steps and then died in
+the VAE, trying to allocate 53 GiB inside a single `F.normalize`. An hour of H200
+time bought nothing. Because decoder cost depends only on latent shape, that
+question never needed a denoising run at all - `probe_vae_decode` answers it in
+two minutes by handing the decoder the shape the pipeline would have:
+
+| frames | latent | tiling | peak VRAM | decode |
+|---|---|---|---|---|
+| 49 | `[1,32,13,45,80]` | off | 84.5 GB | 5.25 s |
+| 49 | `[1,32,13,45,80]` | **on** | **8.7 GB** | 6.60 s |
+| 121 | `[1,32,31,45,80]` | off | **145.7 GB - OOM** | - |
+| 121 | `[1,32,31,45,80]` | **on** | **17.7 GB** | 15.8 s |
+
+Tiling cuts peak decoder memory by **9.7x at 49 frames and 8.2x at 121**, and
+costs 26% more decode time, which is 0.6% of 0.6%. **The locked envelope of 720p
+and 5 seconds is unreachable without tiling**, on a card with 141 GB. So tiling
+is not an option to weigh, it is a precondition, and it should be on by default
+rather than passed per render.
+
+The general lesson is cheaper than the hour it cost: a decoder OOM is the most
+expensive failure in this pipeline, because it lands after every step of
+denoising is already paid for. Probe the decoder standalone before committing a
+long render to a new shape.
+
+### The noise floor is exactly zero, and that was not expected
+
+The premise behind `inference/video_score.py` was that attention kernels and
+tiled VAE decode are not bit-deterministic, so repeated bf16 runs scatter, and
+until that scatter is bounded no FP8 quality claim means anything. Four identical
+runs say otherwise:
+
+| metric | mean | tolerance |
+|---|---|---|
+| warp_residual | 16.5721 | **0.0000** |
+| flicker | 9.9963 | **0.0000** |
+| jerk | 6.9103 | **0.0000** |
+| pixel_delta | 0.0000 | **0.0000** |
+
+Not merely equal to the printed precision. The concatenated PNG bytes of all 49
+frames hash to `3e43c0bcabe535fa` in every one of the four runs: **one distinct
+checksum across four runs**, 47,181,602 bytes each. bf16 HunyuanVideo 1.5 on an
+H200, same seed, tiling off, is byte-deterministic.
+
+That is a better result than a small floor, and a worse one for the harness.
+
+Better, because it means every difference an FP8 candidate shows is attributable
+to the quantisation. There is no kernel noise to argue about and no need to
+average runs - the strongest possible position from which to make a quality
+claim, and one neither FLUX catalog can make.
+
+Worse, because a tolerance of exactly zero makes the gate infinitely strict: a
+candidate differing in the last bit of one pixel would be reported as a
+regression. A zero floor is a real measurement, so the fix is not to widen it
+arbitrarily but to measure tolerance against a change that is known not to
+matter. VAE tiling is exactly such a change - a memory optimisation, same seed,
+same prompt, same weights, no claim to better output. Whatever tiling moves these
+metrics by is the smallest difference the gate has any business calling a
+regression, and `tile720` measures it.
+
+### Shift 7.0, not 9.0
+
+Phase 0 refused to guess between the diffusers conversion's `flow_shift: 9.0`
+and the official `tencent/HunyuanVideo-1.5` config's `7.0`, on the grounds that
+a wrong shift produces a plausible video rather than an error. Both were rendered
+at 720p, 49 frames, 50 steps, identical seed and prompt:
+
+| metric | shift 9.0 | shift 7.0 | change |
+|---|---|---|---|
+| warp_residual | 16.5721 | 15.9276 | **-3.9%** |
+| flicker | 9.9963 | 9.2895 | **-7.1%** |
+| jerk | 6.9103 | 6.6332 | **-4.0%** |
+| motion_energy | 6.9320 | 6.8004 | -1.9% |
+| pixel_delta | - | 25.10 | a different clip, as expected |
+
+Three temporal metrics moved the same way, which is the result that needed
+guarding: **a clip that simply moves less wins on all three at once**, because
+there is less to flicker and less to stutter. That is why `motion_energy` now
+exists in the harness - the comparison was uninterpretable without it. Motion
+differs by 1.9% while the temporal metrics improve by 3.9 to 7.1%, so the gain is
+two to four times larger than the confound and is not an artefact of stillness.
+
+The frames agree. At matched frame indices, shift 7.0 produces visibly more water
+spray under the paws and more surf texture - the prompt asks for "water spraying"
+- and holds the front legs separate through the fastest part of the gait where
+shift 9.0 smears them into the body.
+
+**Conclusion: render at shift 7.0.** The trained value is the one in the original
+Tencent config; the conversion's 9.0 is a conversion choice. Every later
+reference render and every FP8 comparison uses 7.0, and the `floor720` clips
+rendered at 9.0 are kept only as the determinism evidence above.

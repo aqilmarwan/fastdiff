@@ -182,3 +182,82 @@ Scored in Phase 4 and 7, wrong answers included.
 - Whether the UniPC solver's multistep history interacts with an engine swapped
   mid-trajectory. The expert changes at step ~5; the solver carries state across
   that boundary.
+
+## Phase 2: the expert split prediction was wrong, by 2.4x
+
+Prediction 3 above said the high-noise expert runs "about 5 steps of 40", 12% of
+the work against 88%. A 480p smoke render of 8 steps logged:
+
+    expert split: high-noise 6 calls (42.1% of transformer time), low-noise 10 calls
+
+Six calls is **3 steps of 8**, not 1. The prediction is falsified, and the reason
+is a single omission: it read `boundary_ratio: 0.875` straight off the timestep
+axis, as though timesteps descended linearly from 1000. They do not. The
+scheduler config recorded two lines above the prediction says
+`flow_shift: 3.0`, and the shift pushes every sigma up before it becomes a
+timestep:
+
+    shifted(x) = s*x / (1 + (s-1)*x)
+
+so the expert boundary `b` in shifted space corresponds to an unshifted sigma of
+
+    x >= b / (s - b*(s-1))
+
+With `b = 0.875` and `s = 3.0` that threshold is **0.70**, not 0.875, so the
+high-noise expert owns **30% of the trajectory**, not 12.5%. At `s = 1` the
+formula returns 0.875 and 12.5% exactly - which is the prediction, and confirms
+the error was precisely "assumed no shift" rather than an arithmetic slip.
+
+`pipelines/model_probe.py::expert_step_split` reproduces the scheduler's own
+sigma ladder from config alone, and agrees with the one measurement available:
+
+| steps | high-noise steps | share | CFG calls |
+|---|---|---|---|
+| 8 | 3 | 37.5% | **6 / 10** - matches the render exactly |
+| 40 | **12** | 30.0% | 24 / 56 |
+| 50 | 15 | 30.0% | 30 / 70 |
+
+The measured *time* share, 42.1%, runs above the 37.5% call share because the
+high-noise expert runs first and absorbs cold-start cost: 913 ms per call against
+the low-noise expert's 753 ms for identical shapes and identical configs. That
+gap is warm-up, not architecture, and it is the reason a timing run must discard
+its first steps before any per-expert claim.
+
+### What the correction costs
+
+The 12/88 split made a swap strategy attractive: pay one weight load to let a
+single engine do 88% of the work. At 30/70 it is much weaker, and three
+downstream conclusions change:
+
+- **Both experts must be quantised and both must be calibrated.** Leaving the
+  high-noise expert in bf16 would forfeit 30% of the denoising, capping any
+  speed-up at 1.43x however good the FP8 engine is.
+- **Prediction 3 of the residency section is now load-bearing.** Both experts
+  co-resident at 57.2 GB of 141 GB was previously a convenience; with 30% of the
+  work on the other side of the boundary it is the only sensible plan.
+- **The solver boundary matters more.** UniPC is second-order and carries state
+  across the switch, which now happens at step 12 of 40 rather than step 5.
+
+## Phase 2: measured, bf16, single H200
+
+832x480, 25 frames, 8 steps, seed 20261019, fp32 VAE, tiling off.
+
+| bucket | calls | ms per call | share |
+|---|---|---|---|
+| transformer_low_noise | 10 | 753 | 48.9% |
+| transformer_high_noise | 6 | 913 | 35.6% |
+| text_encode | 1 | 1152 | 7.5% |
+| vae_decode | 1 | 1042 | 6.8% |
+| unaccounted | | | 1.2% |
+
+Total 15.4 s, peak VRAM **77.7 GB**, weights load in 642 s - 70 GB of them, and
+the reason the Modal volume exists. 16 transformer calls for 8 steps confirms
+true CFG as two unbatched forwards; one text encode against Hunyuan's two
+confirms Wan has a single conditioning stream.
+
+Transformer share is **84.5%** here against Hunyuan's 99.3%, but the comparison
+is not fair: this is 25 frames at 480p and 8 steps. Attention is quadratic in
+sequence length, so the transformer's share rises with resolution and frame
+count while the VAE's falls. Wan at the locked 720p envelope will look like
+Hunyuan's 99%, not like this. The honest reading of this table is that **the VAE
+decoder's 6.8% is an upper bound, measured at the smallest shape in the plan.**
