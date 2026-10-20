@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
+    canonicalise_for_tensorrt,
     fold_split_to_sequence,
     inline_constant_nodes,
     attention_matmuls,
@@ -980,6 +981,72 @@ def test_inline_constant_nodes_is_an_identity_tensorrt_needs():
     print("[ok] constants inlined with dtypes intact, graph output left alone")
 
 
+def test_canonicalise_keeps_every_parameter_name():
+    """The invariant the whole `optimize=False` approach rests on.
+
+    Canonicalising exists so a graph exported without the dynamo optimiser can
+    still be parsed by TensorRT. It is only worth doing if it does not
+    reintroduce the thing the optimiser was turned off to avoid - weights
+    losing their parameter names, which costs the keep-list `proj_out`.
+
+    So canonicalise_for_tensorrt measures the named weight share before and
+    after and reports a drop as a finding. This checks that it reports
+    truthfully on a graph where the answer is known, and that it works with
+    onnxscript absent: `fold_constants` is reported unavailable and the two
+    local steps still run, which is the behaviour a machine without the export
+    image needs.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    sizes = numpy_helper.from_array(np.array([2, 2], dtype=np.int64), "sizes")
+    weight = numpy_helper.from_array(
+        np.zeros((4, 4), dtype=np.float32), "m.proj_out.weight")
+    axes = numpy_helper.from_array(np.array([-1], dtype=np.int64))
+    nodes = [
+        helper.make_node("MatMul", ["x", "m.proj_out.weight"], ["p"],
+                         name="/m/proj_out/MatMul"),
+        helper.make_node("SplitToSequence", ["p", "sizes"], ["seq"],
+                         name="/split", axis=1),
+        helper.make_node("SequenceAt", ["seq", "i0"], ["a"], name="/at0"),
+        helper.make_node("SequenceAt", ["seq", "i1"], ["b"], name="/at1"),
+        helper.make_node("Constant", [], ["ax"], name="/c", value=axes),
+        helper.make_node("ReduceMean", ["a", "ax"], ["m"], name="/mean"),
+        helper.make_node("Add", ["m", "b"], ["out"], name="/add"),
+    ]
+    graph = helper.make_graph(
+        nodes, "g",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 4])],
+        [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 2])],
+        initializer=[sizes, weight,
+                     numpy_helper.from_array(np.array(0, dtype=np.int64), "i0"),
+                     numpy_helper.from_array(np.array(1, dtype=np.int64), "i1")])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "c.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+        report = canonicalise_for_tensorrt(path)
+        after = onnx.load(str(path), load_external_data=False).graph
+
+    assert report["sequences_folded"] == 1, report
+    assert report["constants_inlined"] == 1, report
+    assert report["sequence_ops_left"] == {}, report
+    assert report["constants_left"] == 0, report
+    # The guarantee, stated as a number rather than as a claim.
+    assert report["named_weight_share_before"] == 1.0, report
+    assert report["named_weight_share_after"] == 1.0, report
+    assert report["named_weight_share_lost"] == 0.0, report
+    assert report["names_preserved"] is True, report
+    # And the weight is still findable by the name a keep-list would use.
+    assert "m.proj_out.weight" in {i.name for i in after.initializer}
+    # onnxscript is only in the export image, so the local run must say so
+    # rather than fail - the other two steps are the ones under test here.
+    assert isinstance(report["constant_folding"], dict), report
+    print(f"[ok] canonicalising kept 100% of names; folding "
+          f"{'ran' if report['constant_folding'].get('available') else 'absent locally'}")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -1008,4 +1075,5 @@ if __name__ == "__main__":
     test_attention_matmuls_survive_the_transpose_an_unoptimised_export_adds()
     test_fold_split_to_sequence_rewrites_only_what_it_understands()
     test_inline_constant_nodes_is_an_identity_tensorrt_needs()
+    test_canonicalise_keeps_every_parameter_name()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
