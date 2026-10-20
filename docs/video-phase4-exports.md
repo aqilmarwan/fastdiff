@@ -718,11 +718,110 @@ reference has to be re-measured in fp16 before any FP8 number means anything.
 `export_hunyuan_bf16` and `export_wan_bf16` are therefore `export_*_reference`
 with a `precision` argument. The old names would have had to lie.
 
+### The keep-list could not reach the layers it named, three ways
+
+The graph-side gate was built so that section 8.5 would have a share to compare
+against. The first thing it did was fail, and it failed for three independent
+reasons. Each one alone would have produced a quantised modulation layer and a
+build log reporting that it had not.
+
+**1. The keep-list named containers.** `x_embedder` is an `nn.Module` holding a
+Conv3d called `proj`. It owns no weight, nothing iterates it, and no initializer
+carries its name. Same for `context_embedder`, whose layer is
+`context_embedder.proj_in`. `time_proj` is worse and has no fix at all: on
+Hunyuan it is the sinusoidal embedding and owns no weight at any depth, so there
+was never anything there to hold in high precision.
+
+**2. The spec gate agreed with all three**, because it compared patterns against
+`model.named_modules()`, which includes containers. Three phases of checking
+passed a keep-list in which three of eight patterns protected nothing, and
+nothing looked wrong because the `contains` patterns matched enough modulation
+to make every count plausible. That is the FLUX.2 failure exactly, from
+`disable_fp8_on_fragile_layers`' own docstring: "reusing FLUX.1's list against
+FLUX.2 matches four of seven patterns, which looks like success at build time
+and only shows up as a degraded image an hour later."
+
+The gate now compares against the modules that actually hold weights, and when a
+pattern misses it says which kind of miss it is:
+
+    'x_embedder': ['x_embedder.proj']
+    'time_proj':  []
+
+A pattern naming a container needs the child's name. A pattern with no
+candidates at any depth is a pattern with nothing to protect, and the fix is to
+delete it.
+
+**3. The exporter renames most of the weights.** Measured on the two 720p graphs
+as exported:
+
+| | named weight initializers | share of weight |
+|---|---|---|
+| HunyuanVideo 1.5 | 118 | **33.4%** |
+| Wan 2.2 (per expert) | **4** | **1.3%** |
+
+and the survivors are not a random sample. They are exactly the modulation and
+conditioning MLPs:
+
+    1,358,954,496  transformer_blocks.N.norm1.linear
+    1,358,954,496  transformer_blocks.N.norm1_context.linear
+       16,777,216  context_embedder.token_refiner.refiner_blocks.N.norm_out.linear
+        8,388,608  norm_out.linear
+        7,340,032  context_embedder.time_text_embed.text_embedder.linear_1
+          133,120  x_embedder.proj
+
+The entire main data path - every attention projection, every FFN, and
+`proj_out` - came back as `val_9711`. For Hunyuan that happens to cover most of
+what the keep-list wants, which is the kind of luck that is worse than a
+failure. It still loses `proj_out`, the output layer, which is precisely the
+kind of layer a keep-list exists to protect. For Wan it loses everything.
+
+Node names are no alternative. They come back as `node_linear_3` and
+`node_MatMul_187`, with no module path at all, on both models.
+
+The cause is `torch.onnx.export`'s own `optimize`, which renames every tensor it
+rewrites. With it off, a two-layer probe keeps **100% of weight named over the
+same 27 weight initializers** - including `proj_out`, every attention projection
+and the FFN. So video exports now default to `optimize=False`. What is given up
+is exporter-side graph tidying, which TensorRT redoes during its own build; what
+is bought is a keep-list that can name what it protects. The reference graphs are
+exported the same way on purpose, so the FP8 engine and the engine it is
+compared against differ in precision and in nothing else.
+
+#### The probe's first answer was right by accident, which is not right
+
+The first run reported 100% named with `optimize=False` while the weight count
+*fell* from 27 to 4. That should not have been believable and was not believed.
+An unoptimised export puts a Transpose between a Linear's `[out, in]` weight and
+its MatMul, so a detector looking only at direct GEMM consumers found four
+weights in a graph with dozens and computed a share over the four. `graph_weights`
+now follows Transpose, Reshape and Cast forward, and the honest answer is the
+same one - 100%, over 27 initializers in both arms.
+
+Same shape as the gate that compared a graph against itself, earlier in this
+phase, and the same rule settles it: **a green result that proves nothing is
+worse than a red one.**
+
+### And both calibration captures asked for a video they do not want
+
+The Hunyuan capture died in the VAE decode, trying to allocate **179.46 GiB on a
+139.79 GiB card**, after every forward it existed to record had already been
+recorded. Phase 2 had already measured that this decode needs tiling - 145.7 GB
+without, 44.6 GB with - and the capture simply did not enable it.
+
+The better fix is not tiling. The capture wants transformer inputs; the decode is
+waste at any memory cost, so both captures now pass `output_type="latent"`.
+Tiling is enabled as well, so that a pipeline which ignores `output_type` still
+decodes inside the card rather than taking the capture down with it.
+
 ### Still to build
 
-Wan's two bf16 graphs are past FX decomposition at the full envelope and
-serialising. Then: the fp16 references, the calibration captures, and the three
-FP8 builds. GPU spend in Phase 4 so far is a handful of short H200 runs for the
+Wan's two bf16 graphs are exported, 28.6 GB each, 6,110 nodes, 26 distinct ops,
+no mask-sized initializer and no boolean initializer, 160 activation MatMuls
+(40 blocks x 4: self-attention and cross-attention, two each). Both agree with
+their `dims.json`. They were exported before `optimize=False` became the
+default, so they are being re-made.
+
+Then: the fp16 references, the calibration captures, and the three FP8 builds. GPU spend in Phase 4 so far is a handful of short H200 runs for the
 equivalence work and the dtype isolation, plus two L4 minutes for the FP8 route
 proof - well inside the estimate. Every spec check, both cost probes, the dynamo
 diagnosis and both bf16 exports run on CPU.
