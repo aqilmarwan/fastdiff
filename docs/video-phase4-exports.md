@@ -801,6 +801,47 @@ Same shape as the gate that compared a graph against itself, earlier in this
 phase, and the same rule settles it: **a green result that proves nothing is
 worse than a red one.**
 
+#### Verified, on both models, on the real graphs
+
+With `optimize=False`, re-exported and re-read:
+
+| | named weight share | weight initializers | unmatched patterns |
+|---|---|---|---|
+| Hunyuan fp16 | **100%** | 780 | **none** |
+| Wan fp16, per expert | **100%** | 407 | **none** |
+
+and the keep-lists resolve to the shares Phase 0 predicted on a meta-device
+model, by different code, on a different representation:
+
+| build | kept share, measured on the graph | Phase 0 prediction | plan floor |
+|---|---|---|---|
+| Hunyuan conservative | 33.409% | 33.14% | 0.667 |
+| Hunyuan aggressive | 0.591% | 0.50% | 0.503 |
+| Wan, one keep-list | **1.629%** | **1.63%** | **0.5081** |
+
+Wan agrees to three decimal places. The small Hunyuan differences are the
+corrected patterns themselves - `x_embedder.proj`, `context_embedder.proj_in`
+and `proj_out` now count, and `time_proj` no longer pretends to.
+
+`proj_out` being in Wan's kept set at all is the point: 327,680 params, the
+output layer, and unreachable on every graph exported before this.
+
+The two Hunyuan builds now differ 56-fold in kept share with floors of 0.667
+and 0.503, which is the consequential contrast section 8.4 exists to measure -
+one build where the share-based method predicts FP8 cannot pay, and one where it
+predicts it can, on the same checkpoint and the same calibration.
+
+#### And the attention count checks the detector against itself
+
+`activation_matmul` came back as **774** on the first unoptimised graph, against
+112 on the optimised one. Not a finding about the model: with the optimiser off a
+Linear's `[out, in]` weight reaches its MatMul through a Transpose, so neither
+input is an initializer and the direct test counts every projection as
+attention. The walk now goes backward through the same passthrough ops, and the
+two graphs of the same model - 9,071 nodes optimised, 19,072 unoptimised - both
+report **112**. A number that survives a change of graph shape is measuring the
+model.
+
 ### And both calibration captures asked for a video they do not want
 
 The Hunyuan capture died in the VAE decode, trying to allocate **179.46 GiB on a
