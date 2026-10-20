@@ -1337,17 +1337,29 @@ def verify_export_spec(variant: str = PRIMARY, height: int = 720,
 @app.function(image=export_image, secrets=[HF_SECRET],
               volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
               memory=180_000, cpu=8.0, timeout=10800)
-def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
-                        width: int = 1280, frames: int = 121,
-                        force: bool = False) -> dict:
-    """bf16 ONNX for the Hunyuan transformer. CPU, deliberately.
+def export_hunyuan_reference(variant: str = PRIMARY, height: int = 720,
+                             width: int = 1280, frames: int = 121,
+                             force: bool = False,
+                             precision: str = "bf16") -> dict:
+    """The high-precision ONNX for the Hunyuan transformer. CPU, deliberately.
 
-    The brief notes that the dynamo exporter traces over FakeTensors, so a bf16
+    The brief notes that the dynamo exporter traces over FakeTensors, so this
     export costs roughly the weights and nothing else. That makes a GPU
-    unnecessary for this half, and the FP8 path already has to trace on CPU
-    because the legacy exporter retains activations - so CPU tracing is the
-    proven path on this project rather than the risky one. 8.33B at bf16 is
-    16.7 GB of weights.
+    unnecessary. 8.33B is 16.7 GB at either precision.
+
+    `precision` is bf16 or fp16, and it is not a preference. bf16 is what every
+    Phase 2 and Phase 3 number was measured in and stays the default. fp16
+    exists because the FP8 route moved onto the graph and
+    `modelopt.onnx.quantization` is numpy-based: numpy has no bfloat16, so a
+    bf16 graph fails with "Could not convert: BFLOAT16 to a corresponding NumPy
+    type" and ModelOpt's own `high_precision_dtype` defaults to fp16 for
+    everything it leaves alone. So an FP8 engine on this route has an fp16
+    reference whether anyone chose one or not, and comparing it against a bf16
+    measurement would be a cross-dtype comparison dressed up as a quantisation
+    result.
+
+    Named for what it produces rather than for one of its dtypes: the previous
+    name said bf16 and would have had to lie.
     """
     import json
     import pathlib
@@ -1364,7 +1376,12 @@ def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
     spec = HUNYUAN_15_720P
     repo = T2V_VARIANTS[variant]
     shape = latent_shape(spec, height, width, frames)
-    out = pathlib.Path("/onnx") / f"{spec.name}-{width}x{height}-{frames}f-bf16"
+    dtypes = {"bf16": torch.bfloat16, "fp16": torch.float16}
+    if precision not in dtypes:
+        raise ValueError(f"precision must be one of {sorted(dtypes)}, "
+                         f"got {precision!r}")
+    out = (pathlib.Path("/onnx")
+           / f"{spec.name}-{width}x{height}-{frames}f-{precision}")
 
     if (out / "transformer.onnx").exists() and not force:
         print(f"[exp] already exported, reusing {out}", flush=True)
@@ -1380,13 +1397,13 @@ def export_hunyuan_bf16(variant: str = PRIMARY, height: int = 720,
     print(f"[exp] {cfg['_class_name']} from {repo}", flush=True)
 
     tf = cls.from_pretrained(repo, subfolder="transformer",
-                             dtype=torch.bfloat16).eval()
+                             dtype=dtypes[precision]).eval()
     n = sum(p.numel() for p in tf.parameters())
-    print(f"[exp] loaded {n / 1e9:.2f}B params, {n * 2 / 1e9:.1f} GB bf16",
-          flush=True)
+    print(f"[exp] loaded {n / 1e9:.2f}B params, {n * 2 / 1e9:.1f} GB "
+          f"{precision}", flush=True)
 
     result = export_video_transformer(tf, out, spec, height, width, frames,
-                                      precision="bf16")
+                                      precision=precision)
     result["profiles"] = {k: [list(s) for s in v]
                           for k, v in video_profiles(spec, shape).items()}
     result["params"] = n
@@ -1564,47 +1581,64 @@ def inspect_image_embeds() -> dict:
     return out
 
 
+# An H200, and for one reason only: ModelOpt's ONNX machinery initialises
+# TensorRT during preprocessing, so a CPU container aborts with a SIGABRT no
+# try/except can catch, and the calibration forwards themselves have to run
+# somewhere. 8.3B at fp16 is 16.6 GB of weights plus activations at 111,600
+# tokens, which Phase 2 measured the whole trimmed pipeline doing in 64.0 GB.
 @app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
               volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
               memory=MAX_MEMORY_MIB, cpu=16.0, timeout=28800)
 def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
                        height: int = 720, width: int = 1280, frames: int = 121,
-                       force: bool = False, verify: bool = True,
-                       verify_frames: int = 5) -> dict:
-    """FP8 ONNX for one keep-list. Calibrate on GPU, trace on CPU.
+                       force: bool = False, precision: str = "fp16",
+                       calibration_eps: str = "cuda:0",
+                       calibration_method: str = "max",
+                       samples: int = 8) -> dict:
+    """FP8 for one keep-list, by quantising the graph. Not the model.
 
-    Section 8.4 calls for two builds of this model, differing in exactly one
+    Section 8.4 calls for two builds of this model differing in exactly one
     thing: whether the per-block modulators are quantised. They are 32.85% of
     the weight, which makes this the only checkpoint in the repo where the open
     question in docs/fp8-when-it-pays.md has a consequential answer either way.
     Both replay the same captured calibration, so the keep-list is the only
     variable.
 
-    The export discipline is the FLUX.2 one, unchanged because it is a property
-    of ModelOpt and ONNX rather than of an architecture: FP8 quantizers have no
-    ONNX representation, so they are forced to 8 bits and their amax rescaled by
-    127/448 to export as INT8 Q/DQ, then the zero-points are rewritten to E4M3
-    afterwards. Miss that last step and TensorRT builds a perfectly good INT8
-    engine with nothing saying so.
+    **The route changed and the deliverable did not.** The brief's method was
+    ModelOpt on the torch model followed by the legacy ONNX exporter, and both
+    halves are measured and blocked: the legacy exporter needs ~1,674 GB at this
+    envelope against Modal's 344 GB ceiling, and dynamo cannot trace a quantised
+    model at all. So FP8 is applied to the exported graph instead, which is
+    proportional to weights rather than to activations. Proven end to end on a
+    two-layer model first; see prove_onnx_fp8_route.
+
+    Three steps of the old route are simply gone, and with them the failure they
+    guarded. ModelOpt's ONNX path emits FP8 E4M3 zero-points directly, so there
+    is no forcing quantizers to 8 bits, no 127/448 amax rescale into INT8 Q/DQ
+    and no zero-point rewrite afterwards - the step that, if missed, built a
+    perfectly good INT8 engine with nothing saying so.
+
+    What replaces them is a translation problem. The keep-list was module names
+    and is now node-name regexes, so it is resolved against the graph and
+    **priced twice**: once on the graph and once on a meta-device model by the
+    code Phase 0 used. Those two numbers are the same keep-list seen through two
+    representations and they have to agree, because if they do not then the
+    keep-list did not survive the move and the build is quantising modulation
+    while reporting that it is not.
     """
     import json
     import pathlib
     import sys
+    import time
 
     import torch
 
     sys.path.insert(0, "/root/pipelines")
-    import diffusers
-    import modelopt.torch.quantization as mtq
-
-    from flux_engines import (convert_fp8_zero_points,
-                              disable_fp8_on_fragile_layers,
-                              prepare_fp8_export)
-    from model_probe import read_config
-    from video_engines import (HUNYUAN_15_720P, KeepListSpec, calibration_loop,
-                               expected_keep_count, export_video_transformer,
-                               latent_shape, verify_graph_equivalence,
-                               video_profiles)
+    from model_probe import (materialise_from_config, param_rows,
+                             quantised_param_share, read_config)
+    from video_engines import (HUNYUAN_15_720P, graph_keep_list,
+                               inspect_fp8_graph, onnx_calibration_arrays,
+                               video_profiles, latent_shape)
 
     spec = HUNYUAN_15_720P
     if keep_list not in spec.keep_lists:
@@ -1612,94 +1646,164 @@ def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
     keep = spec.keep_lists[keep_list]
     repo = T2V_VARIANTS[variant]
     shape = latent_shape(spec, height, width, frames)
-    out = (pathlib.Path("/onnx")
-           / f"{spec.name}-{width}x{height}-{frames}f-fp8-{keep_list}")
+    root = pathlib.Path("/onnx")
+    src_dir = root / f"{spec.name}-{width}x{height}-{frames}f-{precision}"
+    out = root / f"{spec.name}-{width}x{height}-{frames}f-fp8-{keep_list}"
 
     if (out / "transformer.onnx").exists() and not force:
-        print(f"[fp8] already exported, reusing {out}", flush=True)
+        print(f"[fp8] already built, reusing {out}", flush=True)
         onnx_cache.commit()
         return {"onnx_dir": str(out), "reused": True, "keep_list": keep_list}
+    if not (src_dir / "transformer.onnx").exists():
+        raise RuntimeError(
+            f"no {precision} graph at {src_dir}. Run\n"
+            f"  modal run serverless/modal_hunyuan_build.py::"
+            f"export_hunyuan_reference --precision {precision}\n"
+            f"first. bf16 will not do: ModelOpt's ONNX path is numpy-based and "
+            f"numpy has no bfloat16.")
 
-    calib_dir = pathlib.Path("/onnx") / f"{spec.name}-calibration"
+    calib_dir = root / f"{spec.name}-calibration"
     if not (calib_dir / "samples.pt").exists():
         raise RuntimeError(
             f"no calibration at {calib_dir}; run capture_hunyuan_calibration "
             f"first. Calibrating on synthetic latents would miss the "
             f"unconditional pass, which is half of all forwards.")
     # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors; weights_only=True loads tensors only, never pickled code
-    samples = torch.load(calib_dir / "samples.pt", map_location="cpu",
-                         weights_only=True)
+    captured = torch.load(calib_dir / "samples.pt", map_location="cpu",
+                          weights_only=True)
     calib_meta = json.loads((calib_dir / "meta.json").read_text())
-    print(f"[fp8] {len(samples)} captured forwards from {calib_meta['prompts']} "
-          f"prompts at {calib_meta['steps']} steps", flush=True)
+    arrays, array_meta = onnx_calibration_arrays(
+        captured, spec, dtype="float16" if precision == "fp16" else "float32",
+        limit=samples)
+    print(f"[fp8] calibration: {array_meta['samples_used']} of "
+          f"{array_meta['samples_captured']} captured forwards from "
+          f"{calib_meta['prompts']} prompts, shapes "
+          f"{array_meta['shapes']}", flush=True)
+    if array_meta["discarded_other_shapes"]:
+        print(f"[fp8] note: {array_meta['discarded_other_shapes']} forwards "
+              f"discarded for a different text length - a single ndarray "
+              f"cannot hold rows of different widths", flush=True)
 
-    def vram(tag: str) -> None:
-        free, total = torch.cuda.mem_get_info()
-        print(f"[fp8] {tag}: {(total - free) / 1e9:.1f} GB of {total / 1e9:.1f} GB",
-              flush=True)
+    # The keep-list, on the graph.
+    graph_report = graph_keep_list(src_dir / "transformer.onnx", keep)
+    print(f"[fp8] keep-list '{keep_list}' claims "
+          f"{graph_report['node_count']} nodes and "
+          f"{graph_report['kept_weight_share']:.2%} of the weight, plan-size "
+          f"floor {graph_report['predicted_plan_ratio_floor']:.3f}", flush=True)
+    if graph_report["unmatched_patterns"]:
+        print(f"[fp8] patterns matching no 2-D weight: "
+              f"{graph_report['unmatched_patterns']} - expected for a pattern "
+              f"naming something with no weight matrix of its own, a finding "
+              f"for anything else", flush=True)
 
+    # And the same keep-list on a meta-device model, by Phase 0's own code. Two
+    # representations of one decision; if they disagree the translation is wrong.
     cfg = read_config(repo, "transformer/config.json")
-    cls = getattr(diffusers, cfg["_class_name"])
-    tf = cls.from_pretrained(repo, subfolder="transformer",
-                             dtype=torch.bfloat16).to("cuda").eval()
-    n_params = sum(p.numel() for p in tf.parameters())
-    print(f"[fp8] loaded {n_params / 1e9:.2f}B params", flush=True)
-    vram("transformer loaded")
+    meta_model = materialise_from_config(cfg)
+    torch_report = quantised_param_share(
+        param_rows(meta_model), exact=keep.get("exact", ()),
+        contains=keep.get("contains", ()))
+    # Not the same denominator: the torch share is over *all* parameters and the
+    # graph share is over quantisable weights only, because a 1-D initializer is
+    # not a thing FP8 shrinks. So the comparable pair is kept-over-quantisable.
+    torch_quantisable = (torch_report["quantised_params"]
+                         + torch_report["kept_by_keeplist_params"])
+    torch_kept_share = (torch_report["kept_by_keeplist_params"]
+                        / torch_quantisable)
+    drift = abs(torch_kept_share - graph_report["kept_weight_share"])
+    print(f"[fp8] same keep-list, two representations: graph "
+          f"{graph_report['kept_weight_share']:.4%} vs meta model "
+          f"{torch_kept_share:.4%}, drift {drift:.2e}", flush=True)
+    if drift > 0.01:
+        raise RuntimeError(
+            f"the keep-list did not survive the move to the graph: it holds "
+            f"{torch_kept_share:.2%} of quantisable weight on the model and "
+            f"{graph_report['kept_weight_share']:.2%} on the graph. Building "
+            f"would quantise modulation while reporting that it does not.")
 
-    # Counted on this model before ModelOpt touches it, never guessed. On FLUX.2
-    # the guessed value was 20 and the real answer 10, because that architecture
-    # hoists modulation to shared modules; Hunyuan's is per-block over 54
-    # layers, so no single number serves both.
-    min_expected = expected_keep_count(tf, keep)
-    print(f"[fp8] keep-list '{keep_list}' should protect {min_expected} modules",
-          flush=True)
+    out.mkdir(parents=True, exist_ok=True)
+    from modelopt.onnx.quantization import quantize as onnx_quantize
 
-    mtq.quantize(tf, mtq.FP8_DEFAULT_CFG,
-                 lambda m: calibration_loop(m, samples, spec, device="cuda"))
-    vram("after PTQ")
+    eps = [e.strip() for e in calibration_eps.split(",") if e.strip()]
+    started = time.time()
+    print(f"[fp8] quantising {src_dir.name} -> {out.name}, calibration "
+          f"'{calibration_method}' on {eps}", flush=True)
+    onnx_quantize(
+        str(src_dir / "transformer.onnx"),
+        quantize_mode="fp8",
+        calibration_data=arrays,
+        calibration_method=calibration_method,
+        calibration_eps=eps,
+        nodes_to_exclude=graph_report["nodes_to_exclude"],
+        # Required, not optional: the graph is 16.59 GB and a protobuf cannot
+        # exceed 2 GB, so without this the write fails at the very end.
+        use_external_data_format=True,
+        high_precision_dtype="fp16",
+        output_path=str(out / "transformer.onnx"),
+    )
+    elapsed = time.time() - started
 
-    kept = disable_fp8_on_fragile_layers(
-        tf, spec=KeepListSpec.of(spec, keep_list), min_expected=min_expected)
-    print(f"[fp8] kept {kept} fragile modules out of FP8", flush=True)
-
-    rescaled = prepare_fp8_export(tf)
-    print(f"[fp8] rescaled {rescaled} quantizers (amax x 127/448 -> INT8 Q/DQ)",
-          flush=True)
-
-    check = None
-    if verify:
-        check = verify_graph_equivalence(tf, spec, height, width, verify_frames)
-        print(f"[fp8] quantised graph vs diffusers: relative "
-              f"{check['relative']:.3e} (this one is expected to be *above* "
-              f"bf16 epsilon - it is the quantisation error, not a bug)",
-              flush=True)
-
-    # Calibrate on the GPU, trace on the CPU. The legacy exporter runs a real
-    # forward and keeps every intermediate alive, which is exactly the cost
-    # dynamo avoids for bf16, and it OOMed a 140 GB H200 on FLUX.2. Host RAM is
-    # the only tank big enough and torch.onnx does not need CUDA to trace.
-    print("[fp8] moving to CPU for the trace", flush=True)
-    tf = tf.to("cpu")
-    torch.cuda.empty_cache()
-    vram("after moving to CPU")
-
-    result = export_video_transformer(tf, out, spec, height, width, frames,
-                                      precision="fp8", dynamo=False)
-    n_zp = convert_fp8_zero_points(out / "transformer.onnx")
-    print(f"[fp8] rewrote {n_zp} zero-points to E4M3", flush=True)
-
+    checked = inspect_fp8_graph(out / "transformer.onnx",
+                               expected_inputs=spec.transformer_inputs,
+                               excluded=graph_report["nodes_to_exclude"])
+    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
+    src_size = sum(f.stat().st_size for f in src_dir.iterdir() if f.is_file())
     profiles = {k: [list(s) for s in v]
                 for k, v in video_profiles(spec, shape).items()}
     (out / "profiles.json").write_text(json.dumps(profiles, indent=2))
-    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
-    result.update({"keep_list": keep_list, "kept_modules": kept,
-                   "min_expected": min_expected, "rescaled": rescaled,
-                   "zero_points": n_zp, "params": n_params,
-                   "bytes_on_disk": size, "quantised_equivalence": check,
-                   "calibration": calib_meta})
+
+    result = {
+        "onnx_dir": str(out), "source": str(src_dir), "keep_list": keep_list,
+        "precision": "fp8", "reference_precision": precision,
+        "seconds": round(elapsed, 1), "shape": shape,
+        "bytes_on_disk": size, "reference_bytes": src_size,
+        "onnx_size_ratio": round(size / src_size, 3),
+        "graph_keep_list": {k: v for k, v in graph_report.items()
+                            if k != "nodes_to_exclude"},
+        "meta_model_kept_share": torch_kept_share,
+        "keep_list_drift": drift,
+        "calibration": {**calib_meta, **array_meta},
+        "verification": checked,
+    }
     onnx_cache.commit()
-    print(f"\n[fp8] wrote {out}: {size / 1e9:.1f} GB\n"
-          f"{json.dumps(result, indent=2, default=str)}", flush=True)
+    print(f"\n[fp8] {json.dumps(result, indent=2, default=str)}", flush=True)
+    # The ONNX gets *bigger* on this route - weights stay fp16 and Q/DQ is added
+    # on top - so this ratio is not the plan-size ratio and must never be read
+    # as one. Compression happens at TensorRT build time, which is where section
+    # 8.5's gate has to measure.
+    print(f"\n[fp8] {size / 1e9:.1f} GB against {src_size / 1e9:.1f} GB of "
+          f"{precision} reference ({result['onnx_size_ratio']}x - the ONNX "
+          f"grows on this route; the plan-size ratio is a property of the built "
+          f"plan)", flush=True)
+    if not checked["is_fp8"]:
+        raise RuntimeError(
+            f"quantised, but the zero-points are {checked['zero_point_dtypes']} "
+            f"rather than FP8 - TensorRT would build INT8 from this and nothing "
+            f"would say so")
+    if not checked["keep_list_honoured"]:
+        raise RuntimeError(
+            f"the keep-list was not honoured: "
+            f"{len(checked['keep_list_violations'])} kept nodes have a "
+            f"DequantizeLinear on their input, and "
+            f"{checked['kept_nodes_found']} of "
+            f"{checked['kept_nodes_expected']} patterns matched a node at all")
+    print(f"[fp8] FP8 E4M3, {checked['quantize_linear']} QuantizeLinear, "
+          f"keep-list honoured on all {checked['kept_nodes_found']} nodes",
+          flush=True)
+    # The number section 8's conclusion turns on. Attention is 90% of this
+    # model's FLOPs, and ModelOpt only quantises attention MatMuls when the
+    # graph matches its fp8 fMHA v2 pattern - which a bespoke graph that
+    # assembles its own conditioning and carries no mask might not.
+    share = checked["attention_quantised_share"]
+    print(f"[fp8] attention: {checked['attention_matmul_quantised']} of "
+          f"{checked['attention_matmul']} activation MatMuls quantised"
+          + ("" if share is None else
+             f" ({share:.1%}) - FP8 "
+             + ("reaches attention, so the 90% of FLOPs Phase 2 measured is in "
+                "scope" if share > 0.5 else
+                "does NOT reach attention, so it acts on the projections only "
+                "and the honest ceiling is a tenth of the arithmetic")),
+          flush=True)
     return result
 
 
@@ -1992,6 +2096,20 @@ def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
     for node in graph.node:
         ops[node.op_type] = ops.get(node.op_type, 0) + 1
 
+    # Attention, counted rather than named. A projection MatMul consumes a
+    # weight; an attention MatMul multiplies two activations, and that is the
+    # only distinction needed to find them - no architecture knowledge, no node
+    # naming convention. The number decides most of the FP8 case on video:
+    # Phase 2 priced attention at 90% of Hunyuan's FLOPs and 72% of Wan's, and
+    # ModelOpt excludes attention MatMuls from FP8 unless the graph matches the
+    # fp8 fMHA v2 pattern, which is a property of this file and not of the
+    # config. Whether they actually got Q/DQ is then read off the built FP8
+    # graph by video_engines.inspect_fp8_graph, on the same count.
+    initializers = {i.name for i in graph.initializer}
+    activation_matmuls = [
+        node.name for node in graph.node if node.op_type == "MatMul"
+        and not any(i in initializers for i in node.input)]
+
     # Initializers by element count, which is what a baked mask would show up as.
     sizes = []
     for init in graph.initializer:
@@ -2017,6 +2135,7 @@ def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
 
     report = {
         "dir": str(directory),
+        "activation_matmul": len(activation_matmuls),
         "onnx_bytes": path.stat().st_size,
         "total_bytes": sum(f.stat().st_size for f in directory.iterdir()
                            if f.is_file()),

@@ -28,6 +28,7 @@ from video_engines import (  # noqa: E402
     HUNYUAN_15_720P,
     first_matching_overload,
     graph_keep_list,
+    inspect_fp8_graph,
     WAN22_A14B,
     attention_cost_ratio,
     latent_shape,
@@ -543,6 +544,80 @@ def test_graph_keep_list_refuses_what_it_cannot_exclude():
     print("[ok] an unnamed node raises and a stale pattern is reported")
 
 
+def _fp8_onnx(path, violate: bool):
+    """A quantised graph with one of each case the FP8 gate has to tell apart."""
+    import onnx
+    from onnx import TensorProto, helper
+
+    inits = [
+        helper.make_tensor("scale", TensorProto.FLOAT, [], [1.0]),
+        # E4M3, which is the whole distinction between an FP8 engine and an
+        # INT8 one that nothing reports. Raw bytes because numpy has no float8.
+        helper.make_tensor("zp", TensorProto.FLOAT8E4M3FN, [], b"\x00",
+                           raw=True),
+        helper.make_tensor("m.x_embedder.weight", TensorProto.FLOAT16,
+                           [4, 4], [0] * 16),
+        helper.make_tensor("m.proj_out.weight", TensorProto.FLOAT16,
+                           [4, 4], [0] * 16),
+    ]
+    nodes = [
+        helper.make_node("QuantizeLinear", ["x", "scale", "zp"], ["xq"],
+                         name="/q0"),
+        helper.make_node("DequantizeLinear", ["xq", "scale", "zp"], ["xdq"],
+                         name="/dq0"),
+        # Two activation-by-activation MatMuls: attention. One fed by Q/DQ and
+        # one not, so the coverage ratio has something to be wrong about.
+        helper.make_node("MatMul", ["xdq", "xdq"], ["a0"], name="/attn/qk"),
+        helper.make_node("MatMul", ["x", "x"], ["a1"], name="/attn/pv"),
+        # Two kept nodes. The second is quantised when `violate`, which is the
+        # silent failure the gate exists to catch: a regex that did not match.
+        helper.make_node("MatMul", ["x", "m.x_embedder.weight"], ["p0"],
+                         name="/m/x_embedder/MatMul"),
+        helper.make_node("MatMul", ["xdq" if violate else "x",
+                                    "m.proj_out.weight"], ["p1"],
+                         name="/m/proj_out/MatMul"),
+    ]
+    graph = helper.make_graph(
+        nodes, "fp8",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT16, [1, 4, 4])],
+        [helper.make_tensor_value_info("p1", TensorProto.FLOAT16, [1, 4, 4])],
+        initializer=inits)
+    onnx.save_model(helper.make_model(graph), str(path))
+    return path
+
+
+def test_fp8_graph_inspection_is_the_acceptance_gate():
+    """FP8 or INT8, keep-list honoured or not, and whether attention is in it.
+
+    Each of the three is a silent failure. An INT8 zero-point builds a perfectly
+    good INT8 engine with nothing reporting it. A keep-list regex that fails to
+    match quantises modulation while the build log says it did not. And whether
+    attention got Q/DQ decides most of what FP8 can be worth here at all, since
+    Phase 2 priced attention at 90% of Hunyuan's FLOPs.
+    """
+    excluded = ["^/m/x_embedder/MatMul$", "^/m/proj_out/MatMul$"]
+    with tempfile.TemporaryDirectory() as tmp:
+        bad = inspect_fp8_graph(_fp8_onnx(Path(tmp) / "bad.onnx", violate=True),
+                                expected_inputs=("x",), excluded=excluded)
+        good = inspect_fp8_graph(_fp8_onnx(Path(tmp) / "ok.onnx", violate=False),
+                                 expected_inputs=("x",), excluded=excluded)
+
+    assert bad["is_fp8"] and good["is_fp8"], bad["zero_point_dtypes"]
+    assert bad["zero_point_dtypes"] == {"FLOAT8E4M3FN": 2}, bad
+    assert bad["inputs_preserved"] and good["inputs_preserved"]
+    # Attention is read the same way either side of the keep-list question.
+    for report in (bad, good):
+        assert report["attention_matmul"] == 2, report
+        assert report["attention_matmul_quantised"] == 1, report
+        assert report["attention_quantised_share"] == 0.5, report
+    assert bad["kept_nodes_found"] == 2 and good["kept_nodes_found"] == 2
+    assert bad["keep_list_violations"] == ["/m/proj_out/MatMul"], bad
+    assert not bad["keep_list_honoured"]
+    assert good["keep_list_violations"] == [] and good["keep_list_honoured"]
+    print("[ok] the FP8 gate catches an unhonoured keep-list and prices "
+          "attention at 50% coverage")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -563,4 +638,5 @@ if __name__ == "__main__":
     test_type_promotion_picks_the_op_not_whatever_dispatched_first()
     test_graph_keep_list_prices_the_keep_list_on_the_graph()
     test_graph_keep_list_refuses_what_it_cannot_exclude()
+    test_fp8_graph_inspection_is_the_acceptance_gate()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")

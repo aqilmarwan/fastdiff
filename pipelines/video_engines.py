@@ -1096,6 +1096,171 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
             "type_promotion_patched": promotion_patched}
 
 
+def onnx_calibration_arrays(samples: list, spec: VideoSpec,
+                            dtype: str = "float16",
+                            limit: int = 8) -> tuple[dict, dict]:
+    """Captured torch forwards into one numpy array per graph input.
+
+    The torch route replayed these samples through the model; the ONNX route
+    feeds them to onnxruntime instead, which wants `dict[str, ndarray]` with the
+    calibration batch on axis 0.
+
+    Three things have already cost a run each and are handled here rather than
+    at the call site:
+
+      * **Dtype.** float32 arrays against an fp16 graph get "Unexpected input
+        data type. Actual: (tensor(float)), expected: (tensor(float16))", and
+        numpy cannot hold bfloat16 at all. The arrays are built in the graph's
+        dtype, with the timestep following the spec because the two models
+        disagree about it.
+      * **The text axis is dynamic.** A single ndarray cannot hold rows of
+        different widths, and the whole reason that axis is dynamic is that
+        prompts differ in length. So the samples are grouped by shape and the
+        largest group wins, with the rest reported rather than quietly dropped.
+      * **image_embeds is never captured** because it is structurally zero on
+        the T2V path - that is what selects the task. Synthesised, from the spec.
+
+    Returns (arrays, meta). meta carries what was discarded, which belongs in
+    the build record: calibration quality is an input to the quality gate.
+    """
+    import numpy as np
+
+    if not samples:
+        raise ValueError("no calibration samples")
+    names = list(spec.transformer_inputs)
+    np_dtype = np.dtype(dtype)
+    timestep_dtype = (np_dtype if spec.timestep_dtype == "model"
+                      else np.dtype(spec.timestep_dtype))
+
+    def key_of(row: dict) -> tuple:
+        return tuple((n, tuple(row[n].shape)) for n in names if n in row)
+
+    groups: dict[tuple, list] = {}
+    for row in samples:
+        groups.setdefault(key_of(row), []).append(row)
+    key, chosen = max(groups.items(), key=lambda kv: len(kv[1]))
+    spread = thin_calibration(chosen, keep=limit) if len(chosen) > limit \
+        else list(chosen)
+
+    arrays: dict = {}
+    for name in names:
+        if name in spread[0]:
+            want = timestep_dtype if name == "timestep" else np_dtype
+            arrays[name] = np.concatenate(
+                [np.asarray(row[name].float().numpy()).astype(want)
+                 for row in spread], axis=0)
+        elif name == "image_embeds":
+            arrays[name] = np.zeros(
+                (len(spread), spec.image_tokens, spec.image_dim), dtype=np_dtype)
+        else:
+            raise ValueError(
+                f"{spec.name}: input {name!r} is neither captured nor "
+                f"synthesisable - calibration would feed the graph nothing")
+    meta = {
+        "samples_captured": len(samples),
+        "samples_used": len(spread),
+        "shape_groups": len(groups),
+        "discarded_other_shapes": len(samples) - len(chosen),
+        "chosen_shapes": {n: list(s) for n, s in key},
+        "dtype": str(np_dtype),
+        "timestep_dtype": str(timestep_dtype),
+        "shapes": {n: list(a.shape) for n, a in arrays.items()},
+    }
+    log.info("calibration: %d of %d captured forwards, %d shape group(s), "
+             "arrays in %s", meta["samples_used"], meta["samples_captured"],
+             meta["shape_groups"], meta["dtype"])
+    return arrays, meta
+
+
+def inspect_fp8_graph(path, expected_inputs=None, excluded=()) -> dict:
+    """Read a quantised graph back and check it is FP8, and that it obeyed.
+
+    Four questions, and the last one is new to this route:
+
+      1. Are there Q/DQ nodes at all.
+      2. Are their zero-points **FP8 E4M3** rather than INT8. On the torch route
+         this needed a hand-written rewrite, and missing it built a perfectly
+         good INT8 engine with nothing reporting it. On the ONNX route ModelOpt
+         emits E4M3 directly - which is a reason to prefer this route and not a
+         reason to stop checking.
+      3. Are the graph's inputs still the graph's inputs.
+      4. **Was the keep-list honoured.** `nodes_to_exclude` is a list of regexes
+         handed to someone else's code; a pattern that silently fails to match
+         produces a quantised modulation layer, which is exactly the thing the
+         keep-list exists to prevent and exactly the thing no error would
+         mention. So the kept nodes are looked up in the output graph and
+         checked for a DequantizeLinear on their inputs.
+    """
+    import re
+
+    import onnx
+
+    graph = onnx.load(str(path), load_external_data=False).graph
+    ops: dict = {}
+    for node in graph.node:
+        ops[node.op_type] = ops.get(node.op_type, 0) + 1
+
+    inits = {i.name: i for i in graph.initializer}
+    zero_points: dict = {}
+    for node in graph.node:
+        if node.op_type in ("QuantizeLinear", "DequantizeLinear") \
+                and len(node.input) > 2:
+            init = inits.get(node.input[2])
+            if init is not None:
+                name = onnx.TensorProto.DataType.Name(init.data_type)
+                zero_points[name] = zero_points.get(name, 0) + 1
+
+    produced_by = {out: node.op_type for node in graph.node for out in node.output}
+
+    # Did FP8 reach attention, or only the projections. ModelOpt excludes
+    # attention MatMuls unless the graph matches its fp8 fMHA v2 pattern, and
+    # Phase 2 priced attention at 90% of Hunyuan's FLOPs and 72% of Wan's - so
+    # this one ratio decides most of what FP8 can be worth on video. An
+    # attention MatMul is one that multiplies two activations; a projection
+    # consumes a weight. No naming convention needed.
+    initializers = {i.name for i in graph.initializer}
+    attention, attention_quantised = 0, 0
+    for node in graph.node:
+        if node.op_type != "MatMul" or any(i in initializers
+                                           for i in node.input):
+            continue
+        attention += 1
+        if any(produced_by.get(i) == "DequantizeLinear" for i in node.input):
+            attention_quantised += 1
+
+    patterns = [re.compile(p) for p in excluded]
+    kept_nodes, violations = 0, []
+    for node in graph.node:
+        if not node.name or not any(p.match(node.name) for p in patterns):
+            continue
+        kept_nodes += 1
+        if any(produced_by.get(i) == "DequantizeLinear" for i in node.input):
+            violations.append(node.name)
+
+    inputs = [v.name for v in graph.input]
+    report = {
+        "onnx": str(path),
+        "nodes": len(graph.node),
+        "quantize_linear": ops.get("QuantizeLinear", 0),
+        "dequantize_linear": ops.get("DequantizeLinear", 0),
+        "zero_point_dtypes": zero_points,
+        "is_fp8": any("FLOAT8" in k for k in zero_points),
+        "inputs": inputs,
+        "outputs": [v.name for v in graph.output],
+        "attention_matmul": attention,
+        "attention_matmul_quantised": attention_quantised,
+        "attention_quantised_share": (attention_quantised / attention
+                                      if attention else None),
+        "kept_nodes_found": kept_nodes,
+        "kept_nodes_expected": len(patterns),
+        "keep_list_violations": violations,
+        "keep_list_honoured": not violations and kept_nodes == len(patterns),
+    }
+    if expected_inputs is not None:
+        report["inputs_preserved"] = inputs == list(expected_inputs)
+    return report
+
+
 def video_profiles(spec: VideoSpec, shape: dict) -> dict:
     """(min, opt, max) per input for the TensorRT build.
 
