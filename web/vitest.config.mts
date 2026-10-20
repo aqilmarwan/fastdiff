@@ -18,6 +18,10 @@ export default defineConfig({
     // PGlite instances are per-file; running files in parallel is fine, cases
     // within a file share one database and must not interleave.
     fileParallelism: true,
-    sequence: { concurrent: false },
+    // Shuffled, so a test that only passes after another fails now, not the day
+    // the order changes. Three such tests were found this way (2026-10-20). A
+    // failure's seed is printed ("Running tests with seed ..."); replay it with
+    // `pnpm test --sequence.seed=<seed>`.
+    sequence: { concurrent: false, shuffle: true },
   },
 });

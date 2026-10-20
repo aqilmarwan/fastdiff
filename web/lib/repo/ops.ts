@@ -9,7 +9,7 @@
  * flight is counted at its estimate, as the breaker counts it.
  */
 
-import { and, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, lte } from "drizzle-orm";
 
 import { db } from "@/lib/db";
 import { generations, moderationEvents, opsAlerts } from "@/lib/db/schema";
@@ -161,6 +161,9 @@ export async function releaseAlert(kind: string, now = new Date()): Promise<void
 /** The alerts sent in the last `days` days, newest first. */
 export async function recentAlerts(days: number, now = new Date()) {
   const since = utcDay(new Date(startOfUtcDay(now).getTime() - (days - 1) * 86_400_000));
-  const rows = await db.select().from(opsAlerts).where(gte(opsAlerts.day, since));
+  const rows = await db
+    .select()
+    .from(opsAlerts)
+    .where(and(gte(opsAlerts.day, since), lte(opsAlerts.day, utcDay(now))));
   return rows.sort((a, b) => b.day.localeCompare(a.day) || b.sentAt.getTime() - a.sentAt.getTime());
 }
