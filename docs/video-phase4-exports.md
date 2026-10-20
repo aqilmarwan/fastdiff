@@ -514,7 +514,48 @@ activations - and the bf16 ONNX already exists, verified, at 16.59 GB. It also
 takes calibration as numpy arrays, which is exactly the shape of what
 `capture_hunyuan_calibration` and `capture_wan_calibration` already record.
 
-Two things to check before committing to it, neither of them guessed:
+#### Proven, on a two-layer model, for pennies
+
+Before spending GPU time capturing calibration for a 16.59 GB graph, the route
+was run end to end on a model small enough to be free:
+
+| | |
+|---|---|
+| input | fp16 ONNX, 1,789 nodes, 2.5 MB |
+| output | 1,867 nodes, **80 QuantizeLinear / 80 DequantizeLinear** |
+| zero-point dtypes | **`{'FLOAT8E4M3FN': 160}`** |
+| inputs and output | preserved exactly |
+
+**Every zero-point is FP8 E4M3 already.** That removes both of the workarounds
+the torch route existed to perform: no forcing quantizers to 8 bits, no amax
+rescale by 127/448 into INT8 Q/DQ, and no `convert_fp8_zero_points` rewrite
+afterwards. `prepare_fp8_export` and `convert_fp8_zero_points` are simply not
+needed here, which also removes the failure mode they guarded - that missing the
+rewrite builds a perfectly good INT8 engine with nothing reporting it.
+
+Four things learned getting there, each of which would have cost a real run:
+
+1. **The reference dtype moves from bf16 to fp16.** ModelOpt's ONNX machinery is
+   numpy-based and numpy has no bfloat16; a bf16 graph draws "Could not convert:
+   BFLOAT16 to a corresponding NumPy type. The original ONNX type will be
+   preserved", which is a polite way of saying the tensors are invisible to it.
+   This is a **consequence, not a detail**: every Phase 2 and Phase 3 number was
+   measured in bf16, so the engine's reference has to be re-measured in fp16 or
+   the FP8 comparison is cross-dtype.
+2. **It needs a GPU container.** TensorRT initialises during *preprocessing*,
+   before calibration runs, so a CPU container dies with "CUDA initialization
+   failure with error: 35" - a SIGABRT, not an exception, so no `try` can catch
+   it. `calibration_eps=['cpu']` does not avoid it. An L4 is enough for a proof.
+3. **Calibration arrays must be in the graph's dtype**, or onnxruntime rejects
+   them with "Unexpected input data type. Actual: (tensor(float)), expected:
+   (tensor(float16))" - after the GPU container has started.
+4. **The ONNX gets bigger, not smaller** - 1.095x here - because the weights
+   stay fp16 in the file and Q/DQ nodes are added on top. Compression happens at
+   TensorRT build time, so **section 8.5's plan-size ratio must be measured on
+   the built plan and never on the ONNX.** On this route the ONNX size carries
+   no signal at all.
+
+Two things to check before the full build, neither of them guessed:
 
 - The mode dispatch has a head-size condition on the FP8 path (`if head_size >
   256 or head_size <= 8`). Both models are 128, so both should be inside it -

@@ -701,7 +701,7 @@ def verify_export_spec(repo: str = WAN_CANDIDATES[0], height: int = 720,
               memory=200_000, cpu=8.0, timeout=14400)
 def export_wan_bf16(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
                     height: int = 720, width: int = 1280, frames: int = 81,
-                    force: bool = False) -> dict:
+                    force: bool = False, legacy: bool = False) -> dict:
     """bf16 ONNX for one Wan expert. CPU, one expert per call.
 
     Section 8.2's conclusion was "one graph, two plans", and verify_export_spec
@@ -768,8 +768,14 @@ def export_wan_bf16(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
           f"keep_in_fp32 {getattr(type(tf), '_keep_in_fp32_modules', None)}",
           flush=True)
 
+    # dynamo by default now, not the legacy exporter. The cost probe put the
+    # legacy exporter at 342 GB for 19% of this envelope against a 344 GB
+    # ceiling, so it cannot produce this file at all - and since FP8 moved to the
+    # ONNX route, this file is the *input* to the FP8 build rather than just a
+    # reference. `legacy=True` is kept for comparison at small shapes.
     result = export_video_transformer(tf, out, spec, height, width, frames,
-                                      precision="bf16")
+                                      precision="bf16",
+                                      dynamo=False if legacy else True)
     result["expert"] = expert
     result["subfolder"] = subfolder
     result["params"] = n
@@ -1411,4 +1417,172 @@ def check_onnx_ptq_route() -> dict:
         out["mentions_fp8"] = f"{type(exc).__name__}: {exc}"[:200]
 
     print(f"\n[ptq] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+# A GPU, and a cheap one. ModelOpt's ONNX preprocessing initialises TensorRT
+# before calibration ever runs, so a CPU container aborts the whole process with
+# "CUDA initialization failure with error: 35" - a SIGABRT rather than an
+# exception, which no try/except can catch. calibration_eps=['cpu'] does not
+# avoid it. An L4 is ample for a two-layer proof and a fraction of an H200.
+@app.function(image=export_image, gpu="L4", timeout=5400, memory=64_000,
+              cpu=8.0)
+def prove_onnx_fp8_route(layers: int = 2, frames: int = 1, height: int = 128,
+                         width: int = 128, dtype: str = "float16",
+                         calibration_eps: str = "cpu") -> dict:
+    """Quantise an ONNX graph to FP8 and check the result. Tiny, on CPU.
+
+    The torch-side FP8 route is measured and blocked - the legacy exporter needs
+    ~1,674 GB at the locked envelope against a 344 GB ceiling, and dynamo cannot
+    trace a ModelOpt-quantised model - so the remaining route is to quantise the
+    *graph*. Before spending GPU time capturing calibration for a 16.59 GB ONNX,
+    prove the route on a model small enough to be free.
+
+    What has to be true for the route to work, and each is checked rather than
+    assumed:
+
+      1. `modelopt.onnx.quantization.quantize` accepts `quantize_mode='fp8'` and
+         runs to completion on a DiT-shaped graph.
+      2. The output carries Q/DQ nodes, and they are FP8 rather than INT8 - the
+         distinction that `convert_fp8_zero_points` exists to fix on the torch
+         route, where missing it builds a perfectly good INT8 engine and nothing
+         says so.
+      3. The graph still has its inputs and output, so it is still the model.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import numpy as np
+    import onnx
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from flux_engines import patch_norms_for_export
+    from video_engines import WAN22_A14B, latent_shape, video_dummies
+
+    spec = WAN22_A14B
+    # fp16 by default, not bf16. The first attempt exported bf16 and ModelOpt's
+    # ONNX preprocessor warned "Could not convert: BFLOAT16 to a corresponding
+    # NumPy type. The original ONNX type will be preserved" - which is a polite
+    # way of saying its numpy-based machinery cannot see those tensors. TensorRT
+    # consumes fp16 graphs perfectly well, so the question this parameter exists
+    # to answer is whether the ONNX route forces the engine's reference dtype to
+    # change from bf16 to fp16, and that is a real consequence rather than a
+    # detail: every Phase 2 and Phase 3 number was measured in bf16.
+    torch_dtype = getattr(torch, dtype)
+    model = diffusers.WanTransformer3DModel(
+        patch_size=(1, 2, 2), num_attention_heads=4, attention_head_dim=32,
+        in_channels=spec.latent_channels, out_channels=spec.latent_channels,
+        text_dim=spec.text_dim, freq_dim=128, ffn_dim=256, num_layers=layers,
+        qk_norm="rms_norm_across_heads", cross_attn_norm=True,
+    ).to(torch_dtype).eval()
+    narrow = type(spec)(**{**spec.__dict__, "name": "wan-tiny",
+                           "text_len": 16, "text_len_max": 16})
+    shape = latent_shape(narrow, height, width, frames)
+    dummies = video_dummies(narrow, shape, device="cpu", dtype=torch_dtype)
+    names = list(narrow.transformer_inputs)
+    patch_norms_for_export(model)
+
+    class _Wrap(torch.nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, *a):
+            out = self.m(**dict(zip(names, a)), return_dict=False)
+            return out[0] if isinstance(out, (tuple, list)) else out
+
+    # bf16 first, by the route that works at scale for Hunyuan.
+    bf16_path = pathlib.Path("/tmp/tiny-bf16.onnx")
+    torch.onnx.export(_Wrap(model), tuple(dummies[n] for n in names),
+                      str(bf16_path), input_names=names,
+                      output_names=["noise_pred"], opset_version=20,
+                      dynamo=False, do_constant_folding=False)
+    graph = onnx.load(str(bf16_path), load_external_data=False).graph
+    before = {n.op_type for n in graph.node}
+    print(f"[route] bf16 onnx: {len(graph.node)} nodes, "
+          f"{bf16_path.stat().st_size / 1e6:.1f} MB, "
+          f"{'no' if 'QuantizeLinear' not in before else 'some'} Q/DQ", flush=True)
+
+    # Keyed by input name, and in the *graph's* dtype. float32 arrays against an
+    # fp16 graph get "Unexpected input data type. Actual: (tensor(float)),
+    # expected: (tensor(float16))" from onnxruntime - which is a clear error, but
+    # only after a GPU container has started. numpy has no bfloat16, which is a
+    # second reason the ONNX route pushes the reference dtype to fp16.
+    calib = {n: np.concatenate([dummies[n].numpy() for _ in range(2)], axis=0)
+             for n in names}
+    fp8_path = pathlib.Path("/tmp/tiny-fp8.onnx")
+
+    out: dict = {"dtype": dtype, "calibration_eps": calibration_eps,
+                 "bf16_nodes": len(graph.node),
+                 "bf16_bytes": bf16_path.stat().st_size,
+                 "calibration_shapes": {k: list(v.shape) for k, v in calib.items()}}
+    try:
+        from modelopt.onnx.quantization import quantize as onnx_quantize
+
+        # calibration_eps defaults to ['cpu', 'cuda:0', 'trt'], and on a CPU
+        # container the TensorRT provider aborts the process outright with
+        # "CUDA initialization failure with error: 35" - a SIGABRT, not an
+        # exception, so nothing here could have caught it.
+        onnx_quantize(str(bf16_path), quantize_mode="fp8",
+                      calibration_data=calib, output_path=str(fp8_path),
+                      calibration_eps=[e.strip() for e
+                                       in calibration_eps.split(",") if e.strip()])
+        out["quantised"] = True
+    except Exception as exc:                            # noqa: BLE001 - reported
+        cause = exc
+        while getattr(cause, "__cause__", None) is not None:
+            cause = cause.__cause__
+        out.update({"quantised": False,
+                    "error": f"{type(exc).__name__}: {exc}"[:300],
+                    "root_cause": f"{type(cause).__name__}: {cause}"[:600]})
+        print(f"\n[route] FAILED: {out['root_cause']}", flush=True)
+        print(f"\n[route] {json.dumps(out, indent=2)}", flush=True)
+        return out
+
+    model_fp8 = onnx.load(str(fp8_path), load_external_data=False)
+    g = model_fp8.graph
+    ops: dict = {}
+    for node in g.node:
+        ops[node.op_type] = ops.get(node.op_type, 0) + 1
+
+    # The distinction that matters: FP8 E4M3 zero-points, not INT8. On the torch
+    # route this is what convert_fp8_zero_points had to fix by hand, and missing
+    # it builds a valid INT8 engine with nothing reporting it.
+    zp_types: dict = {}
+    inits = {i.name: i for i in g.initializer}
+    for node in g.node:
+        if node.op_type in ("QuantizeLinear", "DequantizeLinear") \
+                and len(node.input) > 2:
+            init = inits.get(node.input[2])
+            if init is not None:
+                key = onnx.TensorProto.DataType.Name(init.data_type)
+                zp_types[key] = zp_types.get(key, 0) + 1
+
+    out.update({
+        "fp8_nodes": len(g.node),
+        "fp8_bytes": fp8_path.stat().st_size,
+        "quantize_linear": ops.get("QuantizeLinear", 0),
+        "dequantize_linear": ops.get("DequantizeLinear", 0),
+        "zero_point_dtypes": zp_types,
+        "inputs": [v.name for v in g.input],
+        "outputs": [v.name for v in g.output],
+        "inputs_preserved": [v.name for v in g.input] == names,
+        "is_fp8": any("FLOAT8" in k for k in zp_types),
+    })
+    print(f"[route] fp8 onnx: {len(g.node)} nodes, "
+          f"{out['quantize_linear']} QuantizeLinear, zero-point dtypes "
+          f"{zp_types}", flush=True)
+    print(f"\n[route] {json.dumps(out, indent=2)}", flush=True)
+    print("\n[route] " + (
+        "the ONNX route produces FP8 Q/DQ directly, so no 127/448 rescale and "
+        "no zero-point rewrite are needed - the two steps the torch route "
+        "existed to work around"
+        if out["is_fp8"] else
+        f"quantised, but the zero-points are {zp_types} rather than FP8 - "
+        f"TensorRT would build INT8 from this and nothing would say so"),
+        flush=True)
     return out
