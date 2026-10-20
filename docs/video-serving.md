@@ -71,7 +71,13 @@ a prompt cut to fit it would be billed for words the model never read. So:
   be rendered as glyphs). `kind` is `profile` (the engine's build-time max on a
   dynamic axis, set to the encoder's own ceiling, since a profile below what
   serving can send fails on the first call, not at build) or `fixed` (the
-  architecture's own length). Measured by the engine track, 2026-10-20:
+  architecture's own length). Both are refused the same way at submit; `kind`
+  says who can move the number. A `profile` limit can be raised by rebuilding
+  the engine, up to the encoder's ceiling; a `fixed` one cannot be raised by any
+  rebuild, so a request for longer prompts on that model is a model change, not
+  an engine change. The fields are the catalog's own (inference/schemas.py,
+  camelCase by its alias generator), beside `sizes`, from the same bundle
+  metadata. Measured by the engine track, 2026-10-20:
 
   | Model | Stream | Covers | Max | Kind | Valid in calibration |
   |---|---|---|---|---|---|
