@@ -26,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
     HUNYUAN_15_720P,
+    first_matching_overload,
+    graph_keep_list,
     WAN22_A14B,
     attention_cost_ratio,
     latent_shape,
@@ -399,6 +401,148 @@ def test_model_dtype_counts_rather_than_taking_the_first():
     print("[vid]   OK model_dtype ignores a float32 minority that iterates first")
 
 
+def test_type_promotion_picks_the_op_not_whatever_dispatched_first():
+    """The rule that unblocked Wan's bf16 export, on the trace that broke it.
+
+    diffusers writes, at transformer_wan.py:714,
+
+        (self.scale_shift_table.to(temb.device) + temb.unsqueeze(1))
+
+    so reading `.device` off a FakeTensor dispatches `prim.device` *before* the
+    add, and torch's `find_compatible_op_overload` asserts on `traced_ops[0]`.
+    The list below is the one the diagnosis printed, in the order it printed it.
+
+    Only Wan reaches this, and only as diffusers actually loads it: the pass runs
+    on mixed-dtype nodes, and `_keep_in_fp32_modules` keeps scale_shift_table in
+    fp32 under a bf16 model. A uniformly-bf16 copy of the same model exports
+    clean, which is how the trigger was identified.
+    """
+    class _Overload:
+        def __init__(self, packet, name):
+            self.overloadpacket, self.name = packet, name
+
+        def __repr__(self):
+            return self.name
+
+    add, device = "aten.add", "prim.device"
+    traced = [_Overload(device, "prim.device.default"),
+              _Overload(add, "aten.add.Tensor"),
+              _Overload(device, "prim.device.default")]
+    assert first_matching_overload(add, traced) is traced[1]
+    # And the part that must not change: nothing matching is not an answer.
+    assert first_matching_overload(add, traced[:1]) is None
+    assert first_matching_overload(add, []) is None
+    print("[ok] overload discovery skips prim.device and still refuses to guess")
+
+
+def _tiny_onnx(path, weights, unnamed: bool = False):
+    """An ONNX file with Hunyuan's initializer naming and nothing else.
+
+    `m.<module>.weight` is not invented here - it is what the exported Hunyuan
+    graph actually contains, read back with inspect_onnx: its largest
+    initializer is `m.transformer_blocks.9.norm1.linear.weight`.
+    """
+    import onnx
+    from onnx import TensorProto, helper
+
+    inits, nodes = [], []
+    for i, (name, dims) in enumerate(weights.items()):
+        count = 1
+        for d in dims:
+            count *= d
+        inits.append(helper.make_tensor(name, TensorProto.FLOAT, dims,
+                                        [0.0] * count))
+        nodes.append(helper.make_node(
+            "MatMul", ["x", name], [f"out_{i}"],
+            name="" if unnamed else f"/{name.replace('.', '/')}/MatMul"))
+    graph = helper.make_graph(
+        nodes, "tiny",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 10])],
+        [helper.make_tensor_value_info(f"out_{len(weights) - 1}",
+                                       TensorProto.FLOAT, [1, 10])],
+        initializer=inits)
+    onnx.save_model(helper.make_model(graph), str(path))
+    return path
+
+
+def test_graph_keep_list_prices_the_keep_list_on_the_graph():
+    """Section 8.5's signal, recovered on the graph instead of the model.
+
+    FP8 moved from the torch model to the ONNX file, and `nodes_to_exclude` is a
+    list of node-name regexes that says nothing about how much weight it holds
+    back. Without a share there is no plan-size ratio to compare the build
+    against, so the share is recomputed from the graph - and this checks the
+    arithmetic exactly, including the two parts that are easy to get wrong.
+    """
+    weights = {
+        "m.x_embedder.weight": [10, 10],                            # kept, 100
+        "m.proj_out.weight": [10, 10],                              # kept, 100
+        "m.transformer_blocks.0.norm1.linear.weight": [20, 10],     # kept, 200
+        "m.transformer_blocks.0.attn1.to_q.weight": [30, 10],       # hot,  300
+        # The documented hazard: `proj_out` as a *substring* would also claim
+        # every block's own proj_out, which is ordinary hot-path compute. exact
+        # must mean exact here as it does on the torch side.
+        "m.transformer_blocks.0.proj_out.weight": [40, 10],         # hot,  400
+        # 1-D, so not a quantisable weight at all and not in either total.
+        "m.transformer_blocks.0.norm1.linear.bias": [10],
+    }
+    keep = {"exact": ("x_embedder", "proj_out"), "contains": ("norm1.linear",)}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _tiny_onnx(Path(tmp) / "t.onnx", weights)
+        report = graph_keep_list(path, keep)
+
+    assert report["weight_initializers"] == 5, report["weight_initializers"]
+    assert report["kept_weight_params"] == 400, report
+    assert report["quantised_weight_params"] == 700, report
+    assert report["total_weight_params"] == 1100, report
+    assert abs(report["kept_weight_share"] - 400 / 1100) < 1e-12
+    assert abs(report["predicted_plan_ratio_floor"]
+               - (1 - (700 / 1100) / 2)) < 1e-12
+    assert report["unmatched_patterns"] == [], report["unmatched_patterns"]
+    # Escaped and anchored, because `.` in a regex matches any character and
+    # ModelOpt treats these as regexes: an unescaped block name would claim
+    # nodes nobody chose.
+    assert report["nodes_to_exclude"] == [
+        "^/m/proj_out/weight/MatMul$",
+        "^/m/transformer_blocks/0/norm1/linear/weight/MatMul$",
+        "^/m/x_embedder/weight/MatMul$"], report["nodes_to_exclude"]
+    assert report["kept_modules"]["transformer_blocks.N.norm1.linear"] == 200
+    print(f"[ok] graph keep-list holds {report['kept_weight_share']:.1%} of "
+          f"weight, floor {report['predicted_plan_ratio_floor']:.3f}")
+
+
+def test_graph_keep_list_refuses_what_it_cannot_exclude():
+    """A node it cannot name, and a pattern that matches nothing.
+
+    Both are silent failures by default. An unnamed node consuming a kept weight
+    gets quantised with nothing reporting it - the same shape as a missing
+    zero-point rewrite building an INT8 engine that looks fine - and a stale
+    pattern is how FLUX.1's keep-list looked like a success against FLUX.2 while
+    matching four of seven.
+    """
+    weights = {"m.x_embedder.weight": [10, 10],
+               "m.transformer_blocks.0.attn1.to_q.weight": [30, 10]}
+    keep = {"exact": ("x_embedder",), "contains": ()}
+    with tempfile.TemporaryDirectory() as tmp:
+        unnamed = _tiny_onnx(Path(tmp) / "u.onnx", weights, unnamed=True)
+        try:
+            graph_keep_list(unnamed, keep)
+            raise AssertionError("an unnamed kept node must raise")
+        except ValueError as exc:
+            assert "no" in str(exc) and "name" in str(exc), exc
+
+        named = _tiny_onnx(Path(tmp) / "n.onnx", weights)
+        stale = graph_keep_list(named, {"exact": ("x_embedder",),
+                                        "contains": ("time_text_embed",)})
+        assert stale["unmatched_patterns"] == ["time_text_embed"], stale
+        try:
+            graph_keep_list(named, keep, min_expected=5)
+            raise AssertionError("too few matches must raise")
+        except ValueError as exc:
+            assert "expected at least 5" in str(exc), exc
+    print("[ok] an unnamed node raises and a stale pattern is reported")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -416,4 +560,7 @@ if __name__ == "__main__":
     test_dynamic_text_axis_is_built_for_both_exporters()
     test_expected_keep_count_is_counted_not_guessed()
     test_model_dtype_counts_rather_than_taking_the_first()
+    test_type_promotion_picks_the_op_not_whatever_dispatched_first()
+    test_graph_keep_list_prices_the_keep_list_on_the_graph()
+    test_graph_keep_list_refuses_what_it_cannot_exclude()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")

@@ -760,6 +760,229 @@ def joint_text_keep(spec: VideoSpec, text_len: int | None = None) -> int:
     return (text_len or spec.text_len) + (spec.text_2_len or 0)
 
 
+def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
+                    min_expected: int = 1) -> dict:
+    """Resolve a module-name keep-list against an ONNX graph, and price it.
+
+    The FP8 route moved from the torch model to the graph, and the keep-list had
+    to move with it. On the torch side a keep-list is module names and
+    `quantised_param_share` can price it; on the graph side ModelOpt wants
+    `nodes_to_exclude`, a list of regexes over *node* names, and nothing in that
+    list says how much weight it holds back. Section 8.5's acceptance gate is a
+    plan-size ratio, and without a share to compare it against the gate has no
+    signal - so the share is computed here, on the file that is about to be
+    quantised.
+
+    The translation is exact rather than approximate, because the exporter keeps
+    the parameter names: the Hunyuan graph's largest initializer is
+    `m.transformer_blocks.9.norm1.linear.weight`, which is the torch module name
+    with the export wrapper's `m.` in front and `.weight` behind. Strip both and
+    the same `matches_keep_list` that drives the torch path applies unchanged -
+    one keep-list, two representations, no second definition to drift.
+
+    Reads shapes only. `load_external_data=False` keeps a 16.59 GB export to its
+    14 MB of protobuf, so this is cheap enough to run before every build.
+
+    Returns the node names to exclude, already regex-escaped and anchored, plus
+    the weight share they hold and the plan-size floor that implies.
+    """
+    import re
+
+    import onnx
+
+    from model_probe import (collapse_indices, matches_keep_list,
+                             predicted_plan_ratio)
+
+    exact = tuple(keep.get("exact", ()))
+    contains = tuple(keep.get("contains", ()))
+    if not exact and not contains:
+        raise ValueError("empty keep-list: nothing to resolve")
+
+    graph = onnx.load(str(onnx_path), load_external_data=False).graph
+
+    def module_of(name: str) -> str:
+        """The torch module name this initializer belonged to."""
+        if prefix and name.startswith(prefix):
+            name = name[len(prefix):]
+        for suffix in (".weight", ".bias"):
+            if name.endswith(suffix):
+                return name[: -len(suffix)]
+        return name
+
+    # Two dimensions or more is the graph's version of "quantisable": that is a
+    # weight matrix or a convolution kernel, and it is what FP8 shrinks. Biases
+    # and norm scales are 1-D and ride along in high precision either way, which
+    # is the same split quantised_param_share makes on the torch side.
+    weights: dict[str, int] = {}
+    for init in graph.initializer:
+        if len(init.dims) < 2:
+            continue
+        count = 1
+        for d in init.dims:
+            count *= d
+        weights[init.name] = count
+
+    kept_params = quantised_params = 0
+    kept_modules: dict[str, int] = {}
+    kept_weights: set[str] = set()
+    for name, count in weights.items():
+        if matches_keep_list(module_of(name), exact, contains):
+            kept_params += count
+            kept_weights.add(name)
+            key = collapse_indices(module_of(name))
+            kept_modules[key] = kept_modules.get(key, 0) + count
+        else:
+            quantised_params += count
+    total = kept_params + quantised_params
+    if total == 0:
+        raise ValueError(f"{onnx_path}: no 2-D initializers - is this a graph "
+                         f"with its weights still attached?")
+
+    # Which nodes consume a kept weight. A node can consume more than one, and a
+    # weight can feed more than one node, so this is neither a bijection nor
+    # something to assume.
+    nodes, unnamed = [], 0
+    for node in graph.node:
+        if not any(i in kept_weights for i in node.input):
+            continue
+        if not node.name:
+            unnamed += 1
+            continue
+        nodes.append(node.name)
+    # An unnamed node cannot be put in nodes_to_exclude, so it would be
+    # quantised in silence - the same shape of failure as a missing zero-point
+    # rewrite building a perfectly good INT8 engine with nothing reporting it.
+    if unnamed:
+        raise ValueError(
+            f"{onnx_path}: {unnamed} nodes consume a kept weight but have no "
+            f"name, so nothing can exclude them")
+    if len(nodes) < min_expected:
+        raise ValueError(
+            f"{onnx_path}: keep-list matched {len(nodes)} nodes, expected at "
+            f"least {min_expected}: exact={exact} contains={contains}")
+
+    # Patterns that matched nothing. ModelOpt takes regexes and would accept a
+    # stale pattern without complaint, which is how FLUX.1's list looked like a
+    # success against FLUX.2 while matching four of seven.
+    modules = {module_of(n) for n in weights}
+    unmatched = sorted(
+        [p for p in exact if p not in modules]
+        + [p for p in contains if not any(p in m for m in modules)])
+
+    kept_share = kept_params / total
+    report = {
+        "onnx": str(onnx_path),
+        "nodes_to_exclude": [f"^{re.escape(n)}$" for n in sorted(nodes)],
+        "node_count": len(nodes),
+        "weight_initializers": len(weights),
+        "kept_weight_params": kept_params,
+        "quantised_weight_params": quantised_params,
+        "total_weight_params": total,
+        "kept_weight_share": kept_share,
+        "quantised_weight_share": quantised_params / total,
+        "predicted_plan_ratio_floor": predicted_plan_ratio(
+            quantised_params / total),
+        "kept_modules": dict(sorted(kept_modules.items(),
+                                    key=lambda kv: -kv[1])),
+        "unmatched_patterns": unmatched,
+    }
+    log.info("%s: keep-list holds %.2f%% of %s weight params across %d nodes, "
+             "plan-size ratio floor %.3f%s",
+             Path(onnx_path).parent.name, 100 * kept_share, f"{total:,}",
+             len(nodes), report["predicted_plan_ratio_floor"],
+             f", UNMATCHED {unmatched}" if unmatched else "")
+    if kept_share > 0.20:
+        # Warn, never raise: Hunyuan's conservative build holds 33% on purpose,
+        # because that 33% is per-block modulation. The number being deliberate
+        # is exactly why it has to be printed.
+        log.warning("%s: a keep-list holding %.1f%% of the weight puts the "
+                    "plan-size floor at %.3f - FP8 has little left to shrink",
+                    Path(onnx_path).parent.name, 100 * kept_share,
+                    report["predicted_plan_ratio_floor"])
+    return report
+
+
+def first_matching_overload(op, traced_ops):
+    """The first traced op that is an overload of `op`, or None.
+
+    The whole rule, in one pure function, so it can be tested without torch's
+    ONNX stack - importing that pulls onnxscript, which belongs in the export
+    image and not in a shape test. Duck-typed on `overloadpacket` because that
+    attribute *is* the criterion: an op that carries one is an OpOverload, and
+    `prim.device.default` carries `prim.device`, which is not `aten.add`.
+    """
+    for traced in traced_ops:
+        if getattr(traced, "overloadpacket", None) == op:
+            return traced
+    return None
+
+
+def patch_type_promotion_overload_discovery() -> bool:
+    """Make torch's ONNX type-promotion pass ignore incidentally dispatched ops.
+
+    Wan's bf16 export dies in FX decomposition with
+
+        AssertionError: Expected same OpOverload packet,
+                        got prim.device != aten.add
+
+    and that is torch, not the model. `find_compatible_op_overload` exists
+    because promoting an argument can change which overload of an op applies, so
+    it re-dispatches the op under a TorchDispatchMode to see which one the
+    promoted arguments select - and then takes `traced_ops[0]`. `prim.device` is
+    a metadata query rather than an operation, so anything that reads a tensor's
+    device while the op dispatches lands in that list first and the assertion
+    fires on the wrong element. The pass only runs on genuinely mixed-dtype
+    nodes, which is why Wan reaches it and the uniformly-bf16 models do not:
+    diffusers keeps rope, time_embedder, scale_shift_table and the norms in fp32
+    on purpose (`_keep_in_fp32_modules`), so a bf16 Wan really does add fp32 to
+    bf16.
+
+    The fix is the function's own stated intent - the first traced op whose
+    overload *packet* is the one being resolved - with torch's original left to
+    raise if there is none. Narrow enough to upstream.
+
+    Not the alternative. Casting the model to a single dtype would also silence
+    the pass, by changing the numbers the engine is supposed to reproduce, and
+    silence is the wrong kind of fix for an assertion that is right to exist.
+
+    Idempotent. Returns whether the patch is in place: this reaches into a torch
+    internal, so a release that moves it or fixes it leaves the export running
+    unpatched rather than failing on an import.
+    """
+    try:
+        from torch.onnx._internal.fx.passes import type_promotion as tp
+    except ImportError:                      # moved, renamed, or gone
+        log.info("torch has no fx type-promotion pass to patch")
+        return False
+    original = getattr(tp, "find_compatible_op_overload", None)
+    trace_mode = getattr(tp, "_OpTraceDispatchMode", None)
+    if original is None or trace_mode is None:
+        log.info("torch's type-promotion pass no longer discovers overloads "
+                 "by re-dispatch; nothing to patch")
+        return False
+    if getattr(original, "_fastdiff_patched", False):
+        return True
+
+    def find_compatible_op_overload(op, args, kwargs):
+        # Resolved per call rather than captured: a closure holding the class
+        # would keep running against a version of it that has since been
+        # replaced, which is both wrong in production and untestable.
+        mode = getattr(tp, "_OpTraceDispatchMode", trace_mode)()
+        with mode:
+            op(*args, **kwargs)
+        found = first_matching_overload(op, mode.traced_ops)
+        if found is not None:
+            return found
+        # Nothing matched, so torch's assertion is the right answer and torch
+        # should be the one to say it. Deliberately not a message of our own.
+        return original(op, args, kwargs)
+
+    find_compatible_op_overload._fastdiff_patched = True
+    tp.find_compatible_op_overload = find_compatible_op_overload
+    log.info("patched torch's ONNX type-promotion overload discovery")
+    return True
+
+
 def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
                              height: int, width: int, frames: int,
                              precision: str = "bf16", opset: int = 20,
@@ -822,19 +1045,26 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     # unnecessary, so that no attention mask is needed. A model with nothing to
     # neutralise has no mask to avoid, and Wan is that model - its text reaches
     # the blocks through *cross*-attention at a fixed 512 umT5 positions, under
-    # 0.5% of the forward, with no joint mask anywhere. So it needs neither the
-    # dynamic axis nor the dynamo exporter, and asking for them cost it a
-    # ConversionError in FX decomposition ("Expected same OpOverload packet,
-    # got prim.device != aten.add") for no benefit at all.
+    # 0.5% of the forward, with no joint mask anywhere. So Wan's text axis is
+    # static, which is a property of the model.
     #
-    # Which also lines the bf16 path up with the FP8 one, where the brief
-    # already pins dynamo=False for ModelOpt's Q/DQ.
+    # The *exporter* is a separate question and no longer follows from it. Wan's
+    # first attempt paired the static axis with the legacy exporter and read the
+    # dynamo ConversionError as the cost of asking for something it did not
+    # need; the cost probe then measured the legacy exporter at 342 GB for 19%
+    # of this envelope against a 344 GB ceiling, which makes legacy not a
+    # fallback but an impossibility here. So the ConversionError had to be
+    # fixed rather than avoided - see patch_type_promotion_overload_discovery.
     if static_text is None:
         static_text = not spec.neutralised_inputs
     if static_text and dynamo is None:
         dynamo = False
 
     using_dynamo = dynamo is not False
+    # Only dynamo runs the FX type-promotion pass, and only Wan reaches the bug
+    # in it, but the patch is a no-op where neither is true.
+    promotion_patched = (patch_type_promotion_overload_discovery()
+                         if using_dynamo else False)
     traced = build_export_module(transformer, spec)
     dynamic = {} if static_text else (
         text_dynamic_shapes(spec, using_dynamo,
@@ -862,7 +1092,8 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
             "joint_text_keep": keep, "norms_patched": norms,
             "inputs": list(names), "precision": precision,
             "text_axis": "static" if static_text else "dynamic",
-            "exporter": "dynamo" if using_dynamo else "legacy"}
+            "exporter": "dynamo" if using_dynamo else "legacy",
+            "type_promotion_patched": promotion_patched}
 
 
 def video_profiles(spec: VideoSpec, shape: dict) -> dict:

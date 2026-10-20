@@ -126,6 +126,15 @@ def _normalise_rows(rows: Iterable) -> Iterable[tuple[str, str, int, bool]]:
             raise ValueError(f"row needs 3 or 4 fields, got {len(row)}: {row!r}")
 
 
+def collapse_indices(name: str) -> str:
+    """`blocks.17.norm1.linear` -> `blocks.N.norm1.linear`.
+
+    Public because the graph-side keep-list in video_engines groups by the same
+    key, and two copies of this regex are two chances to group differently.
+    """
+    return _INDEX.sub(".N", name)
+
+
 def quantised_param_share(rows: Iterable,
                           exact: Sequence[str] = (),
                           contains: Sequence[str] = ()) -> dict:
@@ -148,8 +157,8 @@ def quantised_param_share(rows: Iterable,
             unquantisable += count
         elif matches_keep_list(name, exact, contains):
             kept += count
-            kept_modules[_INDEX.sub(".N", name)] = \
-                kept_modules.get(_INDEX.sub(".N", name), 0) + count
+            key = collapse_indices(name)
+            kept_modules[key] = kept_modules.get(key, 0) + count
         else:
             quantised += count
     if total == 0:

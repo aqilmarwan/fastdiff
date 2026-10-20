@@ -1384,7 +1384,10 @@ def check_onnx_ptq_route() -> dict:
         fn = getattr(module, "quantize", None)
         if fn is not None:
             try:
-                entry["quantize_signature"] = str(inspect.signature(fn))[:600]
+                # Not truncated at 600: the first run cut the signature off
+                # mid-parameter, exactly at `nodes_to_exclude` - the one the
+                # keep-list has to travel through on this route.
+                entry["quantize_signature"] = str(inspect.signature(fn))[:3000]
             except (TypeError, ValueError):
                 pass
         out[name] = entry
@@ -1405,9 +1408,19 @@ def check_onnx_ptq_route() -> dict:
             if "quantize_mode" in line and "=" not in line.split("quantize_mode")[0]
         ][:12]
         doc = (onnx_quantize.__doc__ or "")
-        out["doc_quantize_mode"] = next(
-            (doc[i:i + 400] for i in [doc.lower().find("quantize_mode")]
-             if i >= 0), "not documented")
+        for topic in ("quantize_mode", "nodes_to_exclude", "calibration_data",
+                      "high_precision_dtype", "output_path"):
+            i = doc.find(topic)
+            out[f"doc_{topic}"] = (doc[i:i + 420].strip() if i >= 0
+                                   else "not documented")
+        # Section 8.5 left this open by name: the FP8 path has a head-size
+        # condition on whether MHA gets Q/DQ at all, and both models sit at 128.
+        # "both should be inside it" was the note; this reads it instead.
+        lines = body.splitlines()
+        anchors = [i for i, line in enumerate(lines) if "head_size" in line]
+        out["mha_dispatch"] = ["\n".join(lines[max(0, i - 6):i + 10])
+                               for i in anchors[:2]]
+
         # And whichever module implements the mode dispatch.
         import modelopt.onnx.quantization as q
 
@@ -1586,3 +1599,201 @@ def prove_onnx_fp8_route(layers: int = 2, frames: int = 1, height: int = 128,
         f"TensorRT would build INT8 from this and nothing would say so"),
         flush=True)
     return out
+
+
+@app.function(image=export_image, timeout=3600, memory=32_000, cpu=8.0)
+def diagnose_wan_dynamo(layers: int = 2, frames: int = 1, height: int = 128,
+                        width: int = 128) -> dict:
+    """Which node breaks Wan's dynamo export, and does the patch fix it. On CPU.
+
+    Wan's bf16 ONNX is now on the critical path rather than beside it: FP8 moved
+    to the ONNX route, so this file is the *input* to the FP8 build, and the
+    legacy exporter cannot produce it - 342 GB measured at 19% of the envelope
+    against a 344 GB ceiling. That leaves dynamo, which fails with
+
+        AssertionError: Expected same OpOverload packet,
+                        got prim.device != aten.add
+
+    Three arms, because the interesting part is which of them fails:
+
+      uniform        a tiny Wan that is bf16 throughout
+      mixed          the same model with diffusers' own _keep_in_fp32_modules
+                     applied, which is what from_pretrained actually produces
+      mixed_patched   the same, with patch_type_promotion_overload_discovery
+
+    If `uniform` passes and `mixed` fails, the trigger is the fp32 keeps and the
+    type-promotion pass, which is the claim the patch is built on. Two layers at
+    128x128 on CPU, because the question is a property of the exporter and not
+    of the model's size - the same reasoning that made retest_dynamo_qdq cheap.
+
+    The failing node is reported by name. "An assertion in torch" and "this add
+    in this model" are different findings, and only the second one can be fixed.
+    """
+    import json
+    import pathlib
+    import sys
+    import traceback
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+    from torch.onnx._internal.fx.passes import type_promotion as tp
+
+    import video_engines as ve
+    from video_engines import WAN22_A14B, export_video_transformer, latent_shape
+
+    spec = WAN22_A14B
+    narrow = type(spec)(**{**spec.__dict__, "name": "wan-tiny",
+                           "text_len": 16, "text_len_max": 16})
+    shape = latent_shape(narrow, height, width, frames)
+    cls = diffusers.WanTransformer3DModel
+    # Read off the class, never written here: this list is the whole hypothesis,
+    # and a copy of it in this file would be a constant that can go stale
+    # silently. The Hunyuan spec gate already paid for that lesson once.
+    keeps = tuple(getattr(cls, "_keep_in_fp32_modules", None) or ())
+    pristine = tp.find_compatible_op_overload
+    pristine_run = tp._TypePromotionInterpreter.run_node
+    # Held because the loop below rebinds this name to keep the patch out of the
+    # unpatched arms, and the first run of this test rebound it *before* the arm
+    # that wanted it - which reported "the patch did not fix it" about a patch
+    # that had never been installed. The same shape of mistake as the Q/DQ
+    # retest reporting a verdict it never reached.
+    real_patch = ve.patch_type_promotion_overload_discovery
+    print(f"[diag] torch {torch.__version__}, diffusers {diffusers.__version__}, "
+          f"{shape['tokens']} tokens, _keep_in_fp32_modules {keeps}", flush=True)
+
+    def build(mixed: bool) -> tuple:
+        model = cls(
+            patch_size=(1, 2, 2), num_attention_heads=4, attention_head_dim=32,
+            in_channels=narrow.latent_channels, out_channels=narrow.latent_channels,
+            text_dim=narrow.text_dim, freq_dim=128, ffn_dim=256, num_layers=layers,
+            qk_norm="rms_norm_across_heads", cross_attn_norm=True,
+        ).to(torch.bfloat16).eval()
+        hit: list[str] = []
+        if mixed:
+            # Both loops, because the keep-list names a module (norm1) and a
+            # bare Parameter (scale_shift_table) and .to() on the model reaches
+            # only the first through named_modules.
+            for name, module in model.named_modules():
+                if any(k in name.split(".") for k in keeps):
+                    module.to(torch.float32)
+                    hit.append(name)
+            for name, param in model.named_parameters():
+                if (any(k in name.split(".") for k in keeps)
+                        and param.dtype is not torch.float32):
+                    param.data = param.data.float()
+                    hit.append(name)
+        by_dtype: dict[str, int] = {}
+        for param in model.parameters():
+            by_dtype[str(param.dtype)] = by_dtype.get(str(param.dtype), 0) + param.numel()
+        return model, hit, by_dtype
+
+    def describe(value) -> str:
+        if isinstance(value, torch.Tensor):
+            return f"{type(value).__name__} {value.dtype} {tuple(value.shape)}"
+        return f"{type(value).__name__}={value!r}"[:60]
+
+    results: dict = {"torch": torch.__version__,
+                     "diffusers": diffusers.__version__,
+                     "keep_in_fp32_modules": list(keeps),
+                     "tokens": shape["tokens"], "layers": layers}
+
+    for arm, mixed, patched in (("uniform", False, False),
+                                ("mixed", True, False),
+                                ("mixed_patched", True, True)):
+        tp.find_compatible_op_overload = pristine
+        tp._TypePromotionInterpreter.run_node = pristine_run
+        ve.patch_type_promotion_overload_discovery = real_patch
+        applied = real_patch() if patched else False
+        # The export would otherwise install the patch itself, which is the
+        # whole point of it - but then no arm could run without it.
+        ve.patch_type_promotion_overload_discovery = lambda a=applied: a
+
+        current, state = tp.find_compatible_op_overload, {}
+
+        def recorder(op, args, kwargs, _current=current, _state=state):
+            try:
+                return _current(op, args, kwargs)
+            except AssertionError as exc:
+                if "failure" not in _state:
+                    mode = tp._OpTraceDispatchMode()
+                    try:
+                        with mode:
+                            op(*args, **kwargs)
+                        traced = [str(o) for o in mode.traced_ops]
+                    except Exception as inner:           # noqa: BLE001 - reported
+                        traced = [f"re-dispatch raised {type(inner).__name__}: {inner}"]
+                    _state["failure"] = {
+                        "node": _state.get("node"),
+                        "resolving": str(op),
+                        "args": [describe(a) for a in args],
+                        "kwargs": {k: describe(v) for k, v in kwargs.items()},
+                        "traced_ops": traced,
+                        "assertion": str(exc)[:200]}
+                raise
+
+        def run_node(self, node, _state=state, _run=pristine_run):
+            _state["node"] = (f"{node.op} {node.target} "
+                              f"args={tuple(str(a) for a in node.args)}")[:300]
+            return _run(self, node)
+
+        tp.find_compatible_op_overload = recorder
+        tp._TypePromotionInterpreter.run_node = run_node
+
+        model, hit, by_dtype = build(mixed)
+        out = pathlib.Path("/tmp") / f"diag-{arm}"
+        row: dict = {"patched": applied, "fp32_modules": len(hit),
+                     "param_dtypes": {k: round(v / 1e6, 1) for k, v in by_dtype.items()}}
+        try:
+            export_video_transformer(model, out, narrow, height, width, frames,
+                                     precision="bf16", dynamo=True)
+            row["exported"] = True
+            row["bytes"] = sum(f.stat().st_size for f in out.iterdir()
+                               if f.is_file())
+        except Exception as exc:                         # noqa: BLE001 - reported
+            cause = exc
+            while getattr(cause, "__cause__", None) is not None:
+                cause = cause.__cause__
+            row["exported"] = False
+            row["root_cause"] = f"{type(cause).__name__}: {cause}"[:400]
+            row["failure"] = state.get("failure")
+            row["last_node"] = state.get("node")
+            row["traceback_tail"] = traceback.format_exc()[-1200:]
+        results[arm] = row
+        print(f"[diag] {arm:14s} fp32 modules {len(hit):3d}  "
+              + ("exported" if row["exported"]
+                 else f"FAILED {row['root_cause'][:140]}"), flush=True)
+        if row.get("failure"):
+            print(f"[diag]   node        {row['failure']['node']}\n"
+                  f"[diag]   resolving   {row['failure']['resolving']}\n"
+                  f"[diag]   args        {row['failure']['args']}\n"
+                  f"[diag]   traced ops  {row['failure']['traced_ops']}", flush=True)
+        for f in out.glob("*"):
+            f.unlink()
+
+    tp.find_compatible_op_overload = pristine
+    tp._TypePromotionInterpreter.run_node = pristine_run
+    ve.patch_type_promotion_overload_discovery = real_patch
+    # Two questions, answered in the order that matters. Whether the patch works
+    # decides whether Wan has an export at all; what triggered the bug only
+    # decides how the doc describes it.
+    uniform = results["uniform"].get("exported")
+    reproduced = not results["mixed"].get("exported")
+    fixed = results["mixed_patched"].get("exported")
+    if not reproduced:
+        verdict = ("did not reproduce at this size - the tiny model exports "
+                   "mixed, so the envelope export fails for another reason and "
+                   "the patch is untested")
+    elif not fixed:
+        verdict = ("reproduced, and the patch did NOT fix it: "
+                   + str(results["mixed_patched"].get("root_cause")))
+    else:
+        trigger = ("the fp32 keeps" if uniform else
+                   "mixed dtypes the model creates itself, not the fp32 keeps - "
+                   "uniform bf16 fails the same way")
+        verdict = (f"the patch fixes it; the trigger is {trigger}")
+    results["verdict"] = verdict
+    print(f"\n[diag] {json.dumps(results, indent=2)}\n\n[diag] {verdict}",
+          flush=True)
+    return results
