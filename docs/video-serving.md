@@ -24,7 +24,7 @@ Body: a `VideoSubmission` (JSON, camelCase):
 | `jobId` | The web app's id for the clip. |
 | `variantId` | The engine to run, e.g. `wan22-a14b-t2v-lightning`. |
 | `task` | `t2v` or `i2v`. |
-| `prompt` | What ran: a camera preset's sentence already prepended. |
+| `prompt` | What ran: a camera preset's sentence already prepended. Up to 2,000 **characters** in all (the web app's limit); no token budget is promised anywhere. |
 | `seed`, `steps` | As given. |
 | `width`, `height`, `frames`, `fps` | The mode's native size and length (e.g. 1280 x 720, 81 at 16). |
 | `startImageUrl` | `i2v` only: a signed GET of the start frame, already cropped and sized to `width` x `height`. |
@@ -34,6 +34,15 @@ Body: a `VideoSubmission` (JSON, camelCase):
 
 Return at once with `{ "callId": "<your id>" }` (2xx) and render on the GPU's
 own time (Modal: `spawn`). Never hold the request open for the render.
+
+A prompt longer than a text encoder takes must not be cut silently: the clip
+would be billed for words the model never read. List each encoder's real
+capacity in the catalog entry -- the positions that hold prompt text, not the
+padded length, which can be far larger (HunyuanVideo 1.5 pads Qwen2.5-VL to
+1,000 positions for 17-20 valid ones, and its ByT5 glyph stream to 256 with
+none valid when there is no lettering) -- so the web app can hold the character
+limit under it. Until then, a prompt that would be truncated fails at submit
+with a 4xx saying so.
 
 ### `GET /calls/{callId}`
 
