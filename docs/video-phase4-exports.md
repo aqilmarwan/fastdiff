@@ -970,6 +970,64 @@ errors deduplicated by operator so 650 identical `SequenceAt` lines cannot hide
 the second cause. The fixes were never the expensive part; finding out which
 one was needed next was.
 
+## The route runs the graph three times, and that is the real constraint
+
+TensorRT accepting the graph was not the end of it. The FP8 build then died
+twice on the same allocation:
+
+    Failed to allocate memory for requested buffer of size 457228800000
+    while running MatMul node 'node_MatMul_440'
+
+**457 GB for one MatMul.** That is `75,600^2 x 40 heads x 2 bytes` - the entire
+attention score matrix, materialised. onnxruntime's CUDA provider does not fuse
+attention; PyTorch's SDPA does, which is why Phase 2 ran the whole pipeline in
+77.9 GB and this cannot run one layer.
+
+And ModelOpt executes the model **three times** before it writes anything: two
+node-exclusion analyses and the calibration itself. The first analysis exists
+for a reason worth quoting:
+
+```python
+elif quantize_mode in {"fp8", "int8"}:
+    output_map = get_extended_model_outputs(...)   # executes the model
+    seq_len   = bmm1_input.shape[-1]
+    head_size = bmm1_input.shape[-2]
+```
+
+It appends an attention input as a graph output and runs a 28.7 GB transformer
+at 75,600 tokens **to read two integers**, both of which are statically
+derivable - Wan's head size is 128 and its sequence is pinned by section 8.1.
+
+`disable_mha_qdq=True` short-circuits that one on a name match, and the log
+confirms it got past ("Disabling QDQ for all MHA nodes"). The build then died in
+the second analysis, `find_nodes_from_matmul_to_exclude` ->
+`_exclude_matmuls_by_inference` -> the same `get_extended_model_outputs`. So
+skipping one inference point does not help: executing this graph in
+onnxruntime is unavoidable on this route.
+
+### Which leaves the provider, and that is why `trt` is in the default list
+
+All three inference points take `calibration_eps`, and the TensorRT provider
+fuses attention. ModelOpt's own default is `['cpu', 'cuda:0', 'trt']`, and the
+last entry is there for exactly this. Both builds now default to `trt`.
+
+**`cuda:0` was a choice of mine and it is measured as unusable at this
+envelope.** The two-layer proof that validated this whole route ran on `cpu`,
+and could not have surfaced this: being too small to cost anything was the
+point of that proof, and that is precisely the limit of what it proved.
+
+### What `disable_mha_qdq` costs, and why the engine is still worth building
+
+With it set, FP8 acts on the projections and leaves attention in high
+precision. Phase 2 priced attention at **72% of Wan's FLOPs and 90% of
+Hunyuan's**, so this engine's ceiling is low by construction. It is still worth
+measuring, because it is a *floor* on what FP8 is worth for video from a real
+plan rather than from an argument - and because the alternative requires that
+shape lookup to stop being a forward pass, which means patching a third-party
+internal to use ONNX shape inference instead of execution. That is the same
+class of change as the type-promotion patch, and it is worth doing after there
+is a number to improve on, not before.
+
 ### Still to build
 
 Wan's two bf16 graphs are exported, 28.6 GB each, 6,110 nodes, 26 distinct ops,
