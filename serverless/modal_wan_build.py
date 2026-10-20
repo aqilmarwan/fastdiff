@@ -2431,6 +2431,33 @@ def inspect_amax_guard() -> dict:
         n for n, o in vars(tensor_quant).items()
         if callable(o) and not n.startswith("__"))[:20]
 
+    # On CUDA the quantiser traces, and then the *exporter* has nowhere to send
+    # `tensorrt.quantize_op`. So the question changes from "can this be traced"
+    # to "does ModelOpt ship the ONNX lowering for its own op, or a supported
+    # dynamo export path". Asked of the package rather than assumed either way.
+    for name in ("modelopt.torch.quantization.export_onnx",
+                 "modelopt.torch.quantization.plugins",
+                 "modelopt.torch.export"):
+        try:
+            module = __import__(name, fromlist=["__doc__"])
+        except Exception as exc:                        # noqa: BLE001 - reported
+            out[name] = f"{type(exc).__name__}: {exc}"[:160]
+            continue
+        out[name] = sorted(n for n, o in vars(module).items()
+                           if callable(o) and not n.startswith("_"))[:24]
+
+    # And whether a symbolic is registered for the legacy exporter, which would
+    # be the thing to port into a dynamo translation table.
+    try:
+        import torch
+
+        out["op_exists"] = hasattr(torch.ops, "tensorrt")
+        if out["op_exists"]:
+            out["tensorrt_ops"] = sorted(
+                n for n in dir(torch.ops.tensorrt) if not n.startswith("_"))
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["op_exists"] = f"{type(exc).__name__}: {exc}"[:160]
+
     for key, value in out.items():
         if key in ("guard_context", "dispatch"):
             for where, snippet in value.items():
