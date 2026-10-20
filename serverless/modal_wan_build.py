@@ -1335,9 +1335,13 @@ def probe_legacy_export_cost(repo: str = WAN_CANDIDATES[0],
     return out
 
 
-@app.function(image=export_image, timeout=5400, memory=64_000, cpu=8.0)
+# A GPU now, any of them, for the reason the `device` parameter documents: the
+# quantiser takes a different code path on CUDA and that path may be the one
+# that traces.
+@app.function(image=export_image, timeout=5400, memory=64_000, cpu=8.0,
+              gpu=["L4", "A10G", "L40S", "A100", "H200"])
 def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
-                      width: int = 128) -> dict:
+                      width: int = 128, device: str = "cuda") -> dict:
     """Does the dynamo exporter still mangle ModelOpt's Q/DQ? Retest on torch 2.9.
 
     This is the test the brief asks for by name - "the FP8 path needs to be able
@@ -1360,6 +1364,34 @@ def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
     hours. The question is whether Q/DQ *survives the exporter*, and that is a
     property of the exporter rather than of the model's size - so paying for
     size here would buy nothing.
+
+    `device` matters and the first runs of this test got it wrong by omission.
+    They traced on CPU, and ModelOpt's quantiser dispatches on device:
+
+        if amax.numel() == 1:
+            outputs = cuda_ext.fake_tensor_quant(inputs, amax, ...)
+        else:
+            ...
+
+    with `_tensor_quant` - the Python fallback - reached only when the CUDA
+    extension is unavailable. That fallback contains
+
+        min_amax = amax.min()
+        if min_amax < 0:
+            raise ValueError("Negative values in amax")
+
+    which is a Python branch on a tensor value, and the frames confirmed it is
+    exactly where tracing dies: `GuardOnDataDependentSymNode: Eq(u0, 1)`. It is
+    pure validation - it raises or it continues, and changes no number - so on
+    CUDA, where the extension handles the quantisation, there may be no such
+    branch to trace at all.
+
+    Worth the GPU. If dynamo traces a quantised model, the **torch** route
+    reopens, and that route calibrates in PyTorch where attention fuses - the
+    ONNX route's 457 GB-per-MatMul problem exists only because calibration
+    moved into onnxruntime. The legacy exporter's 1,674 GB is likewise a
+    problem only because dynamo was unavailable; dynamo traces over FakeTensors
+    and costs roughly the weights.
     """
     import json
     import pathlib
@@ -1383,11 +1415,12 @@ def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
         in_channels=spec.latent_channels, out_channels=spec.latent_channels,
         text_dim=spec.text_dim, freq_dim=128, ffn_dim=256, num_layers=layers,
         qk_norm="rms_norm_across_heads", cross_attn_norm=True,
-    ).to(torch.bfloat16).eval()
+    ).to(torch.bfloat16).to(device).eval()
     narrow = type(spec)(**{**spec.__dict__, "name": "wan-tiny",
                            "text_len": 16, "text_len_max": 16})
     shape = latent_shape(narrow, height, width, frames)
-    dummies = video_dummies(narrow, shape, device="cpu", dtype=torch.bfloat16)
+    dummies = video_dummies(narrow, shape, device=device,
+                            dtype=torch.bfloat16)
     args = tuple(dummies[n] for n in narrow.transformer_inputs)
     print(f"[qdq] tiny WanTransformer3DModel, {layers} layers, "
           f"{shape['tokens']} tokens, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M params",
@@ -1420,7 +1453,8 @@ def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
             return out[0] if isinstance(out, (tuple, list)) else out
 
     results: dict = {"rescaled": rescaled, "norms_patched": norms,
-                     "tokens": shape["tokens"],
+                     "tokens": shape["tokens"], "device": device,
+                     "cuda_available": torch.cuda.is_available(),
                      "torch": torch.__version__, "onnx": onnx.__version__,
                      "modelopt": getattr(
                          __import__("modelopt"), "__version__", "unknown")}
@@ -1449,11 +1483,32 @@ def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
             cause = exc
             while getattr(cause, "__cause__", None) is not None:
                 cause = cause.__cause__
+            # And the frames, because "dynamo cannot trace a quantised model"
+            # is a conclusion, not a cause. The same shape of conclusion about
+            # Wan's bf16 export turned out to be one line of diffusers, and
+            # reading it was what fixed it. An unbacked symbol comes from a
+            # specific expression in specific code; this prints which.
+            import traceback
+
+            frames = traceback.extract_tb(cause.__traceback__)
+            interesting = [
+                f"{f.filename.split('/')[-1]}:{f.lineno} in {f.name}: "
+                f"{(f.line or '').strip()}"
+                for f in frames
+                if "modelopt" in f.filename or "diffusers" in f.filename
+                or "/root/" in f.filename]
             results[label] = {
                 "exported": False,
                 "error": f"{type(exc).__name__}: {exc}"[:200],
-                "root_cause": f"{type(cause).__name__}: {cause}"[:600]}
+                "root_cause": f"{type(cause).__name__}: {cause}"[:600],
+                "our_frames": interesting[-8:],
+                "all_frames_tail": [
+                    f"{f.filename.split('/')[-1]}:{f.lineno} in {f.name}: "
+                    f"{(f.line or '').strip()}" for f in frames[-6:]]}
         row = results[label]
+        if not row["exported"]:
+            for frame in row.get("our_frames") or row.get("all_frames_tail", []):
+                print(f"[qdq]   {label} frame: {frame[:170]}", flush=True)
         print(f"[qdq] {label:6s}: " + (
             f"{row['quantize_linear']} QuantizeLinear, "
             f"{row['dequantize_linear']} DequantizeLinear, "
@@ -1668,6 +1723,25 @@ def prove_onnx_fp8_route(layers: int = 2, frames: int = 1, height: int = 128,
          route, where missing it builds a perfectly good INT8 engine and nothing
          says so.
       3. The graph still has its inputs and output, so it is still the model.
+
+    **What this proof could not show, and did not.** It runs two layers at
+    128x128 on the CPU provider, and both of those were deliberate - the point
+    was to cost nothing. The consequence is that it validated the route's
+    *mechanism* and said nothing about its *feasibility at the envelope*, which
+    turned out to be the harder question:
+
+      * ModelOpt runs the graph three times before writing anything, twice to
+        choose exclusions and once to calibrate. At 64 tokens that is free. At
+        75,600 tokens, onnxruntime's CUDA provider does not fuse attention and
+        asks for **457 GB** for a single MatMul - 75,600^2 x 40 heads x 2 bytes,
+        the whole score matrix. The real build died on it twice.
+      * `calibration_eps="cpu"` here is what kept this cheap, and it is also
+        what hid that. The envelope build needs `trt`, the one provider that
+        fuses attention, which is why ModelOpt's own default list ends with it.
+
+    A proof sized to be free cannot discover a cost. That is not a reason to
+    skip it - it caught the zero-point question for pennies - but its scope
+    belongs next to its conclusion.
     """
     import json
     import pathlib
@@ -2297,4 +2371,72 @@ def inspect_onnxscript_passes() -> dict:
         out["torch_optimize_body"] = f"{type(exc).__name__}: {exc}"[:200]
 
     print(f"\n[pass] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+@app.function(image=export_image, timeout=1800, memory=16_000)
+def inspect_amax_guard() -> dict:
+    """The one line that blocks dynamo on a quantised model. CPU, seconds.
+
+    The frames put it exactly here:
+
+        tensor_quant.py:619 in _tensor_quant: if min_amax < 0:
+
+    which is a Python branch on a tensor value, and under torch.export that
+    tensor is fake - so the comparison produces an unbacked symbol and tracing
+    dies with `Eq(u0, 1)`. Precisely the shape of the diffusers line that
+    blocked Wan's bf16 export (`self.scale_shift_table.to(temb.device)`), and
+    that one turned out to be fixable without changing a number.
+
+    This matters more than one export. The torch route calibrates in **PyTorch**,
+    where attention fuses - Phase 2 ran the whole pipeline in 77.9 GB - while
+    the ONNX route calibrates in onnxruntime, where attention does not fuse and
+    one MatMul asks for 457 GB at this envelope. If dynamo can be unblocked, the
+    better route reopens and that constraint disappears; the legacy exporter's
+    1,674 GB is only a problem *because* dynamo was unavailable.
+
+    So the question is whether the branch is a validation check that export can
+    skip, or load-bearing arithmetic. Printed, not guessed: a patch over
+    someone else's quantisation maths needs to be read first.
+    """
+    import inspect
+    import json
+
+    out: dict = {}
+    try:
+        from modelopt.torch.quantization import tensor_quant
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["error"] = f"{type(exc).__name__}: {exc}"[:200]
+        print(f"\n[amax] {json.dumps(out, indent=2)}", flush=True)
+        return out
+
+    source = inspect.getsource(tensor_quant)
+    lines = source.splitlines()
+    out["module_file"] = tensor_quant.__file__
+
+    # The guard in context, by searching for it rather than trusting a line
+    # number that moves with every release.
+    hits = [i for i, line in enumerate(lines) if "min_amax < 0" in line]
+    out["guard_context"] = {}
+    for i in hits:
+        out["guard_context"][str(i + 1)] = "\n".join(
+            lines[max(0, i - 14):i + 12])
+
+    # And how the dispatch reaches it, since a non-legacy path might not.
+    picks = [i for i, line in enumerate(lines)
+             if "legacy_quant_func" in line or "_tensor_quant(" in line]
+    out["dispatch"] = {str(i + 1): "\n".join(lines[max(0, i - 10):i + 4])
+                       for i in picks[:3]}
+    out["public_callables"] = sorted(
+        n for n, o in vars(tensor_quant).items()
+        if callable(o) and not n.startswith("__"))[:20]
+
+    for key, value in out.items():
+        if key in ("guard_context", "dispatch"):
+            for where, snippet in value.items():
+                print(f"\n[amax] === {key} at line {where} ===", flush=True)
+                for line in snippet.splitlines():
+                    print(f"[amax] {line[:150]}", flush=True)
+        else:
+            print(f"[amax] {key}: {str(value)[:300]}", flush=True)
     return out
