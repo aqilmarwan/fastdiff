@@ -2682,10 +2682,14 @@ def repair_graph_sequences(onnx_dir: str = "") -> dict:
     return out
 
 
-# An L4, and the cheapest GPU that can answer the question. TensorRT's ONNX
-# parser is the only thing that knows what TensorRT will accept, and it needs a
-# CUDA context to initialise - but not a large one, and not for long.
-@app.function(image=export_image, gpu="L4", volumes={"/onnx": onnx_cache},
+# Any of these, in order, because the parse needs a CUDA context and nothing
+# else - not the card's memory, not its throughput, not for long. Pinning L4
+# because it is cheapest cost 25 minutes queued behind "waiting to be scheduled
+# on a GPU_L4 worker. We are actively working on acquiring more capacity", which
+# is a worse trade than a few cents: a check that exists to be run before every
+# build has to be *runnable* before every build.
+@app.function(image=export_image, gpu=["L4", "A10G", "L40S", "A100", "H200"],
+              volumes={"/onnx": onnx_cache},
               memory=MAX_MEMORY_MIB, cpu=8.0, timeout=5400)
 def check_trt_parse(onnx_dir: str = "") -> dict:
     """Will TensorRT accept this graph. Parse only, no build, no engine.
