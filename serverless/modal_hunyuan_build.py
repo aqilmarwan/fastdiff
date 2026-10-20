@@ -2801,6 +2801,26 @@ def explain_node(onnx_dir: str, node_name: str = "", op_type: str = "",
     initializers = {init.name: list(init.dims) for init in graph.initializer}
     inputs = {value.name for value in graph.input}
 
+    def _attributes(node) -> dict:
+        """Attribute names *and* values. The names alone were not enough: a
+        TensorRT refusal can hinge on whether an attribute that exists is
+        actually doing anything - `reduction="none"` on a ScatterND is a no-op
+        TensorRT still refuses, and `reduction="add"` is semantics it cannot
+        express. Those need opposite responses."""
+        out: dict = {}
+        for attr in node.attribute:
+            try:
+                value = onnx.helper.get_attribute_value(attr)
+            except Exception:                           # noqa: BLE001 - optional
+                out[attr.name] = "<unreadable>"
+                continue
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", "replace")
+            if isinstance(value, onnx.TensorProto):
+                value = f"tensor{list(value.dims)}"
+            out[attr.name] = str(value)[:80]
+        return out
+
     targets = [n for n in graph.node
                if (node_name and n.name == node_name)
                or (op_type and n.op_type == op_type and not node_name)]
@@ -2820,7 +2840,7 @@ def explain_node(onnx_dir: str, node_name: str = "", op_type: str = "",
             return {"name": name, "kind": "unproduced"}
         entry = {"name": name, "kind": f"{node.op_type} node",
                  "node": node.name,
-                 "attributes": [a.name for a in node.attribute]}
+                 "attributes": _attributes(node)}
         if level < depth:
             entry["from"] = [describe(i, level + 1) for i in node.input]
         return entry
@@ -2828,7 +2848,7 @@ def explain_node(onnx_dir: str, node_name: str = "", op_type: str = "",
     out: dict = {"dir": str(directory), "nodes": []}
     for node in targets[:4]:
         row = {"name": node.name, "op_type": node.op_type,
-               "attributes": [a.name for a in node.attribute],
+               "attributes": _attributes(node),
                "inputs": [describe(i, 0) for i in node.input]}
         out["nodes"].append(row)
         print(f"\n[node] {node.name} ({node.op_type}), attributes "

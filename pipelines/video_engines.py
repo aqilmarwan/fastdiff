@@ -1158,6 +1158,78 @@ def fold_split_to_sequence(onnx_path, out_path=None) -> dict:
     return report
 
 
+# Attributes TensorRT refuses the *presence* of, mapped to the value that makes
+# them a no-op. ONNX's own default for ScatterND's `reduction` is "none", which
+# means plain assignment - so an explicit "none" says nothing the absence of the
+# attribute does not already say, and TensorRT's importer asserts on
+# `attrs.count("reduction")` rather than on what it contains.
+NOOP_ATTRIBUTES = {
+    ("ScatterND", "reduction"): "none",
+    ("ScatterElements", "reduction"): "none",
+    ("Scatter", "reduction"): "none",
+}
+
+
+def strip_noop_attributes(onnx_path, out_path=None) -> dict:
+    """Drop attributes that say nothing and that TensorRT refuses anyway.
+
+    The fourth thing TensorRT refused about an unoptimised export:
+
+        ScatterND (importScatterND): UNSUPPORTED_NODE_ATTR: Assertion failed:
+        !attrs.count("reduction"): Attribute reduction is not supported.
+
+    Read before being fixed, because the two possible readings needed opposite
+    responses. `reduction="add"` would be semantics TensorRT cannot express, and
+    no graph surgery could fix it honestly. The measured value is
+    **`reduction="none"`**, which is the operator's own default - plain
+    assignment - so removing it changes nothing a reader or a runtime could
+    observe, and TensorRT accepts the node.
+
+    Only values that are provably no-ops are removed, from a table rather than
+    a rule. An attribute carrying real behaviour is left in place and reported,
+    so the next refusal of this shape is a finding rather than a silent
+    rewrite of what the graph computes.
+
+    On Wan these nodes come from the rope frequency table being *built* in the
+    graph - `empty_like` into Expand, `copy` into Cast, `slice_scatter` into
+    ScatterND over a 64x1 index. That subgraph is entirely constant, so a
+    sufficiently aggressive constant fold would remove it rather than fix it,
+    which is worth revisiting if the built plan shows it costing anything per
+    call. It is not worth conflating with making the graph parse.
+    """
+    import onnx
+
+    onnx_path = Path(onnx_path)
+    model = onnx.load(str(onnx_path), load_external_data=False)
+
+    stripped, kept = 0, []
+    for node in model.graph.node:
+        for attr in list(node.attribute):
+            noop = NOOP_ATTRIBUTES.get((node.op_type, attr.name))
+            if noop is None:
+                continue
+            value = onnx.helper.get_attribute_value(attr)
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", "replace")
+            if value == noop:
+                node.attribute.remove(attr)
+                stripped += 1
+            else:
+                kept.append({"node": node.name or node.op_type,
+                             "attribute": attr.name, "value": str(value)[:40]})
+
+    out_path = Path(out_path) if out_path else onnx_path
+    onnx.save(model, str(out_path))
+    report = {"onnx": str(out_path), "stripped": stripped,
+              "kept_meaningful": kept}
+    log.info("stripped %d no-op attributes TensorRT refuses, kept %d that "
+             "carry behaviour", stripped, len(kept))
+    if kept:
+        log.warning("%d attributes TensorRT refuses carry real behaviour and "
+                    "were left in place: %s", len(kept), kept[:4])
+    return report
+
+
 def canonicalise_for_tensorrt(onnx_path, out_path=None) -> dict:
     """Make an unoptimised export parseable by TensorRT, keeping every name.
 
@@ -1215,6 +1287,7 @@ def canonicalise_for_tensorrt(onnx_path, out_path=None) -> dict:
                   "error": f"{type(exc).__name__}: {exc}"[:300]}
 
     constants = inline_constant_nodes(target)
+    attributes = strip_noop_attributes(target)
     after = weight_name_origins(target)
     report = {
         "onnx": str(target),
@@ -1223,11 +1296,14 @@ def canonicalise_for_tensorrt(onnx_path, out_path=None) -> dict:
         "constant_folding": folded,
         "constants_inlined": constants["inlined"],
         "constants_left": constants["constants_left"],
+        "noop_attributes_stripped": attributes["stripped"],
+        "attributes_kept_meaningful": attributes["kept_meaningful"],
         "named_weight_share_before": before["named_weight_share"],
         "named_weight_share_after": after["named_weight_share"],
         "weight_initializers_before": before["weight_initializers"],
         "weight_initializers_after": after["weight_initializers"],
-        "skipped": sequences["skipped"] + constants["skipped"],
+        "skipped": (sequences["skipped"] + constants["skipped"]
+                    + attributes["kept_meaningful"]),
     }
     # The guarantee this whole approach exists for. If folding renamed weights
     # after all, then `optimize=False` bought nothing and the keep-list is back

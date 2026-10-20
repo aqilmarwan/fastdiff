@@ -1013,6 +1013,13 @@ def test_canonicalise_keeps_every_parameter_name():
         helper.make_node("SequenceAt", ["seq", "i1"], ["b"], name="/at1"),
         helper.make_node("Constant", [], ["ax"], name="/c", value=axes),
         helper.make_node("ReduceMean", ["a", "ax"], ["m"], name="/mean"),
+        # reduction="none" is ScatterND's own default, so removing it changes
+        # nothing - and TensorRT asserts on the attribute's presence.
+        helper.make_node("ScatterND", ["p", "idx", "upd"], ["s"],
+                         name="/scatter", reduction="none"),
+        # And one that means something, which must survive and be reported.
+        helper.make_node("ScatterND", ["s", "idx", "upd"], ["s2"],
+                         name="/scatter_add", reduction="add"),
         helper.make_node("Add", ["m", "b"], ["out"], name="/add"),
     ]
     graph = helper.make_graph(
@@ -1020,6 +1027,10 @@ def test_canonicalise_keeps_every_parameter_name():
         [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 4])],
         [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 2])],
         initializer=[sizes, weight,
+                     numpy_helper.from_array(
+                         np.zeros((1, 1), dtype=np.int64), "idx"),
+                     numpy_helper.from_array(
+                         np.zeros((1, 4), dtype=np.float32), "upd"),
                      numpy_helper.from_array(np.array(0, dtype=np.int64), "i0"),
                      numpy_helper.from_array(np.array(1, dtype=np.int64), "i1")])
 
@@ -1031,9 +1042,19 @@ def test_canonicalise_keeps_every_parameter_name():
 
     assert report["sequences_folded"] == 1, report
     assert report["constants_inlined"] == 1, report
+    # The no-op attribute is removed; the one carrying real behaviour is not,
+    # and is reported so the next refusal of this shape is a finding rather
+    # than a silent change to what the graph computes.
+    assert report["noop_attributes_stripped"] == 1, report
+    assert report["attributes_kept_meaningful"] == [
+        {"node": "/scatter_add", "attribute": "reduction", "value": "add"}], \
+        report["attributes_kept_meaningful"]
     assert report["sequence_ops_left"] == {}, report
     assert report["constants_left"] == 0, report
     # The guarantee, stated as a number rather than as a claim.
+    scatters = [n for n in after.node if n.op_type == "ScatterND"]
+    attrs = {n.name: [a.name for a in n.attribute] for n in scatters}
+    assert attrs == {"/scatter": [], "/scatter_add": ["reduction"]}, attrs
     assert report["named_weight_share_before"] == 1.0, report
     assert report["named_weight_share_after"] == 1.0, report
     assert report["named_weight_share_lost"] == 0.0, report
