@@ -1919,12 +1919,15 @@ def verify_hunyuan_graph(variant: str = PRIMARY, height: int = 720,
         empty["frames"] = count
         empty["glyph_stream"] = "empty"
         results.append(empty)
+        # The same keys the line below uses: `control` and `ratio_to_control`.
+        # Spelling them `floor` and `ratio` here cost a whole H200 run, which
+        # died on the print *after* both forwards had been computed.
         print(f"[eqv] {count:3d} frames, 20 valid mllm and an EMPTY glyph "
-              f"stream: one forward differs {empty['graph']['relative']:.3e} "
-              f"against an accumulation floor of "
-              f"{empty['floor']['relative']:.3e} "
-              f"(x{empty['ratio']:.2f}, tolerance x{empty['tolerance']})",
-              flush=True)
+              f"stream: one forward differs "
+              f"{empty['graph']['relative']:.3e}; the exact-change control is "
+              f"{empty['control']['relative']:.3e} "
+              f"(ratio {empty['ratio_to_control']:.2f}, tolerance "
+              f"{empty['tolerance']})", flush=True)
         # No PASS/FAIL here: a full forward is not the gate, and labelling it
         # one printed six FAILs beside a passing build, which is worse than
         # printing nothing.
