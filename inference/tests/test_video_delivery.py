@@ -191,6 +191,17 @@ def test_retries_a_callback_the_web_app_could_not_take(clip, credentials, monkey
     assert [body["outcome"] for body, _ in network.callbacks] == ["succeeded"] * 3
 
 
+def test_reports_a_prompt_the_engine_would_have_cut(credentials):
+    network = Network()
+    courier(network, credentials).fail(delivery.Submission.from_json(SUBMISSION), "call-5", None, "612 valid text positions, profile max 512", code=delivery.PROMPT_TOO_LONG)
+    [(body, signed)] = network.callbacks
+    assert signed
+    assert body == {"jobId": SUBMISSION["jobId"], "callId": "call-5", "outcome": "failed", "error": "612 valid text positions, profile max 512", "errorCode": "prompt_too_long"}
+    assert delivery.refusal(delivery.PROMPT_TOO_LONG, "612 > 512") == (422, {"error": {"code": "prompt_too_long", "message": "612 > 512"}})
+    with pytest.raises(ValueError):
+        delivery.refusal("made_up", "?")
+
+
 def test_refuses_to_run_without_its_certificate(monkeypatch):
     monkeypatch.delenv("C2PA_SIGNING_CHAIN", raising=False)
     monkeypatch.delenv("C2PA_SIGNING_KEY", raising=False)

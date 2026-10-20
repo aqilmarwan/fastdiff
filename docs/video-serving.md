@@ -24,7 +24,7 @@ Body: a `VideoSubmission` (JSON, camelCase):
 | `jobId` | The web app's id for the clip. |
 | `variantId` | The engine to run, e.g. `wan22-a14b-t2v-lightning`. |
 | `task` | `t2v` or `i2v`. |
-| `prompt` | What ran: a camera preset's sentence already prepended. |
+| `prompt` | What ran: a camera preset's sentence already prepended. The web app caps it at 2,000 characters, a coarse bound only: it is not the engine's limit (below). |
 | `seed`, `steps` | As given. |
 | `width`, `height`, `frames`, `fps` | The mode's native size and length (e.g. 1280 x 720, 81 at 16). |
 | `startImageUrl` | `i2v` only: a signed GET of the start frame, already cropped and sized to `width` x `height`. |
@@ -34,6 +34,62 @@ Body: a `VideoSubmission` (JSON, camelCase):
 
 Return at once with `{ "callId": "<your id>" }` (2xx) and render on the GPU's
 own time (Modal: `spawn`). Never hold the request open for the render.
+
+### Prompt length: refuse, never truncate
+
+The binding limit is the **engine's optimisation profile**: the build-time max on
+each dynamic text axis (valid text positions). A prompt over it cannot run, and
+a prompt cut to fit it would be billed for words the model never read. So:
+
+- **Count with the model's own tokenizer, at `/submit`, before spawning.**
+  Characters are no proxy: English runs about 4 characters a token, CJK about 1,
+  so 2,000 Chinese characters is roughly 4x over a 512-position profile.
+- **Each stream against its own max.** Streams budget different things: on
+  HunyuanVideo 1.5, Qwen2.5-VL's positions cover the whole prompt (1,000 padded,
+  17-20 valid in calibration), while ByT5's 256 cover only quoted text to be
+  rendered as lettering (none valid for a prompt without any).
+- **Over any max: refuse** with HTTP 422 and
+  `{ "error": { "code": "prompt_too_long", "message": "<stream>: <n> of <max>" } }`
+  (`video_delivery.refusal(...)`). The web app shows "The prompt is too long for
+  <mode>. Shorten it and try again." and refunds; the message is logged.
+- **If one slips through** (the encoder's mask shows truncation at render time),
+  fail instead of rendering: `courier.fail(submission, call_id, metrics, detail,
+  code=PROMPT_TOO_LONG)` calls back `failed` with `errorCode: "prompt_too_long"`,
+  which the web app words and refunds the same way.
+- **The catalog entry carries each stream's max**, labelled by what it budgets,
+  so the web app can warn before submit. Models do not share one shape of
+  limit, so the field is a list:
+
+  ```json
+  "textBudgets": [
+    { "stream": "qwen2.5-vl", "covers": "prompt",    "maxPositions": 1000, "kind": "profile" },
+    { "stream": "byt5",       "covers": "lettering", "maxPositions": 256,  "kind": "profile" }
+  ]
+  ```
+
+  `covers` is `prompt` (the whole prompt) or `lettering` (only quoted text to
+  be rendered as glyphs). `kind` is `profile` (the engine's build-time max on a
+  dynamic axis, set to the encoder's own ceiling, since a profile below what
+  serving can send fails on the first call, not at build) or `fixed` (the
+  architecture's own length). Both are refused the same way at submit; `kind`
+  says who can move the number. A `profile` limit can be raised by rebuilding
+  the engine, up to the encoder's ceiling; a `fixed` one cannot be raised by any
+  rebuild, so a request for longer prompts on that model is a model change, not
+  an engine change. The fields are the catalog's own (inference/schemas.py,
+  camelCase by its alias generator), beside `sizes`, from the same bundle
+  metadata. Measured by the engine track, 2026-10-20:
+
+  | Model | Stream | Covers | Max | Kind | Valid in calibration |
+  |---|---|---|---|---|---|
+  | Wan 2.2 T2V | umT5 | prompt | 512 | fixed (unmasked cross-attention) | 15-16 for a real prompt, 1 unconditional |
+  | HunyuanVideo 1.5 T2V 720p | Qwen2.5-VL | prompt | 1000 | profile | 17-20 |
+  | HunyuanVideo 1.5 T2V 720p | ByT5 | lettering | 256 | profile | 0 without lettering |
+
+  Wan's 512 is a hard limit: its tokenizer would cut a longer prompt, so the
+  submit check refuses it the same way.
+
+Any other failure code is treated as ours: the creator reads only that the clip
+could not be made.
 
 ### `GET /calls/{callId}`
 

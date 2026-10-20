@@ -24,6 +24,7 @@ import { clipKey, posterKey, storage, userPrefix } from "@/lib/storage";
 import { imageBytes } from "@/lib/storage/images";
 import { eq } from "drizzle-orm";
 
+import { VideoRefused, refusalMessage } from "./backend";
 import { DemoVideoBackend } from "./demo-backend";
 import { videoBackendFor } from "./service";
 
@@ -111,7 +112,14 @@ export function dispatchVideo(job: Generation, { origin, log }: { origin: string
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // Only a reason meant for the creator reaches them; storage and backend detail stays in the log.
-      await markVideoFailed(job.id, error instanceof StartRefusal ? `The clip could not be started: ${message}` : "The clip could not be started.");
+      await markVideoFailed(
+        job.id,
+        error instanceof VideoRefused && mode
+          ? refusalMessage(error.code, mode.label)
+          : error instanceof StartRefusal
+            ? `The clip could not be started: ${message}`
+            : "The clip could not be started.",
+      );
       log.error("clip dispatch failed", { generationId: job.id, error: message });
     }
   };

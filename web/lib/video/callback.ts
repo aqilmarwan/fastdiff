@@ -13,10 +13,11 @@
 import { log } from "@/lib/api/logger";
 import { db } from "@/lib/db";
 import { moderationEvents } from "@/lib/db/schema";
+import { videoModeById } from "@/lib/pricing/video";
 import { markVideoFailed, markVideoSucceeded, videoForSystem } from "@/lib/repo/videos";
 import { clipKey, posterKey, storage } from "@/lib/storage";
 
-import type { VideoCallback } from "./backend";
+import { isClipRefusal, refusalMessage, type VideoCallback } from "./backend";
 import { notifyClipReady } from "./notify";
 import { verifyCallback } from "./signature";
 import { removeVideoFiles } from "./urls";
@@ -83,8 +84,10 @@ export async function handleVideoCallback(jobId: string, rawBody: string, signat
     log.warn("clip withheld", { generationId: job.id });
     return { status: 200, body: { settled: "withheld" } };
   }
-  // The backend's reason is for us (logged); the creator learns it failed and was refunded.
-  await markVideoFailed(job.id, "The clip could not be made.");
+  // The backend's reason is for us (logged); the creator learns it failed and was refunded,
+  // and why only when the reason is theirs to act on.
+  const mode = videoModeById(job.mode ?? "");
+  await markVideoFailed(job.id, isClipRefusal(callback.errorCode) && mode ? refusalMessage(callback.errorCode, mode.label) : "The clip could not be made.");
   log.error("clip failed", { generationId: job.id, error: callback.error });
   return { status: 200, body: { settled: "failed" } };
 }

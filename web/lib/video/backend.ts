@@ -37,6 +37,36 @@ export type VideoSubmission = {
   provenance: { generator: string; model: string; mode: string; createdAt: string };
 };
 
+/**
+ * Why a GPU app refused or failed a clip, when the reason is the creator's to
+ * act on (docs/video-serving.md). The app sends the code; the web app words it,
+ * so every mode says it the same way. Anything else is our problem, and the
+ * creator reads only that the clip could not be made.
+ */
+export const CLIP_REFUSALS = ["prompt_too_long"] as const;
+export type ClipRefusal = (typeof CLIP_REFUSALS)[number];
+
+export function isClipRefusal(code: unknown): code is ClipRefusal {
+  return typeof code === "string" && (CLIP_REFUSALS as readonly string[]).includes(code);
+}
+
+export function refusalMessage(code: ClipRefusal, modeLabel: string): string {
+  switch (code) {
+    case "prompt_too_long":
+      return `The prompt is too long for ${modeLabel}. Shorten it and try again.`;
+  }
+}
+
+/** A submit the GPU app refused for a reason the creator can act on. */
+export class VideoRefused extends Error {
+  constructor(
+    readonly code: ClipRefusal,
+    detail: string,
+  ) {
+    super(detail);
+  }
+}
+
 /** What the GPU app POSTs to the callback URL, signed. */
 export type VideoCallback = {
   jobId: string;
@@ -44,6 +74,8 @@ export type VideoCallback = {
   outcome: "succeeded" | "failed" | "withheld";
   metrics?: VideoMetrics;
   error?: string;
+  /** Set when a failure is the creator's to act on (CLIP_REFUSALS), e.g. a prompt the engine would have cut. */
+  errorCode?: ClipRefusal;
   /** The output check on sampled frames (10.3): what decided it, and the scores. */
   moderation?: { classifier: string; version: string; scores: Record<string, number>; reason?: string };
 };
@@ -80,6 +112,12 @@ export class RemoteVideoBackend implements VideoBackend {
       body: JSON.stringify(submission),
       signal: AbortSignal.timeout(30_000),
     });
+    if (response.status === 422) {
+      // { error: { code, message } }: a refusal the creator can act on, if the code is one we know.
+      const body = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+      if (isClipRefusal(body?.error?.code)) throw new VideoRefused(body.error.code, body.error.message ?? body.error.code);
+      throw new Error(`The video service refused the job: 422 ${JSON.stringify(body)}`);
+    }
     if (!response.ok) throw new Error(`The video service refused the job: ${response.status} ${await response.text()}`);
     const { callId } = (await response.json()) as { callId?: string };
     if (!callId) throw new Error("The video service accepted the job but returned no call id.");

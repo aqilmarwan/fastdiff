@@ -50,6 +50,17 @@ from PIL import Image
 TRAINED_ALGORITHMIC_MEDIA = "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"
 SAMPLED_FRAMES = 8
 SIGNATURE_HEADER = "x-signature"
+# Failures the creator can act on; the web app words them (CLIP_REFUSALS in web/lib/video/backend.ts).
+PROMPT_TOO_LONG = "prompt_too_long"
+CLIP_REFUSALS = (PROMPT_TOO_LONG,)
+
+
+def refusal(code: str, message: str) -> tuple[int, dict[str, Any]]:
+    """The HTTP 422 a serving app returns from /submit for a clip the creator must change, e.g. a prompt
+    whose valid text positions exceed the engine's profile max."""
+    if code not in CLIP_REFUSALS:
+        raise ValueError(f"not a refusal the web app knows: {code}")
+    return 422, {"error": {"code": code, "message": message}}
 
 
 # ------------------------------------------------------------------ contract
@@ -325,6 +336,18 @@ class Delivery:
             if attempt < attempts - 1:
                 time.sleep(2**attempt)
         raise RuntimeError("the web app could not be reached with the callback")
+
+    def fail(self, submission: Submission, call_id: str, metrics: Metrics | None, error: str, code: str | None = None) -> None:
+        """Report a clip that never reached `deliver` -- a crashed render, or a prompt the encoder would
+        have cut (`code=PROMPT_TOO_LONG`), which must fail rather than render. Refunds the creator."""
+        if code is not None and code not in CLIP_REFUSALS:
+            raise ValueError(f"not a refusal the web app knows: {code}")
+        payload: dict[str, Any] = {"jobId": submission.job_id, "callId": call_id, "outcome": "failed", "error": error[:300]}
+        if metrics is not None:
+            payload["metrics"] = metrics.to_json()
+        if code is not None:
+            payload["errorCode"] = code
+        self.call_back(submission, payload)
 
     def deliver(self, submission: Submission, mp4: Path, metrics: Metrics, call_id: str) -> str:
         """Check, stamp, upload and report one rendered clip, calling back exactly once. Returns the outcome."""
