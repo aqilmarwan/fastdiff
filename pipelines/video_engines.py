@@ -1888,7 +1888,8 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
 
 
 def build_video_plan(onnx_dir, plan_path, precision: str,
-                     profiles: dict | None = None) -> dict:
+                     profiles: dict | None = None,
+                     workspace_gib: int = 64) -> dict:
     """Build one TensorRT plan from an exported video graph, and price it.
 
     `profiles` defaults to the `profiles.json` the export wrote next to the
@@ -1910,14 +1911,22 @@ def build_video_plan(onnx_dir, plan_path, precision: str,
     shaped = {name: tuple(tuple(s) for s in corners)
               for name, corners in profiles.items()}
     plan_path.parent.mkdir(parents=True, exist_ok=True)
+    # 64 GiB, not build_engines' 8. A video engine's attention is two orders of
+    # magnitude longer than an image engine's, and TensorRT drops any tactic
+    # whose scratch exceeds the workspace without saying so - leaving the
+    # unfused attention tactic, which wants 917 GB at this envelope, and then
+    # reporting "Could not find any implementation" with no mention of
+    # workspace at all. An H200 has 141 GB, so 64 is affordable and still
+    # leaves room for the weights.
     started = time.time()
     _build_engine(onnx_dir / "transformer.onnx", plan_path, precision,
-                  profiles=shaped)
+                  profiles=shaped, workspace_gib=workspace_gib)
     elapsed = time.time() - started
     size = plan_path.stat().st_size
     log.info("built %s: %.2f GB in %.0f s", plan_path.name, size / 1e9, elapsed)
     return {"plan": str(plan_path), "precision": precision,
             "bytes": size, "seconds": round(elapsed, 1),
+            "workspace_gib": workspace_gib,
             "profiles": {k: [list(s) for s in v] for k, v in shaped.items()}}
 
 

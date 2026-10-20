@@ -640,7 +640,8 @@ def _UNetCalibrator(cache_path: Path, calib_dir: Optional[Path] = None, num_batc
 
 def _build_engine(onnx_path: Path, plan_path: Path, precision: str, *,
                   profiles: Optional[dict] = None,
-                  opt_level: Optional[int] = None) -> None:
+                  opt_level: Optional[int] = None,
+                  workspace_gib: int = 8) -> None:
     """Build one engine. `profiles` maps input name -> (min, opt, max) shape and
     replaces the SDXL batch-1/2/2 default; FLUX needs it because its packed latent
     has a dynamic *sequence* dim, which the default would clamp to 2 tokens.
@@ -685,7 +686,20 @@ def _build_engine(onnx_path: Path, plan_path: Path, precision: str, *,
         raise RuntimeError(f"ONNX parse failed for {onnx_path.name}: {errs}")
 
     cfg = builder.create_builder_config()
-    cfg.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 8 << 30)  # 8 GiB
+    # 8 GiB was enough for every image engine this repo has built, and is not
+    # enough for video. TensorRT silently drops any tactic whose scratch
+    # exceeds the workspace, so a limit set below what a fused attention kernel
+    # needs leaves only the unfused tactic - which at 75,600 tokens wants
+    # 917 GB for the score matrix, fails to allocate, and produces
+    #
+    #   IBuilder::buildSerializedNetwork: Error Code 10: Internal Error
+    #   (Could not find any implementation for node {ForeignNode[...]})
+    #
+    # a message that says nothing about workspace. Callers serving long
+    # sequences should raise it; `workspace_gib` exists so that is a decision
+    # rather than a constant.
+    cfg.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE,
+                              workspace_gib << 30)
 
     # Keep the layer-precision and tactic metadata in the plan. Without it
     # EngineInspector reports names only, and there is no way to answer "how much of
