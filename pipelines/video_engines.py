@@ -1551,6 +1551,120 @@ def recover_weight_names(named_onnx, renamed_onnx) -> dict:
     return report
 
 
+# E4M3's largest finite magnitude. A per-tensor scale is amax/448, so that the
+# tensor's extreme maps to the format's extreme and nothing clips.
+FP8_E4M3_MAX = 448.0
+
+
+def capture_quant_amax(transformer, samples: list, spec: VideoSpec,
+                       device: str = "cuda", limit: int = 8) -> dict:
+    """Per-module weight and input amax, from real forwards. In PyTorch.
+
+    The calibration half of an FP8 build, done where attention fuses. The ONNX
+    route had to run these forwards in onnxruntime, which does not fuse
+    attention and therefore asked for 457 GB for a single MatMul at this
+    envelope; PyTorch's SDPA fuses, and Phase 2 ran the entire pipeline in
+    77.9 GB. The same forwards, in the framework that can afford them.
+
+    Two amax per quantisable module:
+
+      * **weight**, which is static and needs no forwards at all.
+      * **input activation**, the running maximum over the replayed
+        calibration, which is what a forward hook is for.
+
+    Per-tensor, matching what `mtq.FP8_DEFAULT_CFG` collects and what TensorRT
+    consumes without an axis. Per-channel weight scales would be better for
+    quality and TensorRT supports them; that is an improvement to measure, not
+    a default to assume.
+
+    Returns `{module_name: {"weight": amax, "input": amax, "shape": [...]}}`,
+    keyed by the torch module name - which is the key the graph already carries,
+    because `optimize=False` kept every initializer called
+    `m.<module>.weight`.
+    """
+    import torch
+    import torch.nn as nn
+
+    quantisable = (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d)
+    stats: dict = {}
+    handles = []
+
+    def make_hook(name: str):
+        def hook(module, args):
+            if not args or not torch.is_tensor(args[0]):
+                return
+            # amax over the whole tensor, in fp32, because the maximum of a
+            # bf16 tensor computed in bf16 is itself rounded.
+            value = float(args[0].detach().float().abs().max())
+            row = stats[name]
+            row["input"] = max(row["input"], value)
+            row["calls"] += 1
+        return hook
+
+    for name, module in transformer.named_modules():
+        if not isinstance(module, quantisable):
+            continue
+        weight = getattr(module, "weight", None)
+        if weight is None:
+            continue
+        stats[name] = {
+            "weight": float(weight.detach().float().abs().max()),
+            "input": 0.0, "calls": 0,
+            "shape": list(weight.shape),
+        }
+        handles.append(module.register_forward_pre_hook(make_hook(name)))
+
+    if not stats:
+        raise ValueError(f"{type(transformer).__name__}: no quantisable "
+                         f"modules found, so there is nothing to calibrate")
+
+    spread = thin_calibration(samples, keep=limit) if len(samples) > limit \
+        else list(samples)
+    try:
+        with torch.no_grad():
+            for i, row in enumerate(spread):
+                kwargs = {k: v.to(device) for k, v in row.items()
+                          if k in spec.transformer_inputs}
+                missing = [n for n in spec.transformer_inputs
+                           if n not in kwargs]
+                for name in missing:
+                    if name == "image_embeds":
+                        # Zeros, which is what selects the text-to-video path.
+                        kwargs[name] = torch.zeros(
+                            1, spec.image_tokens, spec.image_dim,
+                            device=device, dtype=model_dtype(transformer))
+                    else:
+                        raise ValueError(
+                            f"{spec.name}: calibration sample {i} is missing "
+                            f"{name} and it cannot be synthesised")
+                transformer(**kwargs, return_dict=False)
+    finally:
+        for handle in handles:
+            handle.remove()
+
+    silent = sorted(n for n, row in stats.items() if row["calls"] == 0)
+    zero = sorted(n for n, row in stats.items()
+                  if row["calls"] and row["input"] == 0.0)
+    report = {
+        "spec": spec.name,
+        "modules": len(stats),
+        "forwards": len(spread),
+        "amax": stats,
+        # A module no forward touched has no activation range, so quantising it
+        # would be quantising against a scale of nothing. A module whose input
+        # is identically zero is the same problem wearing a number.
+        "never_called": silent,
+        "zero_input_amax": zero,
+    }
+    log.info("captured amax for %d modules over %d forwards; %d never called, "
+             "%d with a zero input range", len(stats), len(spread),
+             len(silent), len(zero))
+    if silent or zero:
+        log.warning("%d modules have no usable input range: %s",
+                    len(silent) + len(zero), (silent + zero)[:6])
+    return report
+
+
 def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
                     min_expected: int = 1) -> dict:
     """Resolve a module-name keep-list against an ONNX graph, and price it.
@@ -2153,6 +2267,159 @@ def onnx_calibration_arrays(samples: list, spec: VideoSpec,
              meta["shape_groups"], meta["group_sizes"], meta["timestep_span"],
              meta["dtype"])
     return arrays, meta
+
+
+def insert_fp8_qdq(onnx_path, amax: dict, keep: dict, out_path=None,
+                   prefix: str = "m.", min_expected: int = 1) -> dict:
+    """Put FP8 Q/DQ around every quantisable GEMM the keep-list does not hold.
+
+    The other half of calibrating in PyTorch. ModelOpt's ONNX path cannot run
+    this graph - three attempts, and the decisive one is that onnxruntime
+    partitions the graph and the partition cuts the attention pattern so
+    TensorRT cannot fuse what it is handed - so the scales come from
+    `capture_quant_amax` and the nodes are written here.
+
+    What TensorRT needs is a QuantizeLinear/DequantizeLinear pair on each
+    operand of a GEMM, with E4M3 zero-points and a per-tensor scale. It reads
+    those, folds them, and emits an FP8 GEMM. Scale is `amax / 448`, 448 being
+    E4M3's largest finite magnitude, so a tensor's extreme lands on the
+    format's extreme and nothing clips.
+
+    Both operands, deliberately. Quantising only the weight leaves the GEMM
+    running in fp16 with a dequantised weight and buys nothing: the tensor-core
+    speed-up needs both sides in FP8.
+
+    The keep-list is applied by the same rule as everywhere else, on the torch
+    module name recovered from the initializer, so one decision keeps one
+    meaning across the model, the graph and the engine. A module with no usable
+    activation range is skipped and reported rather than quantised against a
+    scale of nothing.
+    """
+    import numpy as np
+    import onnx
+    from onnx import helper, numpy_helper
+
+    from model_probe import matches_keep_list
+
+    exact = tuple(keep.get("exact", ()))
+    contains = tuple(keep.get("contains", ()))
+    onnx_path = Path(onnx_path)
+    model = onnx.load(str(onnx_path), load_external_data=False)
+    graph = model.graph
+    rows = amax.get("amax", amax)
+
+    def module_of(name: str) -> str:
+        if prefix and name.startswith(prefix):
+            name = name[len(prefix):]
+        for suffix in (".weight", ".bias"):
+            if name.endswith(suffix):
+                return name[: -len(suffix)]
+        return name
+
+    weights = graph_weights(graph)
+
+    added, kept, skipped = [], [], []
+    new_nodes, new_inits = [], []
+    rewrites: dict = {}
+
+    def quantise(tensor_name: str, scale: float, tag: str) -> str:
+        """Q then DQ on `tensor_name`, returning the dequantised name."""
+        scale_name, zero_name = f"{tag}_scale", f"{tag}_zero"
+        new_inits.append(numpy_helper.from_array(
+            np.array(scale, dtype=np.float32), scale_name))
+        # E4M3 zero-point, which is what makes this an FP8 engine rather than
+        # an INT8 one. A single raw byte of 0; numpy has no float8 to build it
+        # from, which is the same reason the torch route needed a rewrite pass.
+        zero = onnx.TensorProto()
+        zero.name = zero_name
+        zero.data_type = onnx.TensorProto.FLOAT8E4M3FN
+        zero.raw_data = b"\x00"
+        new_inits.append(zero)
+        q_out, dq_out = f"{tag}_q", f"{tag}_dq"
+        new_nodes.append(helper.make_node(
+            "QuantizeLinear", [tensor_name, scale_name, zero_name], [q_out],
+            name=f"{tag}_QuantizeLinear"))
+        new_nodes.append(helper.make_node(
+            "DequantizeLinear", [q_out, scale_name, zero_name], [dq_out],
+            name=f"{tag}_DequantizeLinear"))
+        return dq_out
+
+    for index, node in enumerate(graph.node):
+        if node.op_type not in GEMM_OPS:
+            continue
+        weight_inputs = [i for i in node.input if i in weights]
+        if len(weight_inputs) != 1:
+            continue
+        weight_name = weight_inputs[0]
+        module = module_of(weight_name)
+        if matches_keep_list(module, exact, contains):
+            kept.append(module)
+            continue
+        row = rows.get(module)
+        if row is None:
+            skipped.append({"module": module, "why": "no amax captured"})
+            continue
+        if not row.get("weight") or not row.get("input"):
+            skipped.append({"module": module,
+                            "why": f"unusable range: weight "
+                                   f"{row.get('weight')}, input "
+                                   f"{row.get('input')}"})
+            continue
+        activation = next((i for i in node.input if i != weight_name), None)
+        if activation is None:
+            skipped.append({"module": module, "why": "no activation input"})
+            continue
+        tag = f"fp8_{index}_{module.replace('.', '_')}"
+        rewrites[index] = {
+            activation: quantise(activation,
+                                 row["input"] / FP8_E4M3_MAX, tag + "_x"),
+            weight_name: quantise(weight_name,
+                                  row["weight"] / FP8_E4M3_MAX, tag + "_w"),
+        }
+        added.append(module)
+
+    if len(added) < min_expected:
+        raise ValueError(
+            f"{onnx_path}: would quantise {len(added)} GEMMs, expected at "
+            f"least {min_expected}; keep-list holds {len(kept)} and "
+            f"{len(skipped)} were skipped")
+
+    # Rebuild the node list with the Q/DQ pairs inserted ahead of each GEMM and
+    # its inputs rebound. Order matters: ONNX requires a node's inputs to be
+    # produced before it.
+    rebuilt = []
+    for index, node in enumerate(graph.node):
+        swap = rewrites.get(index)
+        if swap is None:
+            rebuilt.append(node)
+            continue
+        for pair in new_nodes:
+            if pair.name.startswith(f"fp8_{index}_"):
+                rebuilt.append(pair)
+        patched = onnx.NodeProto()
+        patched.CopyFrom(node)
+        for position, name in enumerate(node.input):
+            if name in swap:
+                patched.input[position] = swap[name]
+        rebuilt.append(patched)
+    del graph.node[:]
+    graph.node.extend(rebuilt)
+    graph.initializer.extend(new_inits)
+
+    out_path = Path(out_path) if out_path else onnx_path
+    onnx.save(model, str(out_path))
+    report = {
+        "onnx": str(out_path),
+        "quantised_gemms": len(added),
+        "kept_by_keeplist": len(kept),
+        "skipped": skipped[:20],
+        "skipped_count": len(skipped),
+        "quantize_linear_added": len(added) * 2,
+        "modules": sorted(set(added))[:12],
+    }
+    log.info("inserted FP8 Q/DQ on %d GEMMs, keep-list held %d, skipped %d",
+             len(added), len(kept), len(skipped))
+    return report
 
 
 def inspect_fp8_graph(path, expected_inputs=None, excluded=()) -> dict:

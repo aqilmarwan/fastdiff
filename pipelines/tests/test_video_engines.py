@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
+    insert_fp8_qdq,
     recover_weight_names,
     canonicalise_for_tensorrt,
     fold_split_to_sequence,
@@ -1162,6 +1163,96 @@ def test_recover_weight_names_matches_by_content_and_reports_ambiguity():
           f"{report['ambiguous_count']} ambiguous group refused")
 
 
+def test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list():
+    """FP8 written by us, because ModelOpt cannot run this graph.
+
+    Three attempts closed the ONNX route, the decisive one being that
+    onnxruntime partitions the graph and the partition cuts the attention
+    pattern, so TensorRT cannot fuse what it is handed. The scales therefore
+    come from PyTorch - where attention fuses - and the nodes are written here.
+
+    What has to be true, and each is checked:
+
+      * **Both operands.** Quantising only the weight leaves the GEMM running
+        in fp16 against a dequantised weight and buys nothing; the tensor-core
+        path needs both sides in FP8.
+      * **Scale is amax/448**, 448 being E4M3's largest finite magnitude, so a
+        tensor's extreme lands on the format's extreme and nothing clips.
+      * **E4M3 zero-points.** The distinction between an FP8 engine and an INT8
+        one that nothing reports.
+      * **The keep-list holds.** The same patterns, applied to the same torch
+        module names, so one decision keeps one meaning across model, graph and
+        engine.
+      * **Attention is untouched here**, having no weight to quantise against -
+        it is TensorRT's own fMHA path that would carry it.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    inits = [
+        numpy_helper.from_array(np.ones((4, 4), np.float32),
+                                "m.blocks.0.attn1.to_q.weight"),
+        numpy_helper.from_array(np.ones((4, 4), np.float32),
+                                "m.proj_out.weight"),
+    ]
+    nodes = [
+        helper.make_node("MatMul", ["x", "m.blocks.0.attn1.to_q.weight"],
+                         ["q"], name="/to_q"),
+        helper.make_node("MatMul", ["q", "m.proj_out.weight"], ["p"],
+                         name="/proj_out"),
+        # No weight on either side: attention, and not this pass's business.
+        helper.make_node("MatMul", ["q", "q"], ["attn"], name="/attn"),
+        helper.make_node("Add", ["p", "attn"], ["out"], name="/add"),
+    ]
+    graph = helper.make_graph(
+        nodes, "g",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 4])],
+        [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 4])],
+        initializer=inits)
+    amax = {"amax": {
+        "blocks.0.attn1.to_q": {"weight": 4.0, "input": 8.0},
+        "proj_out": {"weight": 1.0, "input": 2.0},
+        # Captured but never reached by a forward: no range, so no scale.
+        "blocks.0.dead": {"weight": 1.0, "input": 0.0},
+    }}
+    keep = {"exact": ("proj_out",), "contains": ()}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "q.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+        report = insert_fp8_qdq(path, amax, keep)
+        after = onnx.load(str(path), load_external_data=False).graph
+
+    assert report["quantised_gemms"] == 1, report
+    assert report["kept_by_keeplist"] == 1, report
+    ops = {}
+    for node in after.node:
+        ops[node.op_type] = ops.get(node.op_type, 0) + 1
+    # Two pairs: one for the activation, one for the weight.
+    assert ops["QuantizeLinear"] == 2 and ops["DequantizeLinear"] == 2, ops
+    assert ops["MatMul"] == 3, ops
+
+    scales = {i.name: float(numpy_helper.to_array(i))
+              for i in after.initializer if i.name.endswith("_scale")}
+    assert len(scales) == 2, scales
+    assert abs(min(scales.values()) - 4.0 / 448) < 1e-9, scales
+    assert abs(max(scales.values()) - 8.0 / 448) < 1e-9, scales
+
+    zero_points = {onnx.TensorProto.DataType.Name(i.data_type)
+                   for i in after.initializer if i.name.endswith("_zero")}
+    assert zero_points == {"FLOAT8E4M3FN"}, zero_points
+
+    # The quantised GEMM reads dequantised tensors; the kept one is unchanged;
+    # attention never had a weight to wrap.
+    by_name = {n.name: list(n.input) for n in after.node}
+    assert all(i.endswith("_dq") for i in by_name["/to_q"]), by_name["/to_q"]
+    assert by_name["/proj_out"] == ["q", "m.proj_out.weight"], by_name
+    assert by_name["/attn"] == ["q", "q"], by_name
+    print(f"[ok] {report['quantised_gemms']} GEMM quantised on both operands "
+          f"at amax/448, keep-list held {report['kept_by_keeplist']}")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -1192,4 +1283,5 @@ if __name__ == "__main__":
     test_inline_constant_nodes_is_an_identity_tensorrt_needs()
     test_canonicalise_keeps_every_parameter_name()
     test_recover_weight_names_matches_by_content_and_reports_ambiguity()
+    test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
