@@ -2892,3 +2892,83 @@ def explain_node(onnx_dir: str, node_name: str = "", op_type: str = "",
                   flush=True)
     print(f"\n[node] {json.dumps(out, indent=2)[:4000]}", flush=True)
     return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache}, memory=32_000, timeout=1800)
+def check_shape_anchoring(variant: str = PRIMARY) -> dict:
+    """Could a keep-list be anchored on weight *shape* instead of name? CPU.
+
+    This is the escape route from a trade that just inverted. `optimize=False`
+    was necessary so the keep-list could name `proj_out`, and TensorRT has now
+    refused to build the resulting graph at the envelope - "Could not find any
+    implementation", with 917 GB the cheapest tactic it could find for the
+    attention node. A nameable graph that cannot become an engine is worth
+    nothing, so the optimiser has to go back on and the keep-list needs an
+    anchor that survives it.
+
+    Shape is the candidate, and whether it works is a property of the
+    architecture rather than a matter of taste: it is exact if and only if the
+    shapes of the weights a keep-list protects never occur among the weights it
+    does not. Hunyuan's modulation is 54 identical 12288x2048 matrices, which is
+    promising, and the question is whether anything *else* in the model is also
+    12288x2048.
+
+    Answered on a meta-device model - no weights, no GPU - for both models and
+    every keep-list, before anything is built on the assumption.
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    import torch.nn as nn
+
+    from model_probe import materialise_from_config, matches_keep_list, read_config
+    from video_engines import HUNYUAN_15_720P, WAN22_A14B
+
+    out: dict = {}
+    for spec, repo, subfolder in (
+            (HUNYUAN_15_720P, T2V_VARIANTS[variant], "transformer"),
+            (WAN22_A14B, "Wan-AI/Wan2.2-T2V-A14B-Diffusers", "transformer")):
+        model = materialise_from_config(read_config(repo, f"{subfolder}/config.json"))
+        quantisable = [
+            (name, tuple(module.weight.shape))
+            for name, module in model.named_modules()
+            if isinstance(module, (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d))
+            and getattr(module, "weight", None) is not None]
+
+        entry: dict = {"repo": repo, "quantisable_modules": len(quantisable),
+                       "keep_lists": {}}
+        for label, keep in (spec.keep_lists or {}).items():
+            exact = tuple(keep.get("exact", ()))
+            contains = tuple(keep.get("contains", ()))
+            kept = [(n, s) for n, s in quantisable
+                    if matches_keep_list(n, exact, contains)]
+            hot = [(n, s) for n, s in quantisable
+                   if not matches_keep_list(n, exact, contains)]
+            kept_shapes = {s for _, s in kept}
+            hot_shapes = {s for _, s in hot}
+            collisions = sorted(kept_shapes & hot_shapes)
+            # Which hot modules a shape-anchored keep-list would wrongly
+            # protect. That is the cost of the collision, and it is the number
+            # that decides whether shape is usable.
+            caught = [n for n, s in hot if s in kept_shapes]
+            entry["keep_lists"][label] = {
+                "kept_modules": len(kept),
+                "kept_distinct_shapes": len(kept_shapes),
+                "colliding_shapes": [list(s) for s in collisions],
+                "hot_modules_wrongly_caught": len(caught),
+                "examples": caught[:6],
+                "exact": not collisions,
+            }
+            print(f"[shape] {spec.name} / {label}: {len(kept)} kept modules in "
+                  f"{len(kept_shapes)} distinct shapes, "
+                  + ("no collisions - shape anchoring is exact"
+                     if not collisions else
+                     f"{len(collisions)} shapes collide and would wrongly "
+                     f"protect {len(caught)} hot modules, e.g. {caught[:3]}"),
+                  flush=True)
+        out[spec.name] = entry
+
+    print(f"\n[shape] {json.dumps(out, indent=2)}", flush=True)
+    return out

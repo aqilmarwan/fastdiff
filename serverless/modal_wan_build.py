@@ -717,7 +717,8 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                          frames: int = 81, force: bool = False,
                          legacy: bool = False,
                          precision: str = "bf16",
-                         optimize: bool = False) -> dict:
+                         optimize: bool = False,
+                         tag: str = "") -> dict:
     """The high-precision ONNX for one Wan expert. CPU, one expert per call.
 
     `precision` is bf16 or fp16, and it is not a preference - see
@@ -757,8 +758,14 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                          f"got {precision!r}")
     subfolder = "transformer" if expert == "high_noise" else "transformer_2"
     shape = latent_shape(spec, height, width, frames)
+    # `tag` keeps variants side by side rather than overwriting. Needed because
+    # the optimiser is now a variable under test: optimize=False gives a graph
+    # whose weights keep their names, and TensorRT refuses to build it at the
+    # envelope ("Could not find any implementation", cheapest tactic 917 GB).
+    # Comparing the two requires having both.
     out = (pathlib.Path("/onnx")
-           / f"{spec.name}-{width}x{height}-{frames}f-{precision}-{expert}")
+           / f"{spec.name}-{width}x{height}-{frames}f-{precision}-{expert}"
+             f"{('-' + tag) if tag else ''}")
 
     if (out / "transformer.onnx").exists() and not force:
         print(f"[exp] already exported, reusing {out}", flush=True)

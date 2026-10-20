@@ -1375,6 +1375,126 @@ def weight_name_origins(onnx_path, prefix: str = "m.") -> dict:
             "by_origin": buckets}
 
 
+def weight_fingerprints(onnx_path, chunk: int = 1 << 20) -> dict:
+    """A content hash for every weight in a graph, read by offset.
+
+    The weights of two exports of the same checkpoint are the same bytes; only
+    the names differ, because the exporter's optimiser renames whatever its
+    rewriter touches. So a content hash recovers the correspondence exactly -
+    no heuristics, no shape guessing, and shape guessing is measured as
+    unusable anyway (it would hold 444 of Hunyuan's hot modules out of FP8 and
+    report that it had protected seven).
+
+    Read by offset from the external data file rather than materialised. A
+    28.7 GB graph has its weights in a sidecar, every initializer records its
+    `location`, `offset` and `length`, and hashing a byte range costs a file
+    read. Loading them as tensors instead would cost 28.7 GB of RAM for
+    information already on disk.
+
+    Returns `{hash: [names]}`, a list because byte-identical weights are
+    possible - two zero-initialised biases, for instance - and a silent
+    many-to-one would be the kind of mapping error that renders a plausible
+    clip.
+    """
+    import hashlib
+
+    import onnx
+
+    onnx_path = Path(onnx_path)
+    model = onnx.load(str(onnx_path), load_external_data=False)
+    directory = onnx_path.parent
+    handles: dict = {}
+    fingerprints: dict = {}
+    skipped = []
+    try:
+        for init in model.graph.initializer:
+            if len(init.dims) < 2:
+                continue
+            if init.data_location != onnx.TensorProto.EXTERNAL:
+                # Inline, so hash what is already here.
+                digest = hashlib.blake2b(init.raw_data or b"",
+                                         digest_size=16).hexdigest()
+                fingerprints.setdefault(digest, []).append(init.name)
+                continue
+            meta = {entry.key: entry.value for entry in init.external_data}
+            location = meta.get("location")
+            if location is None:
+                skipped.append(init.name)
+                continue
+            handle = handles.get(location)
+            if handle is None:
+                handle = handles[location] = open(directory / location, "rb")
+            handle.seek(int(meta.get("offset", 0)))
+            remaining = int(meta.get("length", 0))
+            digest = hashlib.blake2b(digest_size=16)
+            while remaining > 0:
+                block = handle.read(min(chunk, remaining))
+                if not block:
+                    break
+                digest.update(block)
+                remaining -= len(block)
+            fingerprints.setdefault(digest.hexdigest(), []).append(init.name)
+    finally:
+        for handle in handles.values():
+            handle.close()
+    if skipped:
+        log.warning("%s: %d initializers carry no external location and were "
+                    "not fingerprinted", onnx_path.parent.name, len(skipped))
+    return {"onnx": str(onnx_path), "fingerprints": fingerprints,
+            "weights": sum(len(v) for v in fingerprints.values()),
+            "distinct": len(fingerprints), "skipped": skipped}
+
+
+def recover_weight_names(named_onnx, renamed_onnx) -> dict:
+    """Map a renamed graph's weights back to their parameter names, by content.
+
+    `named_onnx` is an `optimize=False` export, where every weight still
+    carries its parameter path. `renamed_onnx` is an `optimize=True` export of
+    the same checkpoint, which TensorRT can build and in which the main data
+    path has become `val_9711`. Both hold the same weight bytes.
+
+    The result is what a keep-list needs to work on the buildable graph, and
+    the ambiguity is reported rather than resolved: a hash present once on each
+    side is an exact match, and anything else is listed. One-to-one is the only
+    case a keep-list may rely on, because a wrong match means quantising a
+    layer the keep-list named and reporting that it did not.
+    """
+    left = weight_fingerprints(named_onnx)
+    right = weight_fingerprints(renamed_onnx)
+
+    mapping, ambiguous, missing = {}, [], []
+    for digest, names in right["fingerprints"].items():
+        sources = left["fingerprints"].get(digest)
+        if not sources:
+            missing.extend(names)
+            continue
+        if len(sources) != 1 or len(names) != 1:
+            ambiguous.append({"hash": digest[:12], "named": sources,
+                              "renamed": names})
+            continue
+        mapping[names[0]] = sources[0]
+    unmatched_named = [
+        name for digest, names in left["fingerprints"].items()
+        if digest not in right["fingerprints"] for name in names]
+
+    report = {
+        "named": str(named_onnx), "renamed": str(renamed_onnx),
+        "named_weights": left["weights"], "renamed_weights": right["weights"],
+        "mapping": mapping,
+        "matched": len(mapping),
+        "ambiguous": ambiguous[:20],
+        "ambiguous_count": len(ambiguous),
+        "renamed_without_a_match": missing[:20],
+        "renamed_without_a_match_count": len(missing),
+        "named_without_a_match": unmatched_named[:20],
+        "named_without_a_match_count": len(unmatched_named),
+    }
+    log.info("recovered %d of %d weight names by content; %d ambiguous, "
+             "%d unmatched", len(mapping), right["weights"], len(ambiguous),
+             len(missing))
+    return report
+
+
 def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
                     min_expected: int = 1) -> dict:
     """Resolve a module-name keep-list against an ONNX graph, and price it.

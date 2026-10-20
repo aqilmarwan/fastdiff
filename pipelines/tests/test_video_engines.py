@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
+    recover_weight_names,
     canonicalise_for_tensorrt,
     fold_split_to_sequence,
     inline_constant_nodes,
@@ -1087,6 +1088,59 @@ def test_canonicalise_keeps_every_parameter_name():
           f"{'ran' if report['constant_folding'].get('available') else 'absent locally'}")
 
 
+def test_recover_weight_names_matches_by_content_and_reports_ambiguity():
+    """Recovering names on a buildable graph, and refusing to guess.
+
+    `optimize=False` keeps every parameter name and produces a graph TensorRT
+    will not build at the envelope. `optimize=True` produces one it will, with
+    the main data path renamed to `val_9711`. The weights are the same bytes in
+    both, so content recovers the correspondence - and shape does not, which is
+    measured: a shape-anchored keep-list would hold 444 of Hunyuan's hot
+    modules out of FP8 and report seven.
+
+    The part that matters as much as the matching is the refusal. Two weights
+    with identical content cannot be told apart, and a keep-list acting on a
+    guess would quantise a layer it claimed to protect. Those are listed as
+    ambiguous instead.
+    """
+    import numpy as np
+    import onnx
+    from onnx import numpy_helper
+
+    rng = np.random.default_rng(0)
+    unique_a = rng.standard_normal((4, 4), dtype=np.float32)
+    unique_b = rng.standard_normal((4, 4), dtype=np.float32)
+    shared = np.zeros((4, 4), dtype=np.float32)   # two of these, byte-identical
+
+    def build(path, names):
+        inits = [numpy_helper.from_array(value, name)
+                 for name, value in names.items()]
+        graph = onnx.helper.make_graph(
+            [], "g", [], [], initializer=inits)
+        onnx.save_model(onnx.helper.make_model(graph), str(path))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        named = Path(tmp) / "named.onnx"
+        renamed = Path(tmp) / "renamed.onnx"
+        build(named, {"m.proj_out.weight": unique_a,
+                      "m.blocks.0.ffn.weight": unique_b,
+                      "m.a.bias2d": shared, "m.b.bias2d": shared})
+        # The same weights, as the optimiser would leave them.
+        build(renamed, {"val_11": unique_a, "val_22": unique_b,
+                        "val_33": shared, "val_44": shared})
+        report = recover_weight_names(named, renamed)
+
+    assert report["matched"] == 2, report["mapping"]
+    assert report["mapping"]["val_11"] == "m.proj_out.weight", report["mapping"]
+    assert report["mapping"]["val_22"] == "m.blocks.0.ffn.weight", report["mapping"]
+    # The byte-identical pair is refused, not guessed at.
+    assert report["ambiguous_count"] == 1, report["ambiguous"]
+    assert sorted(report["ambiguous"][0]["named"]) == ["m.a.bias2d", "m.b.bias2d"]
+    assert report["renamed_without_a_match_count"] == 0, report
+    print(f"[ok] {report['matched']} names recovered by content, "
+          f"{report['ambiguous_count']} ambiguous group refused")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -1116,4 +1170,5 @@ if __name__ == "__main__":
     test_fold_split_to_sequence_rewrites_only_what_it_understands()
     test_inline_constant_nodes_is_an_identity_tensorrt_needs()
     test_canonicalise_keeps_every_parameter_name()
+    test_recover_weight_names_matches_by_content_and_reports_ambiguity()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
