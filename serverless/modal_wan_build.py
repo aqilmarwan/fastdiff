@@ -1136,6 +1136,21 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
             f"{graph_report['weight_initializers']} weight initializers.")
 
     out.mkdir(parents=True, exist_ok=True)
+
+    # The same 8-GiB-shaped mistake, one layer down. ModelOpt builds its own
+    # onnxruntime session and never exposes the TensorRT provider's workspace,
+    # and TensorRT silently drops any tactic whose scratch exceeds it - leaving
+    # the unfused attention tactic, which wants 457 GB at this envelope. The
+    # reference plan hit exactly that and built the moment the workspace went
+    # from 8 GiB to 64; this is the only lever on the session ModelOpt owns.
+    import os
+
+    os.environ.setdefault("ORT_TENSORRT_MAX_WORKSPACE_SIZE",
+                          str(64 << 30))
+    print(f"[fp8] ORT TensorRT workspace "
+          f"{int(os.environ['ORT_TENSORRT_MAX_WORKSPACE_SIZE']) / 2**30:.0f} GiB",
+          flush=True)
+
     from modelopt.onnx.quantization import quantize as onnx_quantize
 
     # "trt", not "cuda:0", and this is forced rather than chosen. ModelOpt runs

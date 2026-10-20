@@ -1756,6 +1756,21 @@ def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
             f"would quantise modulation while reporting that it does not.")
 
     out.mkdir(parents=True, exist_ok=True)
+
+    # The same 8-GiB-shaped mistake, one layer down. ModelOpt builds its own
+    # onnxruntime session and never exposes the TensorRT provider's workspace,
+    # and TensorRT silently drops any tactic whose scratch exceeds it - leaving
+    # the unfused attention tactic, which wants 457 GB at this envelope. The
+    # reference plan hit exactly that and built the moment the workspace went
+    # from 8 GiB to 64; this is the only lever on the session ModelOpt owns.
+    import os
+
+    os.environ.setdefault("ORT_TENSORRT_MAX_WORKSPACE_SIZE",
+                          str(64 << 30))
+    print(f"[fp8] ORT TensorRT workspace "
+          f"{int(os.environ['ORT_TENSORRT_MAX_WORKSPACE_SIZE']) / 2**30:.0f} GiB",
+          flush=True)
+
     from modelopt.onnx.quantization import quantize as onnx_quantize
 
     eps = [e.strip() for e in calibration_eps.split(",") if e.strip()]
