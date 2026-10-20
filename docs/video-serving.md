@@ -56,9 +56,31 @@ a prompt cut to fit it would be billed for words the model never read. So:
   fail instead of rendering: `courier.fail(submission, call_id, metrics, detail,
   code=PROMPT_TOO_LONG)` calls back `failed` with `errorCode: "prompt_too_long"`,
   which the web app words and refunds the same way.
-- **The catalog entry carries each stream's profile max**, labelled by what it
-  budgets (the whole prompt, or quoted lettering), so the web app can warn before
-  submit. The engine track sets these; 512 for the prompt stream is provisional.
+- **The catalog entry carries each stream's max**, labelled by what it budgets,
+  so the web app can warn before submit. Models do not share one shape of
+  limit, so the field is a list:
+
+  ```json
+  "textBudgets": [
+    { "stream": "qwen2.5-vl", "covers": "prompt",    "maxPositions": 1000, "kind": "profile" },
+    { "stream": "byt5",       "covers": "lettering", "maxPositions": 256,  "kind": "profile" }
+  ]
+  ```
+
+  `covers` is `prompt` (the whole prompt) or `lettering` (only quoted text to
+  be rendered as glyphs). `kind` is `profile` (the engine's build-time max on a
+  dynamic axis, set to the encoder's own ceiling, since a profile below what
+  serving can send fails on the first call, not at build) or `fixed` (the
+  architecture's own length). Measured by the engine track, 2026-10-20:
+
+  | Model | Stream | Covers | Max | Kind | Valid in calibration |
+  |---|---|---|---|---|---|
+  | Wan 2.2 T2V | umT5 | prompt | 512 | fixed (unmasked cross-attention) | 15-16 for a real prompt, 1 unconditional |
+  | HunyuanVideo 1.5 T2V 720p | Qwen2.5-VL | prompt | 1000 | profile | 17-20 |
+  | HunyuanVideo 1.5 T2V 720p | ByT5 | lettering | 256 | profile | 0 without lettering |
+
+  Wan's 512 is a hard limit: its tokenizer would cut a longer prompt, so the
+  submit check refuses it the same way.
 
 Any other failure code is treated as ours: the creator reads only that the clip
 could not be made.
