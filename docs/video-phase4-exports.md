@@ -1028,6 +1028,65 @@ internal to use ONNX shape inference instead of execution. That is the same
 class of change as the type-promotion patch, and it is worth doing after there
 is a number to improve on, not before.
 
+## Both routes, measured, and the one line between them
+
+The ONNX route's calibration is blocked at the envelope and the torch route's
+export is blocked by a missing table entry. Both are now measured rather than
+assumed, and they are worth stating side by side because the second is the
+better engine.
+
+| | ONNX route | torch route |
+|---|---|---|
+| calibration runs in | onnxruntime | **PyTorch** |
+| attention there | **not fused** - 457 GB for one MatMul | fused; Phase 2 ran the whole pipeline in 77.9 GB |
+| export cost | fine | dynamo traces over FakeTensors, roughly the weights |
+| attention in FP8 | needs a 457 GB forward pass to read two integers | `export_fp8_mha` ships in ModelOpt |
+| blocker | ModelOpt re-emits `reduction` after our strip; TRT EP autotuner also OOMs | **no ONNX lowering for `tensorrt.quantize_op`** |
+
+### The device was load-bearing, and the first verdict was unqualified
+
+"dynamo cannot trace a ModelOpt-quantised model" was reported twice in this
+phase as measured. It was measured **on CPU**, and the frames show why that
+mattered:
+
+    CPU:   GuardOnDataDependentSymNode: Eq(u0, 1)
+           tensor_quant.py:619, `if min_amax < 0:`
+    CUDA:  DispatchError: No ONNX function found for
+           <OpOverload(op='tensorrt.quantize_op', overload='default')>
+
+`_tensor_quant` is the legacy Python fallback - its own comment says it
+"support[s] cpu and amax with any shape" - and it contains a Python branch on a
+tensor value. On CUDA the quantiser dispatches to a C++ extension instead and
+**traces cleanly**. What is missing there is not tracing but a lowering:
+ModelOpt ships `export_fp8`, `export_fp8_mha` and
+`scaled_dot_product_attention` in `modelopt.torch.quantization.export_onnx`, as
+symbolics for the *legacy* exporter. That is why legacy yields a correct 50/50
+Q/DQ and dynamo yields nothing at all.
+
+`torch.onnx.export`'s dynamo path accepts a `custom_translation_table`, so the
+gap is one mapping from `torch.ops.tensorrt.quantize_op.default` to an
+onnxscript function emitting QuantizeLinear/DequantizeLinear. Bounded, testable
+on the two-layer model for pennies, and outside what Phase 4 was green-lit for -
+so it is recorded here and not started.
+
+### One conclusion retracted
+
+A 458 GB allocation inside TensorRT's autotuner and a failed reference build
+arrived together, and this document briefly had them as one finding: that
+TensorRT cannot fuse our attention, and therefore no engine can be built. The
+reference build had in fact failed earlier and for a mundane reason of mine -
+
+    Input tensor encoder_hidden_states has static dimensions that don't match
+    kMIN dimensions in profile index 0. [1,512,4096] vs [1,1,4096]
+
+Wan traces its text axis static and `video_profiles` offered it a range.
+TensorRT rejects that before selecting a single tactic, so that build was never
+a test of fusion. **The fusion question is open**, and the fixed reference build
+is what answers it. The profile rule now follows the export's own
+`neutralised_inputs` decision, the test asserts the correspondence in both
+directions, and the plan builders compute profiles from the spec instead of
+trusting a file written hours earlier.
+
 ### Still to build
 
 Wan's two bf16 graphs are exported, 28.6 GB each, 6,110 nodes, 26 distinct ops,
