@@ -18,6 +18,16 @@ const archivo = Archivo({
   axes: ["wdth"],
   display: "swap",
 });
+
+/**
+ * Archivo's face alone, without the fallback next/font puts after it. That
+ * fallback is sized to Archivo at normal width, but display type runs at 125%:
+ * it was 31% narrower, so headlines wrapped on fewer lines until the font
+ * arrived and the page jumped (CLS 0.075 on /video, phone, 4G). --font-display
+ * (globals.css) follows this face with fallbacks sized to the expanded width.
+ * (next/font's adjustFontFallback: false is not honoured by this build.)
+ */
+const displayFace = archivo.style.fontFamily.split(",")[0].trim();
 const interTight = Inter_Tight({ variable: "--font-inter-tight", subsets: ["latin"], display: "swap" });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"], display: "swap" });
 
@@ -51,7 +61,11 @@ export const metadata: Metadata = {
  */
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${archivo.variable} ${interTight.variable} ${geistMono.variable} h-full antialiased`}>
+    <html
+      lang="en"
+      className={`${archivo.variable} ${interTight.variable} ${geistMono.variable} h-full antialiased`}
+      style={{ "--font-display-face": displayFace } as React.CSSProperties}
+    >
       <body className="min-h-full flex flex-col">
         <MotionRoot>{children}</MotionRoot>
         <Analytics />
