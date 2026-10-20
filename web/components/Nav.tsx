@@ -17,9 +17,10 @@ const TABS = [
   { href: "/docs/getting-started", label: "API" },
 ];
 
-/** Marketing nav for the public site. */
-export function Nav() {
+/** Marketing nav for the public site; Video joins it once clips are sold (lib/video/service.ts). */
+export function Nav({ video = false }: { video?: boolean }) {
   const pathname = usePathname();
+  const tabs = video ? [TABS[0], { href: "/video", label: "Video" }, ...TABS.slice(1)] : TABS;
 
   return (
     <header className="sticky top-0 z-50 glass">
@@ -29,7 +30,7 @@ export function Nav() {
         </Link>
 
         <nav className="ml-2 hidden items-center gap-1 sm:flex">
-          {TABS.map(({ href, label }) => {
+          {tabs.map(({ href, label }) => {
             const active = pathname.startsWith(href);
             return (
               <LinkButton
@@ -61,7 +62,7 @@ export function Nav() {
           <LinkButton href="/studio" variant="primary" size="sm">
             Start free
           </LinkButton>
-          <MobileMenu links={[...TABS, { href: "/signin", label: "Sign in" }]} />
+          <MobileMenu links={[...tabs, { href: "/signin", label: "Sign in" }]} />
         </div>
       </Container>
     </header>

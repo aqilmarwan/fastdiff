@@ -53,13 +53,21 @@ const formatFor = (start: Start | null): VideoFormatId => (start && start.height
 
 const legend = "mb-3 text-xs font-medium uppercase tracking-[0.12em] text-faint";
 
-export function VideoStudio({ handoff = null, initialPreset = null }: { handoff?: { start: Start } | null; initialPreset?: string | null }) {
+export function VideoStudio({
+  handoff = null,
+  initialPreset = null,
+  initialPrompt = "",
+}: {
+  handoff?: { start: Start } | null;
+  initialPreset?: string | null;
+  initialPrompt?: string;
+}) {
   const { wallet } = useWallet();
   const { clips, loaded, make, remove, upload, submitting, blocker, dismissBlocker } = useVideoStudio();
   const [modeId, setModeId] = useState<VideoModeId>("cinema");
   const [format, setFormat] = useState<VideoFormatId>(() => formatFor(handoff?.start ?? null));
   const [preset, setPreset] = useState<string | null>(initialPreset);
-  const [prompt, setPrompt] = useState(handoff ? MOTIONS[0] : "");
+  const [prompt, setPrompt] = useState(initialPrompt || (handoff ? MOTIONS[0] : ""));
   const [start, setStart] = useState<Start | null>(handoff?.start ?? null);
   const [crop, setCrop] = useState<Crop | null>(() => (handoff ? centredCrop(handoff.start.width, handoff.start.height, formatFor(handoff.start)) : null));
   const [picking, setPicking] = useState(false);
@@ -141,7 +149,13 @@ export function VideoStudio({ handoff = null, initialPreset = null }: { handoff?
           Five-second clips from a prompt or from any image, priced from {formatClipUsd(microsToUsd(Math.min(...VIDEO_MODES.map((each) => each.priceMicros))))} a clip.
           Clips are for signed-in creators: sign up free, and your welcome credit covers your first ones.
         </p>
-        <LinkButton href="/signin?callbackUrl=/studio%3Ftab%3Dvideo" variant="primary" size="lg" className="mt-8">
+        {/* The prompt they typed comes with them, through sign-in and back. */}
+        <LinkButton
+          href={`/signin?${new URLSearchParams({ callbackUrl: `/studio?${new URLSearchParams({ tab: "video", ...(prompt.trim() ? { prompt: prompt.trim() } : {}) })}` })}`}
+          variant="primary"
+          size="lg"
+          className="mt-8"
+        >
           Sign up to make clips
         </LinkButton>
       </div>

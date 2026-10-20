@@ -17,12 +17,12 @@
  * is a plain GET to the studio, so it works before any JavaScript arrives.
  */
 
-import { ArrowRight } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { ResolveReel, useMotionPrefs } from "@/components/media";
-import { FOCUS_RING } from "@/components/ui";
 import type { MediaItem } from "@/lib/media";
+
+import { PromptBox } from "./PromptBox";
 
 export type StageShot = { id: string; wide: MediaItem; tall: MediaItem | null };
 
@@ -34,11 +34,13 @@ type Props = {
   lede: ReactNode;
   cta: string;
   starters: ReactNode;
+  /** Whether clips are sold: the prompt box offers Image or Video. */
+  video?: boolean;
 };
 
 const TYPE_MS = 28;
 
-export function Stage({ shots, modeLabel, saving, headline, lede, cta, starters }: Props) {
+export function Stage({ shots, modeLabel, saving, headline, lede, cta, starters, video = false }: Props) {
   const prefs = useMotionPrefs();
   const [index, setIndex] = useState(0);
   const [typed, setTyped] = useState(0);
@@ -84,27 +86,13 @@ export function Stage({ shots, modeLabel, saving, headline, lede, cta, starters 
         <div className="max-w-xl">
           <h1 className="display text-5xl sm:text-7xl">{headline}</h1>
           <p className="mt-6 text-lg text-fg/85">{lede}</p>
-          <form action="/studio" method="get" className="mt-8 flex flex-col gap-3 sm:flex-row">
-            <input type="hidden" name="go" value="1" />
-            <label className="flex-1">
-              <span className="sr-only">Describe an image</span>
-              <input
-                name="prompt"
-                required
-                maxLength={2000}
-                placeholder={placeholder}
-                onFocus={() => setTouched(true)}
-                onChange={() => setTouched(true)}
-                className="h-14 w-full border border-control bg-ink/85 px-4 text-lg text-fg backdrop-blur-sm placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
-              />
-            </label>
-            <button
-              type="submit"
-              className={`inline-flex h-14 items-center justify-center gap-2 bg-primary px-6 text-base font-semibold text-on-primary hover:brightness-110 ${FOCUS_RING}`}
-            >
-              {cta} <ArrowRight size={18} aria-hidden />
-            </button>
-          </form>
+          <PromptBox
+            cta={cta}
+            video={video}
+            placeholder={placeholder}
+            onTouch={() => setTouched(true)}
+            inputClassName="h-14 w-full border border-control bg-ink/85 px-4 text-lg text-fg backdrop-blur-sm placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+          />
           <div className="mt-4 text-sm text-fg/80">{starters}</div>
         </div>
       </div>

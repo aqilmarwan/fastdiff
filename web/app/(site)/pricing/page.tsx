@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { ClipPrices } from "@/components/marketing/ClipPrices";
 import { PlanCards } from "@/components/marketing/PlanCards";
 import { allMedia } from "@/lib/media";
 import { Container } from "@/components/site/Container";
@@ -10,6 +11,7 @@ import { compareModes } from "@/lib/pricing/compare";
 import { API, FREE, UPSCALE_PRICE_MICROS, microsToUsd } from "@/lib/pricing/config";
 import { formatDay, formatPercent, formatUsd } from "@/lib/pricing/format";
 import { modeCards } from "@/lib/studio/modes";
+import { videoMarketed } from "@/lib/video/service";
 
 export const metadata: Metadata = {
   title: "Pricing",
@@ -17,6 +19,18 @@ export const metadata: Metadata = {
 };
 
 export const revalidate = 3600;
+
+/** Clips, once they are sold (docs/video-launch-prompt.md, 5.1): never "free video". */
+const CLIP_FAQ: { q: string; a: React.ReactNode }[] = [
+  {
+    q: "What does a clip cost?",
+    a: "The price of its mode, per five-second clip, on the button before you press it and on the receipt after. Clips come from the same credit as images.",
+  },
+  {
+    q: "Are clips free to try?",
+    a: "Clips are for signed-in accounts and paid from credit. The welcome credit covers your first ones, up to two a day until you top up.",
+  },
+];
 
 const FAQ: { q: string; a: React.ReactNode }[] = [
   {
@@ -45,6 +59,8 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
 const UPSCALE_PITCH = "Any image you made, at twice the size, sharpened by a super-resolution model.";
 
 export default function PricingPage() {
+  const video = videoMarketed();
+  const faq = video ? [FAQ[0], ...CLIP_FAQ, ...FAQ.slice(1)] : FAQ;
   const comparisons = compareModes();
   const cards = modeCards();
   const checked = comparisons.flatMap((c) => c.market).map((row) => row.price.verifiedOn).sort()[0];
@@ -54,7 +70,9 @@ export default function PricingPage() {
       <div className="pt-20 pb-16 sm:pt-28">
         <h1 className="display max-w-5xl text-5xl sm:text-7xl lg:text-8xl">Fractions of a cent. Every image.</h1>
         <p className="mt-8 max-w-2xl text-lg text-muted">
-          Pay as you go, or save with a plan. Every price is per 1024 × 1024 image, and every image comes with a receipt.
+          {video
+            ? "Pay as you go, or save with a plan. Images are priced per 1024 × 1024 image and clips per five-second clip, each with a receipt."
+            : "Pay as you go, or save with a plan. Every price is per 1024 × 1024 image, and every image comes with a receipt."}
         </p>
       </div>
 
@@ -164,6 +182,16 @@ export default function PricingPage() {
         ) : null}
       </section>
 
+      {/* -------------------------------------------------------- per clip */}
+      {video ? (
+        <section aria-labelledby="per-clip" className="pt-section">
+          <h2 id="per-clip" className="mb-6 text-xs font-medium uppercase tracking-[0.14em] text-faint">
+            Per clip
+          </h2>
+          <ClipPrices />
+        </section>
+      ) : null}
+
       {/* ----------------------------------------------------------- plans */}
       <section aria-labelledby="plans" className="pt-section">
         <h2 id="plans" className="display mb-3 text-5xl">
@@ -172,7 +200,7 @@ export default function PricingPage() {
         <p className="mb-8 max-w-2xl text-muted">
           A plan buys more credit than it costs, and puts you further up the queue when the GPUs are busy.
         </p>
-        <PlanCards paymentsEnabled={paymentsEnabled()} swatches={allMedia().flatMap((item) => (item.swatch ? [item.swatch] : []))} />
+        <PlanCards paymentsEnabled={paymentsEnabled()} clips={video} swatches={allMedia().flatMap((item) => (item.swatch ? [item.swatch] : []))} />
       </section>
 
       {/* ------------------------------------------------- free and the API */}
@@ -214,7 +242,7 @@ export default function PricingPage() {
           Questions
         </h2>
         <dl className="max-w-3xl divide-y divide-line border-y border-line">
-          {FAQ.map((item) => (
+          {faq.map((item) => (
             <div key={item.q} className="py-5">
               <dt className="text-lg text-fg">{item.q}</dt>
               <dd className="mt-2 text-muted">{item.a}</dd>

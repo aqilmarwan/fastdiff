@@ -34,7 +34,8 @@ const COPYRIGHT_YEAR = 2026;
  * layout means every public page ends the same way, and the landing page loses
  * a section rather than gaining one.
  */
-export function Footer() {
+export function Footer({ video = false }: { video?: boolean }) {
+  const links = video ? [LINKS[0], { href: "/video", label: "Video" }, ...LINKS.slice(1)] : LINKS;
   return (
     <footer className="mt-section border-t border-line">
       <Container className="py-16">
@@ -63,7 +64,7 @@ export function Footer() {
               -ml-3 cancels the button's padding so the first label sits on the
               same left edge as the copyright line below it. */}
           <nav aria-label="Footer" className="-ml-3 flex flex-wrap">
-            {LINKS.map(({ href, label }) => (
+            {links.map(({ href, label }) => (
               <LinkButton key={href} href={href} variant="ghost" size="sm">
                 {label}
               </LinkButton>

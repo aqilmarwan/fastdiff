@@ -31,7 +31,9 @@ export type Rendition = {
 export type PostStep =
   | { op: "upscale-2x"; priceMicros: number; tool: string }
   | { op: "camera-move"; tool: string }
-  | { op: "overlay"; tool: string };
+  | { op: "overlay"; tool: string }
+  /** Frames added between the model's own, for smoother motion on the site (RIFE; docs/video-launch-prompt.md, 12.6). */
+  | { op: "interpolate"; tool: string; fps: number };
 
 export type MediaItem = {
   id: string;
@@ -44,7 +46,11 @@ export type MediaItem = {
   height: number;
   model: "sdxl" | "flux-schnell" | "wan2.2-a14b" | "wan2.2-ti2v-5b";
   mode: ModeId | VideoModeId;
-  /** Video model clips only: the shot it was made from (video-shots.json), and how. */
+  /**
+   * Video model clips only: the shot it was made from (video-shots.json), and
+   * how. `category` is the shot's slot (stage, presets, animate, feed,
+   * compare); `frames` and `fps` are as the clip plays, after any interpolation.
+   */
   shot?: { id: string; task: "t2v" | "i2v"; preset?: string; source?: string };
   variantId: string;
   steps: number;

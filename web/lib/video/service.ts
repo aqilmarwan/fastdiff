@@ -63,6 +63,15 @@ export function videoRollout(): VideoRollout {
   return value === "all" || value === "allowlist" ? value : "off";
 }
 
+/**
+ * Whether the public site sells video: the home page, pricing, models and the
+ * nav say so only once everyone signed in can make a clip. During an allowlist
+ * /video and its docs exist for those on it, unlinked.
+ */
+export function videoMarketed(): boolean {
+  return videoRollout() === "all";
+}
+
 /** Whether this actor may make video. Visitors never may (decision 8). */
 export async function videoAllowed(actor: Actor | null): Promise<boolean> {
   if (!actor || actor.via === "anonymous") return false;

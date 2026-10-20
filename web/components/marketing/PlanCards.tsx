@@ -17,6 +17,7 @@ import {
   type QueuePriority,
 } from "@/lib/pricing/config";
 import { formatPercent } from "@/lib/pricing/format";
+import { videoModeById } from "@/lib/pricing/video";
 
 const QUEUE: Record<QueuePriority, string> = {
   standard: "Standard queue",
@@ -58,9 +59,19 @@ function PlanWall({ images, swatches }: { images: number; swatches: string[] }) 
   );
 }
 
-export function PlanCards({ paymentsEnabled, swatches = [] }: { paymentsEnabled: boolean; swatches?: string[] }) {
+export function PlanCards({
+  paymentsEnabled,
+  swatches = [],
+  clips = false,
+}: {
+  paymentsEnabled: boolean;
+  swatches?: string[];
+  /** Whether clips are sold: each plan then says what its credit makes in Cinema clips too. */
+  clips?: boolean;
+}) {
   const [annual, setAnnual] = useState(true);
   const fast = modeById(DEFAULT_MODE)!;
+  const cinema = videoModeById("cinema")!;
 
   return (
     <div>
@@ -125,6 +136,14 @@ export function PlanCards({ paymentsEnabled, swatches = [] }: { paymentsEnabled:
                     <Price usd={microsToUsd(effectivePriceMicros(plan, fast))} /> an image, against{" "}
                     <Price usd={microsToUsd(fast.priceMicros)} /> pay as you go
                   </>,
+                  ...(clips
+                    ? [
+                        <>
+                          Or {Math.floor(plan.creditMicros / cinema.priceMicros).toLocaleString("en-US")} {cinema.label} clips, from the
+                          same credit
+                        </>,
+                      ]
+                    : []),
                   <>{QUEUE[plan.queue]}</>,
                   <>
                     {plan.parallel} {plan.parallel === 1 ? "generation" : "generations"} at a time

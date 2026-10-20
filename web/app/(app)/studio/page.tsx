@@ -47,11 +47,12 @@ export default async function StudioPage({
   const showcase = allMedia().filter((item) => item.category === "studio" && item.kind === "resolve");
   return (
     <StudioShell
-      image={{ modes: modeCards(sizes), initialPrompt: prompt?.slice(0, 2000) ?? "", autoGenerate: go === "1", showcase }}
+      image={{ modes: modeCards(sizes), initialPrompt: tab === "video" ? "" : (prompt?.slice(0, 2000) ?? ""), autoGenerate: go === "1" && tab !== "video", showcase }}
       video={video}
       initialTab={tab === "video" || start ? "video" : "image"}
       initialStart={start}
       initialPreset={presetById(preset)?.id ?? null}
+      initialVideoPrompt={tab === "video" ? (prompt?.slice(0, 2000) ?? "") : ""}
     />
   );
 }

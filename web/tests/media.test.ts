@@ -10,16 +10,25 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { receiptLabel } from "@/components/media/Feed";
-import { recordedMedia } from "@/lib/media";
+import { makeThisHref, recordedMedia } from "@/lib/media";
 import type { MediaItem } from "@/lib/media/types";
 import { budgetFor } from "@/lib/media/budget";
 import { modeById } from "@/lib/pricing/config";
+import { clipSeconds, videoModeById } from "@/lib/pricing/video";
+import { composePrompt } from "@/lib/video/presets";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const prompts = JSON.parse(readFileSync(join(ROOT, "scripts/showcase/prompts.json"), "utf8")) as {
   items: { id: string; category: string; prompt: string; mode: string; seed: number }[];
 };
 const items = recordedMedia();
+const stills = items.filter((item) => item.kind !== "clip");
+const clips = items.filter((item) => item.kind === "clip");
+const shots = new Map(
+  (JSON.parse(readFileSync(join(ROOT, "scripts/media/video-shots.json"), "utf8")) as {
+    shots: { id: string; slot: string; mode: string; task: string; format: string; prompt: string; preset?: string; source?: string }[];
+  }).shots.map((shot) => [shot.id, shot]),
+);
 
 // Words that put a person in frame. A prompt that uses one must say
 // "fictional": the founder's rule, and a guard against ever prompting for a
@@ -54,7 +63,7 @@ describe("the media manifest", () => {
     expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
   });
 
-  it.each(items.map((item) => [item.id, item] as const))("%s adds up, and says how it was made", (_, item) => {
+  it.each(stills.map((item) => [item.id, item] as const))("%s adds up, and says how it was made", (_, item) => {
     const mode = modeById(item.mode);
     expect(mode, "a mode we sell").toBeDefined();
     expect(item.variantId).toBe(mode!.variantId);
@@ -82,6 +91,33 @@ describe("the media manifest", () => {
     expect(item.posters.length, "every item has its still state").toBeGreaterThan(0);
   });
 
+  // A clip is one generation by a video model, from a shot on the list (docs/video-launch-prompt.md, 12).
+  it.each(clips.map((item) => [item.id, item] as const))("%s is the shot it says, made the way customers' clips are", (_, item) => {
+    const shot = shots.get(item.shot?.id ?? "");
+    expect(shot, "a shot on the list").toBeDefined();
+    const mode = videoModeById(item.mode);
+    expect(mode, "a video mode we sell").toBeDefined();
+    expect([shot!.mode, shot!.task, shot!.format, shot!.slot]).toEqual([item.mode, item.shot!.task, item.aspect, item.category]);
+    expect(item.shot!.preset).toBe(shot!.preset);
+    expect(item.shot!.source).toBe(shot!.source);
+    expect(item.variantId).toBe(mode!.variants[item.shot!.task]);
+    expect(item.steps).toBe(mode!.steps);
+    expect(item.prompts).toEqual([composePrompt(shot!.prompt, shot!.preset)]);
+    for (const seed of item.seeds) expect(seed).toBeGreaterThan(0);
+
+    // As it plays: the mode's five seconds, at its own rate unless interpolated, which is disclosed.
+    const smoothed = item.post.find((step) => step.op === "interpolate");
+    expect(item.fps).toBe(smoothed && "fps" in smoothed ? smoothed.fps : mode!.fps);
+    expect(Math.abs((item.frames ?? 0) / item.fps! - clipSeconds(mode!))).toBeLessThan(0.1);
+
+    // One clip at the mode's price, plus any priced post step.
+    const post = item.post.reduce((sum, step) => sum + ("priceMicros" in step ? step.priceMicros : 0), 0);
+    expect(item.priceMicros).toBe(mode!.priceMicros + post);
+    expect(item.gpuSeconds).toBeGreaterThan(0);
+    expect(item.videos?.some((video) => video.codec === "h264")).toBe(true);
+    expect(item.posters.length).toBeGreaterThan(0);
+  });
+
   it.each(items.map((item) => [item.id, item] as const))("%s stays within budget", (_, item) => {
     for (const rendition of [...item.posters, ...(item.videos ?? [])]) {
       const budget = budgetFor(item, rendition);
@@ -97,6 +133,46 @@ describe("the media manifest", () => {
         expect(rendition.path, "media origin paths are content-addressed").toMatch(/^\/m\/[\w-]+\/[0-9a-f]{8}\//);
       }
     }
+  });
+});
+
+describe("a video model clip", () => {
+  const clip = {
+    kind: "clip",
+    category: "feed",
+    aspect: "16:9",
+    frames: 81,
+    fps: 16,
+    priceMicros: 90_000,
+    post: [],
+  } as unknown as MediaItem;
+  const mp4 = (width: number, height: number) => ({ path: "", format: "mp4" as const, width, height, bytes: 0 });
+
+  it("is one clip on its receipt, and says when the site smoothed it", () => {
+    expect(receiptLabel(clip)).toEqual({ usd: 0.09, note: "5 s clip" });
+    expect(receiptLabel({ ...clip, frames: 161, fps: 32, post: [{ op: "interpolate", tool: "RIFE 4.25", fps: 32 }] }).note).toBe(
+      "5 s clip, interpolated to 32 fps",
+    );
+  });
+
+  it("is held to the budget of the place it plays", () => {
+    expect(budgetFor({ ...clip, category: "stage" }, mp4(1280, 720))).toBe(2.5 * 1024 * 1024);
+    expect(budgetFor({ ...clip, category: "stage", aspect: "9:16" }, mp4(720, 1280))).toBe(1.5 * 1024 * 1024);
+    expect(budgetFor({ ...clip, category: "presets" }, mp4(480, 270))).toBe(350 * 1024);
+    expect(budgetFor({ ...clip, category: "animate" }, mp4(1280, 720))).toBe(1.2 * 1024 * 1024);
+  });
+
+  it("is made again on the Video tab, with its own words and camera move", () => {
+    const made = makeThisHref({
+      ...clip,
+      prompts: [composePrompt("waves rolling onto a black sand beach, one continuous shot", "orbit")],
+      shot: { id: "VD1", task: "t2v", preset: "orbit" },
+    });
+    expect(Object.fromEntries(new URL(made, "http://x").searchParams)).toEqual({
+      tab: "video",
+      prompt: "waves rolling onto a black sand beach, one continuous shot",
+      preset: "orbit",
+    });
   });
 });
 

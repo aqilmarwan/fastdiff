@@ -23,6 +23,14 @@ export function budgetFor(item: MediaItem, rendition: Rendition): number | null 
     const avif = rendition.width <= 640 ? 45 * KB : rendition.width <= 1080 ? 90 * KB : rendition.width <= 1920 ? 140 * KB : 300 * KB;
     return rendition.format === "avif" ? avif : Math.round(avif * WEBP_FACTOR);
   }
+  // Video model clips (docs/video-launch-prompt.md, 12.5), five seconds of real motion:
+  // the stage's wide cut 2.5 MB and its tall cut 1.5 MB, a preset preview (480 px, a
+  // 4 s loop) 350 KB, and a feed, before/after or comparison clip at 720p 1.2 MB.
+  if (item.kind === "clip") {
+    if (item.category === "stage") return item.aspect === "9:16" ? 1.5 * MB : 2.5 * MB;
+    if (item.category === "presets") return 350 * KB;
+    return 1.2 * MB;
+  }
   // A Resolve is one generation shown from pure noise, which barely compresses.
   // The stage's wide cut plays on desktops (the spec's 1440p clip, 2.5 MB), its
   // tall cut on phones (720p, 900 KB); the studio's Resolves are budgeted as the

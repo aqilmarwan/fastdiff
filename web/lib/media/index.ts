@@ -5,6 +5,8 @@
  * than showing placeholders as if they were outputs.
  */
 
+import { promptWords } from "@/lib/video/presets";
+
 import manifest from "./manifest.json";
 import { MEDIA_HOSTED, mediaUrl, onMediaHost } from "./origin";
 import type { MediaItem, Rendition } from "./types";
@@ -66,8 +68,12 @@ export function posterUrl(item: MediaItem, width: number): string {
   return mediaUrl(posterFor(item, width).path);
 }
 
-/** The studio, opened on this item's prompt, ready to make it again. */
+/** The studio, opened on this item's prompt, ready to make it again: a clip on the Video tab, with its camera move. */
 export function makeThisHref(item: MediaItem): string {
+  if (item.kind === "clip") {
+    const preset = item.shot?.preset;
+    return `/studio?${new URLSearchParams({ tab: "video", prompt: promptWords(item.prompts[0], preset), ...(preset ? { preset } : {}) })}`;
+  }
   return `/studio?${new URLSearchParams({ prompt: item.prompts[0] })}`;
 }
 
