@@ -27,6 +27,7 @@ export function StudioShell({
   initialTab = "image",
   initialStart = null,
   initialPreset = null,
+  initialVideoPrompt = "",
 }: {
   image: Omit<ComponentProps<typeof Studio>, "onAnimate">;
   /** Whether the Video tab is shown at all (the rollout, decision 8 and 25). */
@@ -35,6 +36,8 @@ export function StudioShell({
   initialStart?: Start | null;
   /** A camera move chosen on /video ("Use push in"). */
   initialPreset?: string | null;
+  /** A clip's prompt from the home page's prompt box, in place and not yet made. */
+  initialVideoPrompt?: string;
 }) {
   const [tab, setTab] = useState<Tab>(video ? initialTab : "image");
   // A start image handed over by "Animate"; a new object each time, so the same image twice still lands.
@@ -47,6 +50,7 @@ export function StudioShell({
     else url.searchParams.delete("tab");
     url.searchParams.delete("image");
     url.searchParams.delete("preset");
+    url.searchParams.delete("prompt");
     url.searchParams.delete("go");
     window.history.replaceState(window.history.state, "", url);
   }
@@ -103,7 +107,7 @@ export function StudioShell({
         />
       </div>
       <div id="studio-panel-video" role="tabpanel" aria-labelledby="studio-tab-video" hidden={tab !== "video"} className="lg:min-h-0 lg:flex-1">
-        <VideoStudio handoff={handoff} initialPreset={initialPreset} />
+        <VideoStudio handoff={handoff} initialPreset={initialPreset} initialPrompt={initialVideoPrompt} />
       </div>
     </div>
   );

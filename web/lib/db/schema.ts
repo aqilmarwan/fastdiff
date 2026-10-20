@@ -334,6 +334,25 @@ export const userSettings = pgTable("user_settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/* ----------------------------------------------------------- Operations -- */
+
+/**
+ * Alerts sent to the admins (docs/video-launch-prompt.md, V5): one row per
+ * kind per UTC day, so an hourly check that keeps finding the same trouble
+ * emails about it once.
+ */
+export const opsAlerts = pgTable(
+  "ops_alerts",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    day: text("day").notNull(),
+    detail: jsonb("detail").$type<Record<string, number | string>>().notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("ops_alerts_kind_day_idx").on(t.kind, t.day)],
+);
+
 /* ------------------------------------------------------------- Credits -- */
 
 export const ledgerKind = pgEnum("ledger_kind", ["grant", "purchase", "debit", "refund", "adjustment"]);

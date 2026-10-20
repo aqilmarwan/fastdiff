@@ -4,6 +4,7 @@ import { CodeBlock } from "@/components/docs/CodeBlock";
 import { Container } from "@/components/site/Container";
 import { LinkButton, TextLink } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
+import { videoMarketed } from "@/lib/video/service";
 
 export const metadata: Metadata = {
   title: { absolute: `Getting started · ${BRAND.name} API` },
@@ -223,6 +224,11 @@ export default function GettingStartedPage() {
         <LinkButton href="/docs" variant="primary">
           Full API reference
         </LinkButton>
+        {videoMarketed() ? (
+          <TextLink href="/docs/video" className="self-center">
+            Make clips: the video guide
+          </TextLink>
+        ) : null}
         <TextLink href="/console" className="self-center">
           Open the console
         </TextLink>

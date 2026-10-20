@@ -20,6 +20,7 @@
 
 import { log } from "@/lib/api/logger";
 import { reconcileStranded } from "@/lib/repo/generations";
+import { checkVideoAlerts } from "@/lib/video/alerts";
 import { reconcileVideos } from "@/lib/video/reconcile";
 
 /** Comfortably beyond the 120s inference timeout plus dispatch overhead. */
@@ -38,6 +39,12 @@ export async function GET(request: Request): Promise<Response> {
   if (failed > 0) log.warn("reconciled stranded generations", { failed });
   // Clips run for minutes and are settled by their own deadlines.
   const clips = await reconcileVideos();
+  // Spend and failure alerts to the admins, each once a day; a failure to send is logged, not fatal to the sweep.
+  const alerts = await checkVideoAlerts().catch((error: unknown) => {
+    log.error("video alerts failed", { error: error instanceof Error ? error.message : String(error) });
+    return [];
+  });
+  if (alerts.length) log.warn("video alerts sent", { alerts });
 
-  return Response.json({ reconciled: failed, clips });
+  return Response.json({ reconciled: failed, clips, alerts });
 }

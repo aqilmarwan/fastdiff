@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-import { Badge, Button, Field, Input, PageHeader, Panel, Select, Textarea } from "@/components/ui";
+import { Badge, Button, Field, Input, LinkButton, PageHeader, Panel, Select, Textarea } from "@/components/ui";
 import { isAdmin } from "@/lib/admin";
 import { auth } from "@/lib/auth";
 import { requireActor } from "@/lib/console/session";
@@ -26,7 +26,15 @@ export default async function ModerationPage() {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6">
-      <PageHeader title="Moderation" description="Refusals, flags for review, and reports. A takedown removes the content at once and is not refunded." />
+      <PageHeader
+        title="Moderation"
+        description="Refusals, flags for review, and reports. A takedown removes the content at once and is not refunded."
+        action={
+          <LinkButton href="/admin/spend" variant="secondary">
+            Spend
+          </LinkButton>
+        }
+      />
 
       <div className="space-y-8">
         <Panel title={`Open reports (${reports.length})`} hint="Likeness and minor reports come down automatically when recorded; resolve them here.">

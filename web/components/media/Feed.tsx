@@ -20,6 +20,7 @@ import { useState } from "react";
 import { FOCUS_RING, PriceTag } from "@/components/ui";
 import { makeThisHref, type MediaItem } from "@/lib/media";
 import { microsToUsd, modeById } from "@/lib/pricing/config";
+import { videoModeById } from "@/lib/pricing/video";
 
 import { MotionMedia } from "./MotionMedia";
 import { NoiseReveal } from "./NoiseReveal";
@@ -80,6 +81,12 @@ export function receiptLabel(item: MediaItem): { usd: number; note: string | nul
   const usd = microsToUsd(item.priceMicros);
   // A Resolve is one image shown step by step: its receipt is one image.
   if (item.kind === "still" || item.kind === "resolve") return { usd, note: null };
+  // A clip is one generation by a video model: its receipt is one clip.
+  // Interpolated for the site, it says so (12.6): the model made fewer frames than it shows.
+  if (item.kind === "clip") {
+    const smoothed = item.post.find((step) => step.op === "interpolate");
+    return { usd, note: `${Math.round((item.frames ?? 0) / (item.fps ?? 1))} s clip${smoothed ? `, interpolated to ${item.fps} fps` : ""}` };
+  }
   const made = item.renders && item.renders > (item.frames ?? 0) ? ` from ${item.renders} generations` : "";
   return { usd, note: `${item.frames} frames${made}` };
 }
@@ -102,7 +109,7 @@ export function FeedTile({ item }: { item: MediaItem }) {
         <div className="transition-transform duration-(--duration-slow) ease-editorial group-hover:scale-[1.02]">{media}</div>
         <span className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1.5">
           {receipt.note ? <span className="bg-ink/80 px-1.5 py-0.5 text-xs tabular-nums text-fg">{receipt.note}</span> : null}
-          <PriceTag usd={receipt.usd} />
+          <PriceTag usd={receipt.usd} unit={item.kind === "clip" ? "clip" : "image"} />
         </span>
         <span className="pointer-events-none absolute top-2 right-2 bg-ink/80 px-2 py-0.5 text-xs text-fg opacity-0 transition-opacity duration-(--duration-fast) group-hover:opacity-100 group-focus-visible:opacity-100">
           Make this
@@ -112,7 +119,7 @@ export function FeedTile({ item }: { item: MediaItem }) {
         {item.prompts.join(" → ")}
       </p>
       <p className="mt-0.5 text-xs text-faint">
-        {modeById(item.mode)?.label} · {item.kind === "still" ? `seed ${item.seeds[0]}` : kindLabel(item)}
+        {(modeById(item.mode) ?? videoModeById(item.mode))?.label} · {item.kind === "still" ? `seed ${item.seeds[0]}` : kindLabel(item)}
       </p>
     </Link>
   );
@@ -122,5 +129,6 @@ function kindLabel(item: MediaItem): string {
   if (item.kind === "seed-loop") return `${item.seeds.length} seeds, looped`;
   if (item.kind === "concept-morph") return `${item.prompts.length} prompts, morphed`;
   if (item.kind === "resolve") return "denoise at real speed";
+  if (item.kind === "clip") return item.shot?.task === "i2v" ? "from an image" : "from a prompt";
   return item.kind;
 }

@@ -1,25 +1,33 @@
 import type { Metadata } from "next";
-import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { DollarRiver } from "@/components/marketing/DollarRiver";
 import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
+import { PromptBox } from "@/components/marketing/PromptBox";
 import { Stage } from "@/components/marketing/Stage";
-import { Feed } from "@/components/media";
+import { Feed, MotionMedia, Poster } from "@/components/media";
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton, Price, PriceTag } from "@/components/ui";
 import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
-import { formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, allMedia, byCategory, generationMicros, mediaById, stageShots, type MediaItem } from "@/lib/media";
+import { formatClipUsd, formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
+import { CATEGORIES, allMedia, byCategory, clipsForShots, generationMicros, mediaById, stageShots, type MediaItem } from "@/lib/media";
+import { VIDEO_MODES } from "@/lib/pricing/video";
 import { modeCards } from "@/lib/studio/modes";
+import { presetById } from "@/lib/video/presets";
+import { videoMarketed } from "@/lib/video/service";
 
-export const metadata: Metadata = {
-  title: { absolute: `${BRAND.name} - the cheapest image you'll make today` },
-  description: `Make images for a fraction of a cent each, with a receipt for every one. Your first ${FREE.anonymousDailyImages} are free, no account needed.`,
-};
+export const metadata: Metadata = videoMarketed()
+  ? {
+      title: { absolute: `${BRAND.name} - images and video, priced in cents` },
+      description: `Images for a fraction of a cent and five-second clips for cents, each with a receipt. Your first ${FREE.anonymousDailyImages} images are free, no account needed.`,
+    }
+  : {
+      title: { absolute: `${BRAND.name} - the cheapest image you'll make today` },
+      description: `Make images for a fraction of a cent each, with a receipt for every one. Your first ${FREE.anonymousDailyImages} are free, no account needed.`,
+    };
 
 /** Prices and the market move on redeploy and re-verification, not per request. */
 export const revalidate = 3600;
@@ -42,10 +50,16 @@ function SectionHead({ kicker, title, children }: { kicker: string; title: strin
   );
 }
 
+/** The four moves the home page shows (docs/video-launch-prompt.md, 7.1); /video has all of them. */
+const HOME_PRESETS = ["push-in", "orbit", "crane-up", "locked"] as const;
+
 /** "Four ways to make it": the section counts the modes there are, not the ones there were. */
 const COUNT_WORDS: Record<number, string> = { 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six" };
 
 export default function HomePage() {
+  // Clips, once everyone signed in can make them (lib/video/service.ts): until then the page is as it was.
+  const video = videoMarketed();
+  const cheapestClip = Math.min(...VIDEO_MODES.map((mode) => mode.priceMicros));
   const fast = modeById(DEFAULT_MODE)!;
   const comparisons = compareModes();
   const fastComparison = comparisons.find((c) => c.mode.id === fast.id)!;
@@ -53,7 +67,10 @@ export default function HomePage() {
   const cheapestPlan = PLANS[0];
   // The living feed: every rendered item of each kind, motion first where there is any.
   const motion = allMedia().filter((item) => item.kind === "seed-loop" || item.kind === "concept-morph");
+  const clipFeed = video ? clipsForShots(["VD1", "VD2", "VD3", "VD4", "VD5", "VD6", "VD7", "VD8", "VD9"]) : [];
   const feed = [
+    // Video first among the tabs once there are clips to show (7.1).
+    { id: "video", label: "Video", items: clipFeed },
     ...CATEGORIES.map((category) => ({ id: category.id, label: category.label, items: byCategory(category.id, 24) })),
     { id: "motion", label: "Motion", items: motion },
   ].filter((tab) => tab.items.length > 0);
@@ -63,6 +80,19 @@ export default function HomePage() {
   const fastPair = allMedia().filter((item) => item.category === "compare");
   const comparePair = fastPair.length >= 2 ? ([fastPair[0], fastPair[1]] as [MediaItem, MediaItem]) : null;
   const storyStill = mediaById("photoreal-003") ?? byCategory("photoreal", 1)[0] ?? null;
+
+  // "Make it move": a still and the clip it became, and four camera moves, each its loop once rendered.
+  const animated = video
+    ? clipsForShots(["VC1", "VC3"]).flatMap((clip) => {
+        const still = clip.shot?.source ? mediaById(clip.shot.source) : undefined;
+        return still ? [{ clip, still }] : [];
+      })[0] ?? null
+    : null;
+  const presetLoops = new Map(clipsForShots(HOME_PRESETS.map((id) => `VB-${id}`)).map((item) => [item.shot?.preset, item]));
+  const headline = video ? <>Images and video, priced in cents.</> : <>The cheapest image you&apos;ll make today.</>;
+  const lede = video
+    ? `Same open models on smarter engines and cheaper GPUs. Images for a fraction of a cent, five-second clips from ${formatClipUsd(microsToUsd(cheapestClip))}, every one with a receipt.`
+    : null;
 
   const stage = stageShots();
   const stageSaving = stage.length
@@ -94,10 +124,11 @@ export default function HomePage() {
               ? `${formatPercent(stageSaving.fraction)} under the cheapest price we found elsewhere (${stageSaving.reference.price.competitor}).`
               : null
           }
-          headline={<>The cheapest image you&apos;ll make today.</>}
-          lede={`Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first ${FREE.anonymousDailyImages} are free.`}
+          headline={headline}
+          lede={lede ?? `Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first ${FREE.anonymousDailyImages} are free.`}
           cta={`Generate ${FREE.anonymousDailyImages} free`}
           starters={starters}
+          video={video}
         />
       ) : null}
       {/* -------------------------------------------------------------- hero */}
@@ -111,33 +142,22 @@ export default function HomePage() {
                   screen. */}
               <div className="grid gap-12 lg:grid-cols-[1.15fr_1fr] lg:items-center">
                 <div>
-                  <h1 className="display text-5xl sm:text-7xl">The cheapest image you&apos;ll make today.</h1>
+                  <h1 className="display text-5xl sm:text-7xl">{headline}</h1>
                   <p className="mt-8 max-w-xl text-lg text-muted">
-                    Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first{" "}
-                    {FREE.anonymousDailyImages} are free. No account needed.
+                    {lede ??
+                      `Same open models on smarter engines and cheaper GPUs. Every image comes with a receipt, and your first ${FREE.anonymousDailyImages} are free. No account needed.`}
                   </p>
 
                   {/* A plain form: works before any JavaScript arrives, and lands in
                       the studio already generating. */}
-                  <form action="/studio" method="get" className="mt-10 flex max-w-2xl flex-col gap-3 sm:flex-row">
-                    <input type="hidden" name="go" value="1" />
-                    <label className="flex-1">
-                      <span className="sr-only">Describe an image</span>
-                      <input
-                        name="prompt"
-                        required
-                        maxLength={2000}
-                        placeholder="Describe an image…"
-                        className="h-14 w-full border border-control bg-ink-2 px-4 text-lg text-fg placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
-                      />
-                    </label>
-                    <button
-                      type="submit"
-                      className={`inline-flex h-14 items-center justify-center gap-2 bg-primary px-6 text-base font-semibold text-on-primary hover:brightness-110 ${FOCUS_RING}`}
-                    >
-                      Generate {FREE.anonymousDailyImages} free <ArrowRight size={18} aria-hidden />
-                    </button>
-                  </form>
+                  <div className="max-w-2xl">
+                    <PromptBox
+                      cta={`Generate ${FREE.anonymousDailyImages} free`}
+                      video={video}
+                      placeholder="Describe an image…"
+                      inputClassName="h-14 w-full border border-control bg-ink-2 px-4 text-lg text-fg placeholder:text-faint focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+                    />
+                  </div>
                   <p className="mt-4 text-sm text-muted">{starters}</p>
                 </div>
 
@@ -205,6 +225,67 @@ export default function HomePage() {
           </section>
         ) : null}
 
+        {/* --------------------------------------------------- make it move */}
+        {video ? (
+          <section className="pt-section">
+            <SectionHead kicker="Make it move" title="Any image, one click from a clip.">
+              {`Five seconds from a prompt or from any image you make, from ${formatClipUsd(microsToUsd(cheapestClip))} a clip, with the camera moves by name.`}
+            </SectionHead>
+            <div className={`grid gap-8 ${animated ? "lg:grid-cols-2" : ""}`}>
+              {animated ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <figure>
+                    <div className="overflow-hidden bg-panel" style={{ aspectRatio: animated.still.aspect.replace(":", " / ") }}>
+                      <Poster item={animated.still} sizes="(min-width: 1024px) 25vw, 50vw" alt={animated.still.prompts[0]} className="size-full" />
+                    </div>
+                    <figcaption className="mt-2 text-xs text-faint">The still · {formatUsd(microsToUsd(animated.still.priceMicros))}</figcaption>
+                  </figure>
+                  <figure>
+                    <div className="overflow-hidden bg-panel" style={{ aspectRatio: animated.clip.aspect.replace(":", " / ") }}>
+                      <MotionMedia item={animated.clip} sizes="(min-width: 1024px) 25vw, 50vw" alt={animated.clip.prompts[0]} className="size-full" />
+                    </div>
+                    <figcaption className="mt-2 text-xs text-faint">The clip it became · {formatClipUsd(microsToUsd(animated.clip.priceMicros))}</figcaption>
+                  </figure>
+                </div>
+              ) : null}
+              <div>
+                <ul className={`grid gap-3 ${animated ? "grid-cols-2" : "grid-cols-2 lg:grid-cols-4"}`}>
+                  {HOME_PRESETS.map((id) => {
+                    const preset = presetById(id)!;
+                    const loop = presetLoops.get(id);
+                    return (
+                      <li key={id}>
+                        <Link
+                          href={`/studio?${new URLSearchParams({ tab: "video", preset: id })}`}
+                          className={`group block border border-line transition hover:border-line-strong ${FOCUS_RING}`}
+                        >
+                          {loop ? (
+                            <div className="overflow-hidden bg-panel" style={{ aspectRatio: loop.aspect.replace(":", " / ") }}>
+                              <MotionMedia item={loop} sizes="(min-width: 1024px) 25vw, 50vw" alt="" className="size-full" />
+                            </div>
+                          ) : null}
+                          <span className="block p-4">
+                            <span className="display block text-2xl">{preset.name}</span>
+                            <span className="mt-1 block text-sm text-muted group-hover:text-fg">{preset.line}</span>
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="mt-6 flex flex-wrap gap-3">
+                  <LinkButton href="/studio?tab=video" variant="primary" size="lg">
+                    Make a clip
+                  </LinkButton>
+                  <LinkButton href="/video#presets" variant="secondary" size="lg">
+                    All camera moves
+                  </LinkButton>
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
         {/* ----------------------------------------------------------- feed */}
         {feed.length > 0 ? (
           <section className="pt-section">
@@ -224,8 +305,13 @@ export default function HomePage() {
 
         {/* ---------------------------------------------------------- modes */}
         <section className="pt-section">
-          <SectionHead kicker={`${COUNT_WORDS[cards.length] ?? cards.length} ways to make it`} title="Pick the mode. See the price first.">
-            Every image shows what it costs before you make it, and what it cost after.
+          <SectionHead
+            kicker={`${COUNT_WORDS[cards.length + (video ? VIDEO_MODES.length : 0)] ?? cards.length} ways to make it`}
+            title="Pick the mode. See the price first."
+          >
+            {video
+              ? "Every image and every clip shows what it costs before you make it, and what it cost after."
+              : "Every image shows what it costs before you make it, and what it cost after."}
           </SectionHead>
           {/* Two by two on tablets, one row on desktops: no mode left alone on a line. */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -240,6 +326,23 @@ export default function HomePage() {
               </div>
             ))}
           </div>
+          {/* Video below images, one row each (7.1): two clip modes, half the width of four. */}
+          {video ? (
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              {VIDEO_MODES.map((mode) => (
+                <div key={mode.id} className="flex flex-col border border-line p-6">
+                  <div className="flex items-baseline justify-between">
+                    <h3 className="display text-3xl">{mode.label}</h3>
+                    <Price usd={microsToUsd(mode.priceMicros)} unit="clip" className="text-lg font-semibold" />
+                  </div>
+                  <p className="mt-4 text-muted">{mode.pitch}</p>
+                  <p className="mt-2 text-sm text-faint">
+                    {mode.model} · about {formatSeconds(mode.renderSeconds)} a five-second clip
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </section>
 
         {/* -------------------------------------------- how it's this cheap */}

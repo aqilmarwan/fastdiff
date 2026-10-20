@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
 
-import { FeedTile } from "@/components/media";
+import { FeedTile, MotionMedia } from "@/components/media";
 import { Container } from "@/components/site/Container";
 import { FOCUS_RING, LinkButton } from "@/components/ui";
 import { fetchSellableVariants } from "@/lib/api/sellable";
@@ -10,7 +10,10 @@ import { BRAND } from "@/lib/brand";
 import { FALLBACK_VARIANTS } from "@/lib/catalog";
 import { CATEGORIES, allMedia, type MediaItem } from "@/lib/media";
 import { ANNOUNCED, galleryModels, isBenchmarked, typicalSeconds, type GalleryModel } from "@/lib/models";
-import { MODES } from "@/lib/pricing/config";
+import { MODES, microsToUsd } from "@/lib/pricing/config";
+import { formatClipUsd } from "@/lib/pricing/format";
+import { VIDEO_MODES, clipSeconds, type VideoMode } from "@/lib/pricing/video";
+import { videoMarketed } from "@/lib/video/service";
 
 export const metadata: Metadata = {
   title: "Models",
@@ -111,6 +114,8 @@ export default async function ModelsPage() {
         );
       })}
 
+      {videoMarketed() ? VIDEO_MODES.map((mode) => <VideoModel key={mode.id} mode={mode} clips={media.filter((item) => item.kind === "clip" && item.mode === mode.id).slice(0, 4)} />) : null}
+
       <section aria-labelledby="announced" className="border-t border-line py-16">
         <h2 id="announced" className="display text-4xl">
           Coming next
@@ -177,5 +182,113 @@ function EngineTable({ engines }: { engines: GalleryModel[] }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+/**
+ * Where each video model comes from, credited: the base model's card, and the
+ * distillation a mode runs, by whoever made it (docs/video-launch-prompt.md, 5.1).
+ */
+const VIDEO_SOURCES: Record<VideoMode["id"], { base: { label: string; url: string }[]; distillation?: { label: string; url: string; licence: string; note: string } }> = {
+  quick: {
+    base: [{ label: "Wan2.2-TI2V-5B", url: "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B" }],
+  },
+  cinema: {
+    base: [
+      { label: "Wan2.2-T2V-A14B", url: "https://huggingface.co/Wan-AI/Wan2.2-T2V-A14B" },
+      { label: "Wan2.2-I2V-A14B", url: "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B" },
+    ],
+    distillation: {
+      label: "Wan2.2-Lightning",
+      url: "https://huggingface.co/lightx2v/Wan2.2-Lightning",
+      licence: "Apache-2.0",
+      note: "four steps, without classifier-free guidance",
+    },
+  },
+};
+
+/** A video model: what it is, where it comes from, what a clip is, and its engines -- with no numbers until they are measured. */
+function VideoModel({ mode, clips }: { mode: VideoMode; clips: MediaItem[] }) {
+  const sources = VIDEO_SOURCES[mode.id];
+  const link = `underline underline-offset-2 hover:text-fg ${FOCUS_RING}`;
+  return (
+    <section aria-labelledby={`family-${mode.id}`} className="border-t border-line py-16">
+      <div className="flex flex-wrap items-end justify-between gap-6">
+        <div>
+          <h2 id={`family-${mode.id}`} className="display text-4xl sm:text-5xl">
+            {mode.model}
+          </h2>
+          <p className="mt-3 text-muted">
+            {mode.licence}, commercial use allowed · runs {mode.label}, {formatClipUsd(microsToUsd(mode.priceMicros))} a clip
+          </p>
+          <p className="mt-2 text-sm text-faint">
+            From{" "}
+            {sources.base.map((base, index) => (
+              <span key={base.url}>
+                <a href={base.url} target="_blank" rel="noreferrer" className={link}>
+                  {base.label}
+                </a>
+                {index < sources.base.length - 1 ? " and " : ""}
+              </span>
+            ))}{" "}
+            by Wan-AI
+            {sources.distillation ? (
+              <>
+                , distilled by{" "}
+                <a href={sources.distillation.url} target="_blank" rel="noreferrer" className={link}>
+                  {sources.distillation.label}
+                </a>{" "}
+                ({sources.distillation.licence}) to {sources.distillation.note}
+              </>
+            ) : null}
+            .
+          </p>
+        </div>
+        <LinkButton href="/studio?tab=video" variant="secondary">
+          Make a clip <ArrowRight size={16} aria-hidden />
+        </LinkButton>
+      </div>
+
+      {clips.length ? (
+        <ul className="mt-10 grid gap-3 sm:grid-cols-2" aria-label={`Made with ${mode.model}`}>
+          {clips.map((item) => (
+            <li key={item.id} className="overflow-hidden bg-panel" style={{ aspectRatio: item.aspect.replace(":", " / ") }}>
+              <MotionMedia item={item} sizes="(min-width: 640px) 50vw, 100vw" alt={item.prompts[0]} className="size-full" />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <div className="mt-10 overflow-x-auto">
+        <table className="w-full min-w-[36rem] border-collapse text-left text-sm">
+          <caption className="mb-3 text-left text-xs uppercase tracking-[0.14em] text-faint">Engines, measured on the serving GPU</caption>
+          <thead>
+            <tr className="border-b border-line text-xs text-faint">
+              <th scope="col" className="py-2 font-medium">Engine</th>
+              <th scope="col" className="py-2 font-medium">Clip</th>
+              <th scope="col" className="py-2 text-right font-medium">Steps</th>
+              <th scope="col" className="py-2 text-right font-medium">Per clip</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...new Set(Object.values(mode.variants))].map((variant) => (
+              <tr key={variant} className="border-b border-line">
+                <th scope="row" className="py-3 font-normal">
+                  <span className="text-faint">{`${BRAND.name}/`}</span>
+                  <span className="text-fg">{variant}</span>
+                </th>
+                <td className="py-3 tabular-nums text-muted">
+                  {mode.sizes["16:9"].width} × {mode.sizes["16:9"].height}, {clipSeconds(mode).toFixed(1)} s at {mode.fps} fps
+                </td>
+                <td className="py-3 text-right tabular-nums text-fg">{mode.steps}</td>
+                <td className="py-3 text-right text-xs text-faint">
+                  {mode.provisional ? "not benchmarked yet" : `~${mode.renderSeconds} s`}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

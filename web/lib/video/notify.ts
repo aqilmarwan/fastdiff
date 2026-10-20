@@ -10,6 +10,7 @@ import { eq } from "drizzle-orm";
 
 import { BRAND } from "@/lib/brand";
 import { db } from "@/lib/db";
+import { emailConfigured, sendEmail } from "@/lib/email";
 import { userSettings, users, type Generation } from "@/lib/db/schema";
 import { videoModeById } from "@/lib/pricing/video";
 
@@ -41,9 +42,7 @@ export function clipReadyEmail(job: Pick<Generation, "id" | "mode" | "prompt">, 
 }
 
 export async function notifyClipReady(job: Pick<Generation, "id" | "ownerId" | "mode" | "prompt">): Promise<boolean> {
-  const key = process.env.AUTH_RESEND_KEY;
-  const from = process.env.AUTH_EMAIL_FROM;
-  if (!key || !from) return false;
+  if (!emailConfigured()) return false;
   const [row] = await db
     .select({ email: users.email, notify: userSettings.notifyVideoEmail })
     .from(users)
@@ -52,12 +51,5 @@ export async function notifyClipReady(job: Pick<Generation, "id" | "ownerId" | "
     .limit(1);
   if (!row?.email || !row.notify) return false;
   const origin = (process.env.AUTH_URL ?? "").replace(/\/$/, "");
-  const { subject, html, text } = clipReadyEmail(job, origin);
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: row.email, subject, html, text }),
-  });
-  if (!response.ok) throw new Error(`Resend refused the clip email: ${response.status}`);
-  return true;
+  return sendEmail({ to: row.email, ...clipReadyEmail(job, origin) });
 }
