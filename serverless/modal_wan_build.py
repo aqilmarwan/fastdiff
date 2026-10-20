@@ -2686,7 +2686,25 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
     # Copy, then rewrite the copy's protobuf. The external data is hard-linked
     # where the filesystem allows it, because 28.7 GB of weights are identical
     # between the reference and the quantised graph - only the node list differs.
+    # Cleared first, because this directory may hold another tool's debris.
+    # The earlier ModelOpt attempts wrote their intermediates here -
+    # transformer_named, transformer_named_extended, transformer_reconciled -
+    # at 106.7 GiB each, four times the 26.7 GiB of fp16 weights because
+    # ModelOpt's preprocessing converts to fp32. 293 GiB of a volume, and a
+    # `bytes_on_disk` of 343 GB for a graph that is 26.7, which is the kind of
+    # number that gets reported as a finding.
     out.mkdir(parents=True, exist_ok=True)
+    stale = [f for f in out.iterdir()
+             if f.is_file() and not f.name.startswith("transformer.onnx")]
+    for f in stale:
+        f.unlink()
+    for f in out.iterdir():
+        if f.is_file() and f.name.startswith("transformer_"):
+            f.unlink()
+    if stale:
+        print(f"[fp8] cleared {len(stale)} stale file(s) from {out.name}",
+              flush=True)
+
     for item in sorted(src_dir.iterdir()):
         if not item.is_file():
             continue

@@ -2367,11 +2367,38 @@ def insert_fp8_qdq(onnx_path, amax: dict, keep: dict, out_path=None,
     new_nodes, new_inits = [], []
     rewrites: dict = {}
 
+    # DequantizeLinear's output type follows its *scale's* type, so a float32
+    # scale emits float32 into an fp16 graph and the first bias add fails at
+    # parse with
+    #
+    #   node_linear_5: ElementWiseOperation SUM must have same input types.
+    #   But they are of types Float and Half.
+    #
+    # The scale therefore takes the graph's own float dtype, read off the
+    # weights rather than assumed - the same graph is exported in bf16 and
+    # fp16, and only one of those can be hardcoded.
+    float_types = {}
+    for init in graph.initializer:
+        if init.name in weights:
+            float_types[init.data_type] = float_types.get(init.data_type, 0) + 1
+    scale_type = (max(float_types, key=float_types.get) if float_types
+                  else onnx.TensorProto.FLOAT)
+    scale_numpy = {onnx.TensorProto.FLOAT16: np.float16,
+                   onnx.TensorProto.FLOAT: np.float32,
+                   onnx.TensorProto.DOUBLE: np.float64}.get(scale_type)
+    if scale_numpy is None:
+        raise ValueError(
+            f"{onnx_path}: weights are "
+            f"{onnx.TensorProto.DataType.Name(scale_type)}, which has no numpy "
+            f"equivalent to build a scale from - bf16 graphs cannot carry "
+            f"numpy-built scales, which is the same wall ModelOpt's ONNX path "
+            f"hits. Quantise the fp16 export instead.")
+
     def quantise(tensor_name: str, scale: float, tag: str) -> str:
         """Q then DQ on `tensor_name`, returning the dequantised name."""
         scale_name, zero_name = f"{tag}_scale", f"{tag}_zero"
         new_inits.append(numpy_helper.from_array(
-            np.array(scale, dtype=np.float32), scale_name))
+            np.array(scale, dtype=scale_numpy), scale_name))
         # E4M3 zero-point, which is what makes this an FP8 engine rather than
         # an INT8 one. A single raw byte of 0; numpy has no float8 to build it
         # from, which is the same reason the torch route needed a rewrite pass.
@@ -2468,6 +2495,7 @@ def insert_fp8_qdq(onnx_path, amax: dict, keep: dict, out_path=None,
         "skipped": skipped[:20],
         "skipped_count": len(skipped),
         "quantize_linear_added": len(added) * 2,
+        "scale_dtype": onnx.TensorProto.DataType.Name(scale_type),
         "modules": sorted(set(added))[:12],
     }
     log.info("inserted FP8 Q/DQ on %d GEMMs, keep-list held %d, skipped %d",

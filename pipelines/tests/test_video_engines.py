@@ -1190,10 +1190,14 @@ def test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list():
     import onnx
     from onnx import TensorProto, helper, numpy_helper
 
+    # fp16 weights, as the real graph has, so the scale dtype is under test
+    # too: DequantizeLinear's output type follows its scale's, and an fp32
+    # scale in an fp16 graph fails at TensorRT parse with "SUM must have same
+    # input types. But they are of types Float and Half."
     inits = [
-        numpy_helper.from_array(np.ones((4, 4), np.float32),
+        numpy_helper.from_array(np.ones((4, 4), np.float16),
                                 "m.blocks.0.attn1.to_q.weight"),
-        numpy_helper.from_array(np.ones((4, 4), np.float32),
+        numpy_helper.from_array(np.ones((4, 4), np.float16),
                                 "m.proj_out.weight"),
     ]
     nodes = [
@@ -1214,8 +1218,8 @@ def test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list():
     ]
     graph = helper.make_graph(
         nodes, "g",
-        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 4])],
-        [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 4])],
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT16, [1, 4])],
+        [helper.make_tensor_value_info("out", TensorProto.FLOAT16, [1, 4])],
         initializer=inits)
     amax = {"amax": {
         "blocks.0.attn1.to_q": {"weight": 4.0, "input": 8.0},
@@ -1243,11 +1247,16 @@ def test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list():
     # TensorRT folds the pair back through it into the weight at build time.
     assert ops["Transpose"] == 1, ops
 
+    assert report["scale_dtype"] == "FLOAT16", report["scale_dtype"]
+    scale_types = {onnx.TensorProto.DataType.Name(i.data_type)
+                   for i in after.initializer if i.name.endswith("_scale")}
+    assert scale_types == {"FLOAT16"}, scale_types
     scales = {i.name: float(numpy_helper.to_array(i))
               for i in after.initializer if i.name.endswith("_scale")}
     assert len(scales) == 2, scales
-    assert abs(min(scales.values()) - 4.0 / 448) < 1e-9, scales
-    assert abs(max(scales.values()) - 8.0 / 448) < 1e-9, scales
+    # fp16 cannot hold 4/448 exactly, so the tolerance is the format's.
+    assert abs(min(scales.values()) - 4.0 / 448) < 1e-5, scales
+    assert abs(max(scales.values()) - 8.0 / 448) < 1e-5, scales
 
     zero_points = {onnx.TensorProto.DataType.Name(i.data_type)
                    for i in after.initializer if i.name.endswith("_zero")}
