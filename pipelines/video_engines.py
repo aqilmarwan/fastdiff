@@ -809,13 +809,27 @@ def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
                 return name[: -len(suffix)]
         return name
 
-    # Two dimensions or more is the graph's version of "quantisable": that is a
-    # weight matrix or a convolution kernel, and it is what FP8 shrinks. Biases
-    # and norm scales are 1-D and ride along in high precision either way, which
-    # is the same split quantised_param_share makes on the torch side.
+    # "Quantisable", on the graph, needs both halves of the definition and the
+    # second one is not optional. Two dimensions or more rules out biases and
+    # norm scales, which ride along in high precision either way. But it does not
+    # rule out things that are shaped like a weight and are not one: Wan carries
+    # its per-block modulation as a 3-D `scale_shift_table` parameter that feeds
+    # an Add, and a rope frequency table is a 2-D buffer that feeds nothing like
+    # a GEMM. Both are initializers. Neither is something FP8 shrinks.
+    #
+    # So the test is what *consumes* it. An initializer that a MatMul, Gemm or
+    # Conv reads is a weight; one that an Add or a Mul reads is a constant. That
+    # is also what makes this share comparable to the torch-side one, which
+    # counts Linear and Conv weights and nothing else - and the FP8 builds refuse
+    # to run when the two disagree, so a looser definition here would show up as
+    # a blocked build rather than as a wrong number.
+    gemm_ops = {"MatMul", "Gemm", "Conv", "ConvTranspose", "ConvInteger",
+                "MatMulInteger", "QLinearMatMul", "QLinearConv", "Einsum"}
+    consumed_by_gemm = {i for node in graph.node if node.op_type in gemm_ops
+                        for i in node.input}
     weights: dict[str, int] = {}
     for init in graph.initializer:
-        if len(init.dims) < 2:
+        if len(init.dims) < 2 or init.name not in consumed_by_gemm:
             continue
         count = 1
         for d in init.dims:
@@ -835,8 +849,10 @@ def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
             quantised_params += count
     total = kept_params + quantised_params
     if total == 0:
-        raise ValueError(f"{onnx_path}: no 2-D initializers - is this a graph "
-                         f"with its weights still attached?")
+        raise ValueError(
+            f"{onnx_path}: no initializer of 2 dimensions or more is consumed "
+            f"by a MatMul, Gemm or Conv - is this a graph with its weights "
+            f"still attached?")
 
     # Which nodes consume a kept weight. A node can consume more than one, and a
     # weight can feed more than one node, so this is neither a bijection nor

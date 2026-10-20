@@ -1087,7 +1087,10 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
         raise RuntimeError(
             f"the keep-list did not survive the move to the graph: it holds "
             f"{torch_kept_share:.2%} of quantisable weight on the model and "
-            f"{graph_report['kept_weight_share']:.2%} on the graph.")
+            f"{graph_report['kept_weight_share']:.2%} on the graph. "
+            f"Denominators were {torch_quantisable:,} params on the model and "
+            f"{graph_report['total_weight_params']:,} on the graph, across "
+            f"{graph_report['weight_initializers']} weight initializers.")
 
     out.mkdir(parents=True, exist_ok=True)
     from modelopt.onnx.quantization import quantize as onnx_quantize

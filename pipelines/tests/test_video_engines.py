@@ -674,6 +674,50 @@ def test_calibration_arrays_pick_the_widest_trajectory_not_the_first():
           f"timesteps over the one spanning 0")
 
 
+def test_graph_keep_list_counts_only_what_a_gemm_consumes():
+    """Weight-shaped is not the same as weight, and Wan is the reason.
+
+    Wan carries its per-block modulation as a 3-D `scale_shift_table` parameter
+    that feeds an Add, and a rope frequency table is a 2-D buffer that feeds
+    nothing like a GEMM. Both are initializers with two dimensions or more, and
+    neither is anything FP8 shrinks. Counting them would inflate the
+    denominator and so understate the keep-list's share - which matters because
+    both FP8 builds refuse to run when the graph share and the meta-model share
+    disagree, and the meta-model counts Linear and Conv weights only.
+    """
+    import onnx
+    from onnx import TensorProto, helper
+
+    def tensor(name, dims):
+        count = 1
+        for d in dims:
+            count *= d
+        return helper.make_tensor(name, TensorProto.FLOAT, dims, [0.0] * count)
+
+    inits = [tensor("m.proj_out.weight", [10, 10]),              # 100, a weight
+             tensor("m.blocks.0.scale_shift_table", [1, 6, 10]), # 60,  an Add
+             tensor("m.rope.freqs", [20, 4])]                    # 80,  unused
+    nodes = [helper.make_node("MatMul", ["x", "m.proj_out.weight"], ["p"],
+                              name="/m/proj_out/MatMul"),
+             helper.make_node("Add", ["p", "m.blocks.0.scale_shift_table"],
+                              ["out"], name="/m/blocks/0/Add")]
+    graph = helper.make_graph(
+        nodes, "wanish",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 10])],
+        [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 10])],
+        initializer=inits)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "w.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+        report = graph_keep_list(path, {"exact": ("proj_out",), "contains": ()})
+
+    assert report["weight_initializers"] == 1, report["weight_initializers"]
+    assert report["total_weight_params"] == 100, report
+    assert report["kept_weight_params"] == 100, report
+    assert report["quantised_weight_params"] == 0, report
+    print("[ok] a modulation table and a rope buffer are not weights")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -694,6 +738,7 @@ if __name__ == "__main__":
     test_type_promotion_picks_the_op_not_whatever_dispatched_first()
     test_graph_keep_list_prices_the_keep_list_on_the_graph()
     test_graph_keep_list_refuses_what_it_cannot_exclude()
+    test_graph_keep_list_counts_only_what_a_gemm_consumes()
     test_fp8_graph_inspection_is_the_acceptance_gate()
     test_calibration_arrays_pick_the_widest_trajectory_not_the_first()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
