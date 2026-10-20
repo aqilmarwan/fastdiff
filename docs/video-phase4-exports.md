@@ -565,10 +565,168 @@ Two things to check before the full build, neither of them guessed:
   it the way it scores a module-name list, so the parameter-share guard needs an
   equivalent on the graph side or Phase 4's acceptance gate loses its signal.
 
+### Both open questions, answered
+
+**The head-size condition reads better than expected and worse than it looks.**
+The full text, from `quantize`'s own source:
+
+> (3) else when `quantize_mode == "fp8"`, if `head_size > 256` or
+> `head_size <= 8` **or mha doesn't meet fp8 fMHA v2 pattern**, don't add Q/DQ
+> layers to MatMuls in MHA pattern.
+
+Both models run 128-dim heads, so the clause that was predicted is clear. The
+clause that was not predicted is the third one, and it is about graph *shape*
+rather than about the model - whether the exported attention still looks like
+the pattern TensorRT fuses. A bespoke graph that assembles its own conditioning
+and carries no mask is exactly the kind that might not.
+
+**That one ratio decides most of section 8's answer.** Phase 2 priced attention
+at 90% of Hunyuan's FLOPs and 72% of Wan's. FP8 shrinks weights, and if the
+attention MatMuls are excluded then FP8 is acting on a tenth of Hunyuan's
+arithmetic - in which case the honest answer to "does FP8 pay on video" is close
+to no, whatever the plan-size ratio comes out at.
+
+So it is measured rather than predicted, off the graph, by topology rather than
+by any naming convention: **a projection MatMul consumes a weight; an attention
+MatMul multiplies two activations.** On the bf16 Hunyuan export:
+
+| | |
+|---|---|
+| nodes | 9,071 |
+| MatMul | 774 |
+| **of which multiply two activations** | **112** |
+
+which is 54 double-stream blocks at two each, plus the token refiner. That is
+now part of `inspect_onnx`, and `inspect_fp8_graph` reports how many of those
+112 ended up behind a `DequantizeLinear` in the built FP8 graph.
+
+A direct probe of ModelOpt's own `find_nodes_from_mha_to_exclude` was written
+and then deleted rather than left half-working. It needs a calibration data
+reader it cannot be handed yet, and it cannot run against a bf16 graph at all,
+so it could never have answered before the fp16 export exists - and once that
+exists, the real build answers the question on the real artifact. A function
+whose name promises an answer it cannot reach is worse than no function.
+
+**The keep-list travels, and it is checked twice.** `graph_keep_list` resolves a
+module-name keep-list against an ONNX file, and the translation turns out to be
+exact rather than approximate, because the exporter keeps the parameter names:
+the Hunyuan graph's largest initializer is
+
+    m.transformer_blocks.9.norm1.linear.weight     [12288, 2048]
+
+which is the torch module name with the export wrapper's `m.` in front and
+`.weight` behind. Strip both and the same `matches_keep_list` that drives the
+torch path applies unchanged - one keep-list, two representations, no second
+definition to drift.
+
+Three details that each cost something to learn:
+
+- `nodes_to_exclude` **supports regular expressions**, so node names are escaped
+  and anchored. An unescaped block name would claim nodes nobody chose, because
+  `.` matches any character.
+- `use_external_data_format` must be `True`. A protobuf cannot exceed 2 GB and
+  the graph is 16.59 GB, so without it the write fails at the very end.
+- The first probe truncated `quantize`'s signature at 600 characters, which cut
+  off exactly at `nodes_to_exclude`. A probe that reads a signature should not
+  be the thing that hides it.
+
+### The three gates, and the one that can fail for a good reason
+
+| gate | catches |
+|---|---|
+| graph vs meta-model share | a keep-list that did not survive the move |
+| zero-point dtype | an INT8 engine nothing reports as INT8 |
+| kept nodes vs `DequantizeLinear` | a regex that matched nothing |
+
+The first is the new one and the one worth stating. Both FP8 builds price the
+same keep-list twice - once on the graph and once on a meta-device model, by the
+code Phase 0 used - and refuse to build if the two disagree by more than a
+point. The denominators differ on purpose: the torch share is over all
+parameters and the graph share is over quantisable weights only, because a 1-D
+initializer is not something FP8 shrinks, so the comparable pair is
+kept-over-quantisable. If they disagreed, the build would be quantising
+modulation while reporting that it is not, which is precisely the failure the
+keep-list exists to prevent and precisely the one nothing else would mention.
+
+### Wan's dynamo export: a torch bug, in one diffusers line
+
+Wan's two bf16 graphs were blocked in FX decomposition:
+
+    AssertionError: Expected same OpOverload packet,
+                    got prim.device != aten.add
+    ConversionError: Failed to decompose the FX graph for ONNX
+                     compatibility. This is step 2/3
+
+That had been read as the price of asking for dynamo when Wan did not need it,
+and the static-text/legacy pairing was adopted instead. The cost probe then
+removed that option: the legacy exporter needs 342 GB at 19% of this envelope
+against Modal's 344 GB ceiling, and since FP8 moved to the ONNX route this file
+is the *input* to the FP8 build rather than merely a reference. So the error had
+to be fixed rather than avoided.
+
+Diagnosed with three arms on a two-layer model, on CPU, in about a minute:
+
+| arm | | |
+|---|---|---|
+| `uniform` | bf16 throughout | **exported** |
+| `mixed` | diffusers' own `_keep_in_fp32_modules` applied | **FAILED** |
+| `mixed_patched` | the same, with the patch | **exported** |
+
+The failing node is diffusers' own, at `transformer_wan.py:714`:
+
+```python
+shift, scale = (self.scale_shift_table.to(temb.device)
+                + temb.unsqueeze(1)).chunk(2, dim=1)
+```
+
+and the trace the diagnosis printed says the rest:
+
+    traced_ops = ['prim.device.default', 'aten.add.Tensor', 'prim.device.default']
+
+`find_compatible_op_overload` re-dispatches the op under a `TorchDispatchMode` to
+discover which overload the promoted arguments select, and then takes
+`traced_ops[0]`. Reading `.device` off a FakeTensor dispatches `prim.device`, so
+`traced_ops[0]` is a metadata query rather than the operation, and the assertion
+fires on the wrong element.
+
+Why only Wan, and only as diffusers actually loads it: the pass runs on
+mixed-dtype nodes, and `_keep_in_fp32_modules` keeps `rope`, `time_embedder`,
+`scale_shift_table` and the norms in fp32 under a bf16 model. A bf16 Wan really
+does add fp32 to bf16. The uniformly-bf16 copy of the same model exports clean,
+which is how the trigger was identified rather than assumed.
+
+The fix is the function's own stated intent - the first traced op whose overload
+*packet* is the one being resolved - with torch's original left to raise when
+there is none, so an unresolvable promotion still fails and still fails in
+torch's words. Narrow enough to upstream.
+
+**Not the alternative.** Casting the model to a single dtype would also silence
+the pass, by changing the numbers the engine exists to reproduce. diffusers keeps
+those modules in fp32 on purpose. Silence is the wrong kind of fix for an
+assertion that is right to exist.
+
+### The reference dtype moves, and that is a real consequence
+
+`modelopt.onnx.quantization` is numpy-based and numpy has no bfloat16, so a bf16
+graph fails with "Could not convert: BFLOAT16 to a corresponding NumPy type" and
+ModelOpt's `high_precision_dtype` defaults to fp16 for everything it leaves
+alone. **An FP8 engine on this route has an fp16 reference whether anyone chose
+one or not**, while every Phase 2 and Phase 3 number is bf16. Comparing them
+would be a cross-dtype comparison dressed up as a quantisation result, so the
+reference has to be re-measured in fp16 before any FP8 number means anything.
+
+`export_hunyuan_bf16` and `export_wan_bf16` are therefore `export_*_reference`
+with a `precision` argument. The old names would have had to lie.
+
 ### Still to build
 
-Wan's two bf16 plans - which now go through dynamo, since nothing about the bf16
-path needs the legacy exporter - and then the three FP8 builds through the ONNX
-route. GPU spend in Phase 4 so far is a handful of short H200 runs for the
-equivalence work and the dtype isolation, well inside the estimate; every spec
-check, both cost probes and the bf16 export itself run on CPU.
+Wan's two bf16 graphs are past FX decomposition at the full envelope and
+serialising. Then: the fp16 references, the calibration captures, and the three
+FP8 builds. GPU spend in Phase 4 so far is a handful of short H200 runs for the
+equivalence work and the dtype isolation, plus two L4 minutes for the FP8 route
+proof - well inside the estimate. Every spec check, both cost probes, the dynamo
+diagnosis and both bf16 exports run on CPU.
+
+The fp16 re-baseline is the one item that was not in the estimate, because the
+estimate assumed bf16 throughout. It is not optional and it is not cheap: it is
+a full reference clip per model on an H200.
