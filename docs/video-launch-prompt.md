@@ -833,6 +833,14 @@ Cinema, for **T2V and I2V**, at **1280 x 720 and 720 x 1280** (Quick: 1280 x 704
    model do less work makes the clip calmer until measured otherwise. **Every gate
    comparison uses at least four paired seeds per arm**: single pairs have been wrong in
    both directions (a 14.6% drop that was noise, a 42-52% drop that was really 31.9%).
+   **Precision.** The reference is the released model in bf16, and every engine is
+   gated against those same reference clips, whatever it runs in. An FP8 engine built
+   through the ONNX route has an fp16 base, not bf16 (ModelOpt's ONNX path is
+   numpy-based and numpy has no bfloat16; engine track, 2026-10-20). So: gate it
+   against the bf16 reference, never against its own fp16 export; measure the fp16
+   base against the bf16 reference too, so the cost of the precision change is not
+   charged to quantisation, or hidden by it; and treat no Phase 2/3 number as
+   evidence about an FP8 engine, since those runs were bf16.
 5. Licence records: Wan 2.2 Apache-2.0; Lightning Apache-2.0; any other distilled
    checkpoint's licence verified and recorded.
 
