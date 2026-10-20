@@ -1158,6 +1158,95 @@ def fold_split_to_sequence(onnx_path, out_path=None) -> dict:
     return report
 
 
+def canonicalise_for_tensorrt(onnx_path, out_path=None) -> dict:
+    """Make an unoptimised export parseable by TensorRT, keeping every name.
+
+    The whole bill for `optimize=False`, paid in one place.
+
+    That flag is not a preference: the exporter's optimiser renames every tensor
+    its rewriter touches, `proj_out` included, and the keep-list cannot protect
+    a layer it cannot name. But the same `optimize()` call also does **constant
+    folding**, and TensorRT depends on that - it requires a ReduceMean's axes to
+    be an initializer, and an unoptimised export feeds them from
+    `Reshape(initializer, initializer)`, whose result is a computed tensor. Two
+    behaviours behind one flag, one wanted and one not.
+
+    They turn out to be separable. `onnxscript.optimizer.fold_constants` is the
+    folding half on its own, and folding creates new names only for the
+    constants it folds - weights are not rewritten, so they keep their names.
+    That is checked here rather than assumed: the share of weight carrying a
+    parameter name is measured before and after, and a drop is reported.
+
+    Three steps, each idempotent:
+
+      1. `fold_split_to_sequence`, ours, because folding does not rewrite
+         `torch.chunk`'s SplitToSequence/SequenceAt pair into a Split - that is
+         a rewriter rule, and the rewriter is the part we are avoiding.
+      2. `fold_constants`, onnxscript's, for the evaluation. Preferred over a
+         hand-written folder for a "safe subset" of shape operators, because
+         that would mean evaluating operators on our own judgement of which are
+         safe.
+      3. `inline_constant_nodes`, ours, as a final sweep for Constant nodes left
+         standing - a strict subset of what onnxscript's
+         LiftConstantsToInitializersPass does, kept because it is tested here
+         and runs when onnxscript is not importable.
+    """
+    import onnx
+
+    onnx_path = Path(onnx_path)
+    before = weight_name_origins(onnx_path)
+    sequences = fold_split_to_sequence(onnx_path, out_path)
+    target = Path(out_path) if out_path else onnx_path
+
+    folded: dict = {"available": False}
+    try:
+        from onnxscript import optimizer as onnxscript_optimizer
+
+        model = onnx.load(str(target), load_external_data=False)
+        result = onnxscript_optimizer.fold_constants(model)
+        onnx.save(model, str(target))
+        folded = {"available": True,
+                  "symbolic_value_count": getattr(
+                      result, "symbolic_value_count", None),
+                  "folded_count": getattr(result, "folded_count", None),
+                  "detail": str(result)[:200]}
+    except Exception as exc:                            # noqa: BLE001 - reported
+        folded = {"available": False,
+                  "error": f"{type(exc).__name__}: {exc}"[:300]}
+
+    constants = inline_constant_nodes(target)
+    after = weight_name_origins(target)
+    report = {
+        "onnx": str(target),
+        "sequences_folded": sequences["folded"],
+        "sequence_ops_left": sequences["remaining_sequence_ops"],
+        "constant_folding": folded,
+        "constants_inlined": constants["inlined"],
+        "constants_left": constants["constants_left"],
+        "named_weight_share_before": before["named_weight_share"],
+        "named_weight_share_after": after["named_weight_share"],
+        "weight_initializers_before": before["weight_initializers"],
+        "weight_initializers_after": after["weight_initializers"],
+        "skipped": sequences["skipped"] + constants["skipped"],
+    }
+    # The guarantee this whole approach exists for. If folding renamed weights
+    # after all, then `optimize=False` bought nothing and the keep-list is back
+    # to being unable to name proj_out - which is a finding, not a warning.
+    lost = (before["named_weight_share"] - after["named_weight_share"])
+    report["named_weight_share_lost"] = lost
+    report["names_preserved"] = lost <= 1e-9
+    log.info("canonicalised %s: %d sequence groups, %d constants inlined, "
+             "named weight share %.3f%% -> %.3f%%",
+             target.parent.name, sequences["folded"], constants["inlined"],
+             100 * before["named_weight_share"],
+             100 * after["named_weight_share"])
+    if not report["names_preserved"]:
+        log.error("%s: canonicalising cost %.3f%% of nameable weight - the "
+                  "keep-list can no longer reach what it protects",
+                  target.parent.name, 100 * lost)
+    return report
+
+
 def weight_name_origins(onnx_path, prefix: str = "m.") -> dict:
     """How much of a graph's weight still carries its parameter name.
 
@@ -1587,17 +1676,11 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     # are precisely the two things it did that TensorRT depends on: folding
     # torch.chunk's sequence pair into a Split, and making constants
     # initializers. Without them a graph is exportable and unbuildable.
-    if optimize is False:
-        sequences = fold_split_to_sequence(path)
-        constants = inline_constant_nodes(path)
-    else:
-        sequences = {"folded": 0, "skipped": []}
-        constants = {"inlined": 0, "skipped": []}
+    canonical = (canonicalise_for_tensorrt(path) if optimize is False
+                 else {"sequences_folded": 0, "constants_inlined": 0,
+                       "skipped": [], "names_preserved": True})
     return {"onnx": str(path), "dims": str(dims_path), "shape": shape,
-            "sequences_folded": sequences.get("folded", 0),
-            "sequences_skipped": sequences.get("skipped", []),
-            "constants_inlined": constants.get("inlined", 0),
-            "constants_skipped": constants.get("skipped", []),
+            "canonical": canonical,
             "masks_neutralised": masks, "blocks_trimmed": trimmed,
             "graph": "bespoke" if bespoke else "wrapped",
             "joint_text_keep": keep, "norms_patched": norms,

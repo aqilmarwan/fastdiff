@@ -2647,7 +2647,7 @@ def repair_graph_sequences(onnx_dir: str = "") -> dict:
     import sys
 
     sys.path.insert(0, "/root/pipelines")
-    from video_engines import fold_split_to_sequence, inline_constant_nodes
+    from video_engines import canonicalise_for_tensorrt
 
     root = pathlib.Path("/onnx")
     targets = ([pathlib.Path(onnx_dir)] if onnx_dir
@@ -2658,28 +2658,27 @@ def repair_graph_sequences(onnx_dir: str = "") -> dict:
 
     out: dict = {"repaired": {}}
     for directory in targets:
-        path = directory / "transformer.onnx"
-        report = fold_split_to_sequence(path)
-        constants = inline_constant_nodes(path)
-        report["constants_inlined"] = constants["inlined"]
-        report["constants_left"] = constants["constants_left"]
-        report["skipped"] = report["skipped"] + constants["skipped"]
+        report = canonicalise_for_tensorrt(directory / "transformer.onnx")
         out["repaired"][directory.name] = {
             k: v for k, v in report.items() if k != "onnx"}
-        print(f"[fix] {directory.name}: folded {report['folded']}, removed "
-              f"{report['sequence_at_removed']} SequenceAt, inlined "
-              f"{constants['inlined']} Constant, "
-              f"{len(report['skipped'])} skipped, "
-              f"{report['remaining_sequence_ops'] or 'no sequence ops left'}",
+        print(f"[fix] {directory.name}: {report['sequences_folded']} sequence "
+              f"groups, {report['constants_inlined']} constants inlined, "
+              f"{report['constants_left']} left, named weight share "
+              f"{100 * report['named_weight_share_before']:.1f}% -> "
+              f"{100 * report['named_weight_share_after']:.1f}%"
+              + ("" if report["names_preserved"] else "  NAMES LOST"),
               flush=True)
+        folding = report["constant_folding"]
+        print(f"[fix]   folding: {folding.get('detail') or folding}", flush=True)
     onnx_cache.commit()
     bad = {name: row for name, row in out["repaired"].items()
-           if row["remaining_sequence_ops"] or row["skipped"]}
+           if row["sequence_ops_left"] or row["skipped"]
+           or not row["names_preserved"]}
     out["blocking"] = bad
     print(f"\n[fix] {json.dumps(out, indent=2)}", flush=True)
-    print("\n[fix] " + ("every graph is free of sequence ops"
-                        if not bad else
-                        f"still unbuildable: {sorted(bad)}"), flush=True)
+    print("\n[fix] " + ("every graph is canonical and every weight still "
+                        "carries its name" if not bad else
+                        f"still a problem: {sorted(bad)}"), flush=True)
     return out
 
 
@@ -2770,4 +2769,68 @@ def check_trt_parse(onnx_dir: str = "") -> dict:
     print(f"\n[trt] {json.dumps(out, indent=2)}", flush=True)
     print("\n[trt] " + ("every graph parses" if not refused
                         else f"TensorRT refuses: {refused}"), flush=True)
+    return out
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=32_000, timeout=1800)
+def explain_node(onnx_dir: str, node_name: str = "", op_type: str = "",
+                 depth: int = 3) -> dict:
+    """What feeds a node, back `depth` hops. CPU, protobuf only.
+
+    For reading a TensorRT refusal rather than guessing at it. TensorRT names
+    the node and the requirement - "node_mean ... Axis input must be an
+    initializer!" - and says nothing about what *is* feeding that input, which
+    is the only thing that decides the fix. Inlining Constant nodes was the
+    obvious answer and did not clear it, so the producer is something else and
+    one more guess would cost another container.
+    """
+    import json
+    import pathlib
+
+    import onnx
+
+    directory = pathlib.Path(onnx_dir)
+    graph = onnx.load(str(directory / "transformer.onnx"),
+                      load_external_data=False).graph
+    producers = {out: node for node in graph.node for out in node.output}
+    initializers = {init.name: list(init.dims) for init in graph.initializer}
+    inputs = {value.name for value in graph.input}
+
+    targets = [n for n in graph.node
+               if (node_name and n.name == node_name)
+               or (op_type and n.op_type == op_type and not node_name)]
+    if not targets:
+        raise RuntimeError(
+            f"no node named {node_name!r} or of type {op_type!r}; the graph has "
+            f"{len(graph.node)} nodes")
+
+    def describe(name: str, level: int) -> dict:
+        if name in initializers:
+            return {"name": name, "kind": "initializer",
+                    "dims": initializers[name]}
+        if name in inputs:
+            return {"name": name, "kind": "graph input"}
+        node = producers.get(name)
+        if node is None:
+            return {"name": name, "kind": "unproduced"}
+        entry = {"name": name, "kind": f"{node.op_type} node",
+                 "node": node.name,
+                 "attributes": [a.name for a in node.attribute]}
+        if level < depth:
+            entry["from"] = [describe(i, level + 1) for i in node.input]
+        return entry
+
+    out: dict = {"dir": str(directory), "nodes": []}
+    for node in targets[:4]:
+        row = {"name": node.name, "op_type": node.op_type,
+               "attributes": [a.name for a in node.attribute],
+               "inputs": [describe(i, 0) for i in node.input]}
+        out["nodes"].append(row)
+        print(f"\n[node] {node.name} ({node.op_type}), attributes "
+              f"{row['attributes']}", flush=True)
+        for position, entry in enumerate(row["inputs"]):
+            print(f"[node]   input {position}: {json.dumps(entry)[:400]}",
+                  flush=True)
+    print(f"\n[node] {json.dumps(out, indent=2)[:4000]}", flush=True)
     return out

@@ -2179,3 +2179,76 @@ def build_wan_plan(precision: str = "fp16",
                   flush=True)
     print(f"\n[plan] {json.dumps(result, indent=2, default=str)}", flush=True)
     return result
+
+
+@app.function(image=export_image, timeout=1800, memory=16_000)
+def inspect_onnxscript_passes() -> dict:
+    """Can the exporter's optimiser be run in halves? CPU, seconds.
+
+    This decides the whole `optimize=False` strategy rather than one more
+    assertion. The exporter's `optimize=True` does two separable things:
+
+      * **constant folding**, which TensorRT depends on - it needs a
+        ReduceMean's axes to be an initializer, and an unoptimised export feeds
+        them from `Reshape(initializer, initializer)`, whose *result* is a
+        computed tensor;
+      * **rewriting and fusion**, which renames every tensor it touches -
+        including `proj_out`, and that is what costs the keep-list the ability
+        to name what it protects.
+
+    Only the second is unwanted. Folding a constant creates a new name for the
+    folded constant and leaves weights alone, so if the folding pass can be run
+    on its own, both requirements are satisfied at once and the hand-written
+    canonicalisations stop accumulating.
+
+    Reports what the installed onnxscript actually exposes. The alternative is
+    writing a constant folder for a "safe subset" of shape operators, which
+    means evaluating operators rather than moving them - a different class of
+    change, and one worth avoiding if a maintained implementation is one import
+    away.
+    """
+    import inspect
+    import json
+
+    out: dict = {}
+    try:
+        import onnxscript
+
+        out["onnxscript_version"] = getattr(onnxscript, "__version__", "n/a")
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["onnxscript"] = f"{type(exc).__name__}: {exc}"[:200]
+        print(f"\n[pass] {json.dumps(out, indent=2)}", flush=True)
+        return out
+
+    for name in ("onnxscript.optimizer", "onnxscript.rewriter",
+                 "onnxscript.ir.passes.common"):
+        try:
+            module = __import__(name, fromlist=["__doc__"])
+        except Exception as exc:                        # noqa: BLE001 - reported
+            out[name] = f"{type(exc).__name__}: {exc}"[:200]
+            continue
+        entry: dict = {"callables": sorted(
+            n for n, o in vars(module).items()
+            if callable(o) and not n.startswith("_"))}
+        for interesting in ("optimize", "fold_constants", "basic_constant_propagation",
+                            "inline", "rewrite"):
+            fn = getattr(module, interesting, None)
+            if fn is None:
+                continue
+            try:
+                entry[f"{interesting}_signature"] = str(inspect.signature(fn))[:500]
+            except (TypeError, ValueError):
+                entry[f"{interesting}_signature"] = "unavailable"
+        out[name] = entry
+
+    # And what torch itself calls, since that is the behaviour being split.
+    try:
+        from torch.onnx._internal.exporter import _onnx_program
+
+        source = inspect.getsource(_onnx_program.ONNXProgram.optimize)
+        out["torch_optimize_body"] = source[-500:]
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["torch_optimize_body"] = f"{type(exc).__name__}: {exc}"[:200]
+
+    print(f"\n[pass] {json.dumps(out, indent=2)}", flush=True)
+    return out
