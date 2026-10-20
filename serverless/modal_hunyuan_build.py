@@ -2636,7 +2636,7 @@ def repair_graph_sequences(onnx_dir: str = "") -> dict:
     import sys
 
     sys.path.insert(0, "/root/pipelines")
-    from video_engines import fold_split_to_sequence
+    from video_engines import fold_split_to_sequence, inline_constant_nodes
 
     root = pathlib.Path("/onnx")
     targets = ([pathlib.Path(onnx_dir)] if onnx_dir
@@ -2647,11 +2647,17 @@ def repair_graph_sequences(onnx_dir: str = "") -> dict:
 
     out: dict = {"repaired": {}}
     for directory in targets:
-        report = fold_split_to_sequence(directory / "transformer.onnx")
+        path = directory / "transformer.onnx"
+        report = fold_split_to_sequence(path)
+        constants = inline_constant_nodes(path)
+        report["constants_inlined"] = constants["inlined"]
+        report["constants_left"] = constants["constants_left"]
+        report["skipped"] = report["skipped"] + constants["skipped"]
         out["repaired"][directory.name] = {
             k: v for k, v in report.items() if k != "onnx"}
         print(f"[fix] {directory.name}: folded {report['folded']}, removed "
-              f"{report['sequence_at_removed']} SequenceAt, "
+              f"{report['sequence_at_removed']} SequenceAt, inlined "
+              f"{constants['inlined']} Constant, "
               f"{len(report['skipped'])} skipped, "
               f"{report['remaining_sequence_ops'] or 'no sequence ops left'}",
               flush=True)
@@ -2663,4 +2669,94 @@ def repair_graph_sequences(onnx_dir: str = "") -> dict:
     print("\n[fix] " + ("every graph is free of sequence ops"
                         if not bad else
                         f"still unbuildable: {sorted(bad)}"), flush=True)
+    return out
+
+
+# An L4, and the cheapest GPU that can answer the question. TensorRT's ONNX
+# parser is the only thing that knows what TensorRT will accept, and it needs a
+# CUDA context to initialise - but not a large one, and not for long.
+@app.function(image=export_image, gpu="L4", volumes={"/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=8.0, timeout=5400)
+def check_trt_parse(onnx_dir: str = "") -> dict:
+    """Will TensorRT accept this graph. Parse only, no build, no engine.
+
+    This exists because finding out the expensive way was costing one container
+    per discovery, and each discovery was a single assertion deep inside a
+    30-minute FP8 build:
+
+        SequenceAt (checkSequenceAt): UNSUPPORTED_NODE
+        ReduceMean (reduceTensor): Axis input must be an initializer!
+
+    Both are consequences of exporting with `optimize=False`, which is itself
+    necessary so that the keep-list can name the layers it protects. The
+    canonicalisations that answer them - folding torch.chunk's sequence pair
+    into a Split, and making constants initializers - are cheap and local. What
+    was expensive was *learning which one was needed next*, and that is what
+    this turns into a few minutes on the cheapest card Modal rents.
+
+    Parse only. A build would also answer the question, and it would answer it
+    after an hour of tactic selection on something already known to be
+    unparseable.
+    """
+    import json
+    import pathlib
+    import sys
+    import time
+
+    import tensorrt as trt
+
+    sys.path.insert(0, "/root/pipelines")
+
+    root = pathlib.Path("/onnx")
+    targets = ([pathlib.Path(onnx_dir)] if onnx_dir
+               else sorted(d for d in root.iterdir()
+                           if (d / "transformer.onnx").exists()))
+    if not targets:
+        raise RuntimeError(f"no graph under {root}")
+
+    out: dict = {"tensorrt": trt.__version__, "parsed": {}}
+    for directory in targets:
+        logger = trt.Logger(trt.Logger.ERROR)
+        builder = trt.Builder(logger)
+        flags = 0
+        if hasattr(trt.NetworkDefinitionCreationFlag, "EXPLICIT_BATCH"):
+            flags = 1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH)
+        network = builder.create_network(flags)
+        parser = trt.OnnxParser(network, logger)
+        started = time.time()
+        # parse_from_file, not parse(read_bytes()): the weights are external
+        # data beside the graph and only the file-based call resolves them.
+        ok = parser.parse_from_file(str(directory / "transformer.onnx"))
+        elapsed = time.time() - started
+        errors = [str(parser.get_error(i)) for i in range(parser.num_errors)]
+        row = {
+            "parsed": bool(ok), "seconds": round(elapsed, 1),
+            "layers": network.num_layers if ok else 0,
+            "inputs": [network.get_input(i).name
+                       for i in range(network.num_inputs)] if ok else [],
+            "outputs": [network.get_output(i).name
+                        for i in range(network.num_outputs)] if ok else [],
+            # Deduplicated by operator, because one unsupported op type shows up
+            # once per occurrence and 650 identical lines hide the second cause.
+            "errors": errors[:8],
+            "error_count": len(errors),
+            "operators": sorted({e.split("operator: ")[1].split(" ")[0]
+                                 for e in errors if "operator: " in e}),
+        }
+        out["parsed"][directory.name] = row
+        print(f"[trt] {directory.name}: "
+              + (f"PARSED, {row['layers']} layers in {row['seconds']}s, "
+                 f"inputs {row['inputs']}" if ok
+                 else f"REFUSED after {row['seconds']}s, {len(errors)} errors, "
+                      f"operators {row['operators'] or 'n/a'}"), flush=True)
+        if not ok:
+            for line in row["errors"][:4]:
+                print(f"[trt]     {line[:200]}", flush=True)
+        del parser, network, builder
+
+    refused = sorted(n for n, r in out["parsed"].items() if not r["parsed"])
+    out["refused"] = refused
+    print(f"\n[trt] {json.dumps(out, indent=2)}", flush=True)
+    print("\n[trt] " + ("every graph parses" if not refused
+                        else f"TensorRT refuses: {refused}"), flush=True)
     return out

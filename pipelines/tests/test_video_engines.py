@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
     fold_split_to_sequence,
+    inline_constant_nodes,
     attention_matmuls,
     check_spec_against_model,
     HUNYUAN_15_720P,
@@ -926,6 +927,59 @@ def test_fold_split_to_sequence_rewrites_only_what_it_understands():
     print("[ok] one chunk group folded to Split, one declined and left intact")
 
 
+def test_inline_constant_nodes_is_an_identity_tensorrt_needs():
+    """The second canonicalisation `optimize=False` costs us.
+
+    TensorRT requires several op inputs to be initializers rather than computed
+    tensors, and refuses the graph otherwise:
+
+        ReduceMean (reduceTensor): UNSUPPORTED_NODE: Assertion failed:
+        inputAxes.is_weights(): Axis input must be an initializer!
+
+    An unoptimised torch export feeds all of those from Constant nodes. Moving a
+    Constant's value into the initializer list cannot change a number - an
+    initializer *is* a fixed tensor under a name - which is what makes this
+    safe to do in place on a 28.7 GB graph.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    axes = numpy_helper.from_array(np.array([-1], dtype=np.int64))
+    nodes = [
+        helper.make_node("Constant", [], ["axes"], name="/c", value=axes),
+        helper.make_node("ReduceMean", ["x", "axes"], ["m"], name="/mean"),
+        # The scalar spelling, which torch does not emit but the spec allows.
+        helper.make_node("Constant", [], ["two"], name="/c2", value_int=2),
+        # And one that must be left alone: its output is a graph output, so it
+        # has to stay produced by a node.
+        helper.make_node("Constant", [], ["out"], name="/c3", value=axes),
+    ]
+    graph = helper.make_graph(
+        nodes, "g",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 4])],
+        [helper.make_tensor_value_info("m", TensorProto.FLOAT, [1, 1]),
+         helper.make_tensor_value_info("out", TensorProto.INT64, [1])])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "c.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+        report = inline_constant_nodes(path)
+        after = onnx.load(str(path), load_external_data=False).graph
+
+    assert report["inlined"] == 2, report
+    assert len(report["skipped"]) == 1, report["skipped"]
+    assert "graph output" in report["skipped"][0]["why"], report["skipped"]
+    assert [n.op_type for n in after.node] == ["ReduceMean", "Constant"], \
+        [n.op_type for n in after.node]
+    values = {i.name: numpy_helper.to_array(i) for i in after.initializer}
+    # The values survive exactly, dtype included - rebuilding a TensorProto
+    # field by field is how an int64 axis quietly becomes an int32 one.
+    assert values["axes"].tolist() == [-1], values["axes"]
+    assert values["axes"].dtype == np.int64, values["axes"].dtype
+    assert values["two"].tolist() == 2, values["two"]
+    print("[ok] constants inlined with dtypes intact, graph output left alone")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -953,4 +1007,5 @@ if __name__ == "__main__":
     test_spec_gate_rejects_a_keep_list_that_names_a_container()
     test_attention_matmuls_survive_the_transpose_an_unoptimised_export_adds()
     test_fold_split_to_sequence_rewrites_only_what_it_understands()
+    test_inline_constant_nodes_is_an_identity_tensorrt_needs()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")

@@ -920,6 +920,104 @@ def attention_matmuls(graph, max_hops: int = 4) -> list:
             and not any(from_weight(i) for i in node.input)]
 
 
+def inline_constant_nodes(onnx_path, out_path=None) -> dict:
+    """Move every Constant node's value into the initializer list.
+
+    The second half of the price of `optimize=False`, and the same shape of
+    problem as the SplitToSequence fold. TensorRT requires several op inputs to
+    be *initializers* rather than computed tensors - a ReduceMean's axes, a
+    Reshape's shape, a Slice's starts and ends - and refuses the graph when they
+    are not:
+
+        ReduceMean (reduceTensor): UNSUPPORTED_NODE:
+        Assertion failed: inputAxes.is_weights(): Axis input must be an
+        initializer!
+
+    An unoptimised torch export feeds all of those from `Constant` nodes, and
+    constant folding is exactly what the exporter's optimiser would have done
+    about it. Doing it here instead keeps the thing the optimiser costs us,
+    which is every weight's parameter name.
+
+    Semantically an identity: a Constant node emits a fixed tensor, and an
+    initializer *is* a fixed tensor under a name. Nothing is folded through an
+    operator, nothing is evaluated, and no weight is touched - so unlike a real
+    constant-folding pass this cannot change a single number.
+
+    General rather than op-by-op on purpose. The alternative was to chase each
+    "must be an initializer" assertion as TensorRT reported it, one container
+    per discovery, with no way to know how long the list was.
+    """
+    import numpy as np
+    import onnx
+    from onnx import numpy_helper
+
+    onnx_path = Path(onnx_path)
+    model = onnx.load(str(onnx_path), load_external_data=False)
+    graph = model.graph
+    taken = {init.name for init in graph.initializer}
+    outputs = {value.name for value in graph.output}
+
+    # Every spelling of a Constant's value. `value` is the one torch emits; the
+    # scalar and list forms are in the spec and cost four lines to support,
+    # which is cheaper than finding out the hard way that one appeared.
+    scalars = {
+        "value_float": lambda a: np.array(a.f, dtype=np.float32),
+        "value_int": lambda a: np.array(a.i, dtype=np.int64),
+        "value_floats": lambda a: np.array(list(a.floats), dtype=np.float32),
+        "value_ints": lambda a: np.array(list(a.ints), dtype=np.int64),
+    }
+
+    def tensor_of(node):
+        """The Constant's value as a TensorProto, or None if we cannot tell."""
+        for attr in node.attribute:
+            if attr.name == "value":
+                return attr.t
+            if attr.name in scalars:
+                return numpy_helper.from_array(scalars[attr.name](attr))
+        return None
+
+    inlined, skipped, kept = 0, [], []
+    for node in graph.node:
+        if node.op_type != "Constant" or len(node.output) != 1:
+            kept.append(node)
+            continue
+        name = node.output[0]
+        # A graph output has to stay produced by a node, and a name collision
+        # would silently rebind someone else's tensor.
+        if name in outputs or name in taken:
+            skipped.append({"node": node.name or name,
+                            "why": "name is a graph output or already an "
+                                   "initializer"})
+            kept.append(node)
+            continue
+        value = tensor_of(node)
+        if value is None:
+            skipped.append({"node": node.name or name,
+                            "why": "no readable value attribute (sparse?)"})
+            kept.append(node)
+            continue
+        # Copied whole and renamed, rather than rebuilt field by field: a
+        # TensorProto already *is* an initializer, and reconstructing one is
+        # how a dtype or a dims list gets dropped in a case nobody tested.
+        initializer = onnx.TensorProto()
+        initializer.CopyFrom(value)
+        initializer.name = name
+        graph.initializer.append(initializer)
+        taken.add(name)
+        inlined += 1
+
+    del graph.node[:]
+    graph.node.extend(kept)
+    out_path = Path(out_path) if out_path else onnx_path
+    onnx.save(model, str(out_path))
+    report = {"onnx": str(out_path), "inlined": inlined,
+              "skipped": skipped, "constants_left": sum(
+                  1 for n in graph.node if n.op_type == "Constant")}
+    log.info("inlined %d Constant nodes as initializers, %d skipped, %d left",
+             inlined, len(skipped), report["constants_left"])
+    return report
+
+
 def fold_split_to_sequence(onnx_path, out_path=None) -> dict:
     """Rewrite SplitToSequence + SequenceAt back into a plain Split.
 
@@ -1485,11 +1583,21 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     # TensorRT cannot parse either - so a graph that skipped this step is
     # exportable and unbuildable, which is the worst of the two states to leave
     # an artifact in. Costs the 14 MB protobuf, not the weights beside it.
-    sequences = (fold_split_to_sequence(path)
-                 if optimize is False else {"folded": 0, "skipped": []})
+    # Both canonicalisations, and only when the optimiser is off, because they
+    # are precisely the two things it did that TensorRT depends on: folding
+    # torch.chunk's sequence pair into a Split, and making constants
+    # initializers. Without them a graph is exportable and unbuildable.
+    if optimize is False:
+        sequences = fold_split_to_sequence(path)
+        constants = inline_constant_nodes(path)
+    else:
+        sequences = {"folded": 0, "skipped": []}
+        constants = {"inlined": 0, "skipped": []}
     return {"onnx": str(path), "dims": str(dims_path), "shape": shape,
             "sequences_folded": sequences.get("folded", 0),
             "sequences_skipped": sequences.get("skipped", []),
+            "constants_inlined": constants.get("inlined", 0),
+            "constants_skipped": constants.get("skipped", []),
             "masks_neutralised": masks, "blocks_trimmed": trimmed,
             "graph": "bespoke" if bespoke else "wrapped",
             "joint_text_keep": keep, "norms_patched": norms,
