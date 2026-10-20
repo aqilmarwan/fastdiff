@@ -86,11 +86,19 @@ export_image = (
     )
     .env({
         "HF_HOME": "/cache/hf",
-        "PYTHONPATH": "/root/pipelines",
+        # inference/ as well as pipelines/: capture_wan_calibration reads the
+        # calibration prompt set from inference/video_score.py, which is where
+        # it has to live - that module keeps the calibration and scoring prompts
+        # disjoint and asserts it, so a second copy of the prompts next to the
+        # build code would be a second chance for them to overlap. The Hunyuan
+        # export image already mounted it; this one did not, and the capture
+        # died on the import after the container was up.
+        "PYTHONPATH": "/root/pipelines:/root/inference",
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
         "PYTORCH_ALLOC_CONF": "expandable_segments:True",
     })
     .add_local_dir("pipelines", "/root/pipelines", copy=True)
+    .add_local_dir("inference", "/root/inference", copy=True)
 )
 
 onnx_cache = modal.Volume.from_name("fastdiff-video-onnx", create_if_missing=True)
