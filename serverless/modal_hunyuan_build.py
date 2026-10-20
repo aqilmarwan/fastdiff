@@ -1905,7 +1905,26 @@ def verify_hunyuan_graph(variant: str = PRIMARY, height: int = 720,
     for count in counts:
         report = verify_graph_equivalence(tf, spec, height, width, count)
         report["frames"] = count
+        report["glyph_stream"] = "full"
         results.append(report)
+        # And again with the glyph stream empty, which is the case that ships.
+        # inspect_text_masks read the pipeline's own encoders: Qwen2.5-VL came
+        # back with 17 to 20 valid positions of 1000, and ByT5 with **zero** of
+        # 256, on all three prompts - none of which asked for legible text to be
+        # rendered. The default above gives the glyph stream as many real tokens
+        # as the prompt stream, which no prompt produces, so the equivalence
+        # claim has never been tested on the shape serving will actually send.
+        empty = verify_graph_equivalence(tf, spec, height, width, count,
+                                         text_len=20, text_2_len=0)
+        empty["frames"] = count
+        empty["glyph_stream"] = "empty"
+        results.append(empty)
+        print(f"[eqv] {count:3d} frames, 20 valid mllm and an EMPTY glyph "
+              f"stream: one forward differs {empty['graph']['relative']:.3e} "
+              f"against an accumulation floor of "
+              f"{empty['floor']['relative']:.3e} "
+              f"(x{empty['ratio']:.2f}, tolerance x{empty['tolerance']})",
+              flush=True)
         # No PASS/FAIL here: a full forward is not the gate, and labelling it
         # one printed six FAILs beside a passing build, which is worse than
         # printing nothing.

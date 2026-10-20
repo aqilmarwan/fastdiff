@@ -79,6 +79,7 @@ class VideoSpec:
     # and it has its own width and its own mask.
     text_2_dim: int = 0
     text_2_len: int = 0
+    text_2_len_max: int = 0
     # HunyuanVideo 1.5 takes a third conditioning stream from a vision encoder
     # and decides which task it is running by inspecting the *value*:
     # `is_t2v = torch.all(image_embeds == 0)`. A T2V engine therefore bakes zeros
@@ -161,6 +162,7 @@ def latent_shape(spec: VideoSpec, height: int, width: int, frames: int) -> dict:
         "tokens": tokens,
         "text": [1, spec.text_len, spec.text_dim],
         "text_len_max": spec.text_len_max or spec.text_len,
+        "text_2_len_max": (spec.text_2_len_max or spec.text_2_len) or None,
         # Every stream that carries real tokens, which on T2V excludes the image
         # stream entirely. The shipped pipeline's figure is text_len_padded.
         "joint_sequence": tokens + spec.text_len + (spec.text_2_len or 0),
@@ -244,10 +246,25 @@ HUNYUAN_15_720P = VideoSpec(
     patch_size=(1, 1, 1),
     text_dim=3584,                 # Qwen2.5-VL
     text_len=256,                  # profile opt point, a prompt-length decision
-    text_len_max=512,
+    # 1000, not 512, and measured rather than chosen: inspect_text_masks read
+    # the pipeline's own encode_prompt and Qwen2.5-VL returns exactly 1000
+    # positions every time, of which 17 to 20 were valid on three ordinary
+    # prompts. 512 was a prompt-length guess, and a profile ceiling below a
+    # length serving can really send does not fail at build time - it fails on
+    # the first call, with the output shape left at -1. The text axis spans
+    # 0.89% of the attention cost over its whole range (see
+    # attention_cost_ratio), so carrying the true ceiling costs nothing that
+    # can be measured, which is why there is no reason to carry a guess.
+    text_len_max=1000,
     text_len_padded=1985,          # measured in Phase 2; 19 real, 1,966 padding
     text_2_dim=1472,               # ByT5 glyph encoder, the legible-text stream
+    # The ByT5 glyph stream, and its own ceiling rather than the first stream's.
+    # It measured **zero** valid positions on all three prompts, because none
+    # asked for legible text to be rendered - so 256 is a capacity, not an
+    # expectation, and what serving should send when there is no text to render
+    # is an open question rather than 256 zeros.
     text_2_len=256,
+    text_2_len_max=256,
     image_tokens=729,              # vision_num_semantic_tokens, all masked on T2V
     image_dim=1152,                # image_embed_dim
     transformer_inputs=("hidden_states", "timestep", "encoder_hidden_states",
@@ -1789,7 +1806,10 @@ def video_profiles(spec: VideoSpec, shape: dict) -> dict:
         elif name == "encoder_hidden_states_2":
             width = spec.text_2_dim
             second = spec.text_2_len or spec.text_len
-            profiles[name] = tuple((1, n, width) for n in (lo, second, hi))
+            ceiling = (spec.text_2_len_max or spec.text_2_len
+                       or spec.text_len_max or spec.text_len)
+            profiles[name] = tuple((1, n, width)
+                                   for n in (lo, second, ceiling))
         elif name == "image_embeds":
             # Pinned, and pinned at zeros by the graph: this input selects the
             # task, and a T2V engine has exactly one task.
@@ -2351,7 +2371,8 @@ def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
                              width: int, frames: int,
                              text_len: int = 32,
                              control_pad: int = 500,
-                             tolerance: float = 2.0) -> dict:
+                             tolerance: float = 2.0,
+                             text_2_len: int | None = None) -> dict:
     """Run the bespoke graph against diffusers' own forward, with a control.
 
     The claim under test is that dropping the masked tail is a *truncation*
@@ -2373,6 +2394,14 @@ def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
     Verdict: the candidate passes when its difference is within `tolerance` x the
     control's. Epsilon is still reported, because it is informative, but it is
     not the gate.
+
+    `text_2_len` exists because the default - as many valid ByT5 positions as
+    mllm positions - is true of no real prompt. inspect_text_masks read the
+    pipeline's own encoders and the glyph stream came back with **zero** valid
+    positions on all three prompts, none of which asked for legible text to be
+    rendered. So the case that actually ships is `text_2_len=0`, and it is the
+    one case this gate never ran: at the default, both the reference and the
+    candidate see a glyph stream full of real tokens, which no prompt produces.
     """
     import torch
 
@@ -2385,14 +2414,15 @@ def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
     torch.manual_seed(0)
     latent = torch.randn(1, channels, lf, lh, lw, **kw)
     timestep = torch.tensor([500.0], device=device, dtype=dtype)
+    valid_2 = text_len if text_2_len is None else text_2_len
     text = torch.randn(1, text_len, spec.text_dim, **kw)
-    text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
+    text_2 = torch.randn(1, valid_2, spec.text_2_dim, **kw)
     image = torch.zeros(1, spec.image_tokens, spec.image_dim, **kw)
     shipped_pad = spec.text_len_padded - spec.image_tokens - spec.text_2_len
 
-    def prefix_mask(width_: int) -> torch.Tensor:
+    def prefix_mask(width_: int, valid: int) -> torch.Tensor:
         mask = torch.zeros(1, width_, dtype=torch.bool, device=device)
-        mask[:, :text_len] = True
+        mask[:, :valid] = True
         return mask
 
     def diffusers_forward(pad: int) -> torch.Tensor:
@@ -2400,13 +2430,13 @@ def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
         padded_text = torch.zeros(1, pad, spec.text_dim, **kw)
         padded_text[:, :text_len] = text
         padded_2 = torch.zeros(1, spec.text_2_len, spec.text_2_dim, **kw)
-        padded_2[:, :text_len] = text_2
+        padded_2[:, :valid_2] = text_2
         return transformer(
             hidden_states=latent, timestep=timestep,
             encoder_hidden_states=padded_text,
-            encoder_attention_mask=prefix_mask(pad),
+            encoder_attention_mask=prefix_mask(pad, text_len),
             encoder_hidden_states_2=padded_2,
-            encoder_attention_mask_2=prefix_mask(spec.text_2_len),
+            encoder_attention_mask_2=prefix_mask(spec.text_2_len, valid_2),
             image_embeds=image, return_dict=False)[0]
 
     # Snapshotted because the bespoke graph installs a maskless attention
@@ -2441,6 +2471,7 @@ def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
         "spec": spec.name,
         "shape": list(reference.shape),
         "text_len": text_len,
+        "text_2_len": valid_2,
         "shipped_pad": shipped_pad,
         "control_pad": control_pad,
         "graph": graph,
