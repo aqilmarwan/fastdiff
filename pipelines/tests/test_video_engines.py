@@ -29,6 +29,7 @@ from video_engines import (  # noqa: E402
     first_matching_overload,
     graph_keep_list,
     inspect_fp8_graph,
+    onnx_calibration_arrays,
     WAN22_A14B,
     attention_cost_ratio,
     latent_shape,
@@ -618,6 +619,61 @@ def test_fp8_graph_inspection_is_the_acceptance_gate():
           "attention at 50% coverage")
 
 
+def test_calibration_arrays_pick_the_widest_trajectory_not_the_first():
+    """Captured forwards into graph inputs, and which ones get used.
+
+    Two things the ONNX route forced and both are easy to get wrong:
+
+      * The text axis is dynamic, so a capture over several prompts produces
+        rows of different widths and a single ndarray cannot hold them. The
+        groups are therefore different *prompts*, and choosing between them is a
+        calibration decision, not bookkeeping: FP8's per-tensor amax is set by
+        the range a tensor takes along the trajectory, and one prompt's forwards
+        already span the whole sigma range including the unconditional pass. So
+        on a tie the wider timestep span wins.
+      * image_embeds is never captured, because it is structurally zero on the
+        T2V path - that is what selects the task - so it has to be synthesised
+        from the spec or the graph gets fed nothing for one of its inputs.
+    """
+    import torch
+
+    spec = type(HUNYUAN_15_720P)(**{**HUNYUAN_15_720P.__dict__,
+                                    "image_tokens": 8, "image_dim": 16})
+
+    def row(text_len, timestep):
+        return {"hidden_states": torch.zeros(1, 65, 2, 3, 4,
+                                             dtype=torch.bfloat16),
+                "timestep": torch.tensor([float(timestep)],
+                                         dtype=torch.bfloat16),
+                "encoder_hidden_states": torch.zeros(1, text_len, 3584,
+                                                     dtype=torch.bfloat16),
+                "encoder_hidden_states_2": torch.zeros(1, 256, 1472,
+                                                       dtype=torch.bfloat16)}
+
+    # Same size, so only the span can decide. The narrow group is first, which
+    # is what a "take the first group" implementation would have chosen.
+    narrow = [row(30, 500) for _ in range(4)]
+    wide = [row(20, t) for t in (900, 700, 300, 100)]
+    arrays, meta = onnx_calibration_arrays(narrow + wide, spec,
+                                           dtype="float16", limit=8)
+
+    assert meta["shape_groups"] == 2 and meta["group_sizes"] == [4, 4], meta
+    assert meta["samples_used"] == 4 and meta["discarded_other_shapes"] == 4
+    assert meta["timestep_span"] == 800.0, meta["timestep_span"]
+    assert meta["chosen_shapes"]["encoder_hidden_states"] == [1, 20, 3584], meta
+    # Every graph input present, in the graph's dtype. bfloat16 in, float16 out,
+    # because numpy cannot hold bfloat16 at all - which is the whole reason this
+    # function exists rather than a one-line comprehension at the call site.
+    assert sorted(arrays) == sorted(spec.transformer_inputs), sorted(arrays)
+    for name, array in arrays.items():
+        assert str(array.dtype) == "float16", (name, array.dtype)
+        assert array.shape[0] == 4, (name, array.shape)
+    assert arrays["image_embeds"].shape == (4, 8, 16), arrays["image_embeds"].shape
+    assert not arrays["image_embeds"].any(), "image_embeds selects T2V by being zero"
+    print(f"[ok] calibration took the group spanning {meta['timestep_span']:.0f} "
+          f"timesteps over the one spanning 0")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -639,4 +695,5 @@ if __name__ == "__main__":
     test_graph_keep_list_prices_the_keep_list_on_the_graph()
     test_graph_keep_list_refuses_what_it_cannot_exclude()
     test_fp8_graph_inspection_is_the_acceptance_gate()
+    test_calibration_arrays_pick_the_widest_trajectory_not_the_first()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")

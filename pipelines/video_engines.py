@@ -1138,7 +1138,21 @@ def onnx_calibration_arrays(samples: list, spec: VideoSpec,
     groups: dict[tuple, list] = {}
     for row in samples:
         groups.setdefault(key_of(row), []).append(row)
-    key, chosen = max(groups.items(), key=lambda kv: len(kv[1]))
+
+    def timestep_span(rows: list) -> float:
+        values = [float(r["timestep"].flatten()[0]) for r in rows
+                  if "timestep" in r]
+        return (max(values) - min(values)) if values else 0.0
+
+    # Size first, then timestep span. Which group is chosen matters more than it
+    # looks: the groups are different *prompts*, so this discards a prompt - but
+    # FP8's per-tensor amax is set by the range a tensor takes across the
+    # trajectory, and one prompt's forwards already span the whole sigma range
+    # including the unconditional pass. A group that covers more of that range
+    # is worth more than one that covers more prompts, which is why the
+    # tie-break is the timestep span and not the capture order.
+    key, chosen = max(groups.items(),
+                      key=lambda kv: (len(kv[1]), timestep_span(kv[1])))
     spread = thin_calibration(chosen, keep=limit) if len(chosen) > limit \
         else list(chosen)
 
@@ -1162,13 +1176,20 @@ def onnx_calibration_arrays(samples: list, spec: VideoSpec,
         "shape_groups": len(groups),
         "discarded_other_shapes": len(samples) - len(chosen),
         "chosen_shapes": {n: list(s) for n, s in key},
+        "group_sizes": sorted((len(rows) for rows in groups.values()),
+                              reverse=True),
+        "timestep_span": round(timestep_span(spread), 1),
+        "timesteps": [round(float(r["timestep"].flatten()[0]), 1)
+                      for r in spread if "timestep" in r],
         "dtype": str(np_dtype),
         "timestep_dtype": str(timestep_dtype),
         "shapes": {n: list(a.shape) for n, a in arrays.items()},
     }
-    log.info("calibration: %d of %d captured forwards, %d shape group(s), "
-             "arrays in %s", meta["samples_used"], meta["samples_captured"],
-             meta["shape_groups"], meta["dtype"])
+    log.info("calibration: %d of %d captured forwards, %d shape group(s) "
+             "sized %s, timesteps spanning %.0f, arrays in %s",
+             meta["samples_used"], meta["samples_captured"],
+             meta["shape_groups"], meta["group_sizes"], meta["timestep_span"],
+             meta["dtype"])
     return arrays, meta
 
 
