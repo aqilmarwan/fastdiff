@@ -1608,9 +1608,10 @@ def inspect_image_embeds() -> dict:
 def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
                        height: int = 720, width: int = 1280, frames: int = 121,
                        force: bool = False, precision: str = "fp16",
-                       calibration_eps: str = "cuda:0",
+                       calibration_eps: str = "trt",
                        calibration_method: str = "max",
-                       samples: int = 8) -> dict:
+                       samples: int = 8,
+                       disable_mha_qdq: bool = True) -> dict:
     """FP8 for one keep-list, by quantising the graph. Not the model.
 
     Section 8.4 calls for two builds of this model differing in exactly one
@@ -1768,6 +1769,21 @@ def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
         calibration_method=calibration_method,
         calibration_eps=eps,
         nodes_to_exclude=graph_report["nodes_to_exclude"],
+        # True, and not as a preference. ModelOpt decides whether attention
+        # MatMuls get Q/DQ by *running the graph* to read two integers off an
+        # attention input - seq_len and head_size - and onnxruntime does not
+        # fuse attention. At the locked envelope that asked for 457 GB for one
+        # MatMul (75,600^2 x 40 heads x 2 bytes, the entire score matrix) and
+        # the build died before calibration began. With this set the same
+        # function short-circuits on a name match and never executes anything.
+        #
+        # The cost is the thing section 8 is about: Phase 2 priced attention at
+        # 72% of Wan's FLOPs and 90% of Hunyuan's, so an engine built this way
+        # has FP8 acting on the projections alone. That is a real measurement
+        # of a real engine and a floor on what FP8 can be worth here, not an
+        # answer to whether attention *could* be quantised - which needs that
+        # shape lookup to stop being a forward pass.
+        disable_mha_qdq=disable_mha_qdq,
         # Required, not optional: the graph is 16.59 GB and a protobuf cannot
         # exceed 2 GB, so without this the write fails at the very end.
         use_external_data_format=True,

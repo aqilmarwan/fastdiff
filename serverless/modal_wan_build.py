@@ -993,9 +993,10 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
                    keep_list: str = "conservative", height: int = 720,
                    width: int = 1280, frames: int = 81,
                    force: bool = False, precision: str = "fp16",
-                   calibration_eps: str = "cuda:0",
+                   calibration_eps: str = "trt",
                    calibration_method: str = "max",
-                   samples: int = 8) -> dict:
+                   samples: int = 8,
+                   disable_mha_qdq: bool = True) -> dict:
     """FP8 for one Wan expert, calibrated on that expert's own steps.
 
     One keep-list, not two. Wan's per-block modulation is a bare
@@ -1130,6 +1131,13 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
     out.mkdir(parents=True, exist_ok=True)
     from modelopt.onnx.quantization import quantize as onnx_quantize
 
+    # "trt", not "cuda:0", and this is forced rather than chosen. ModelOpt runs
+    # the graph three times before it writes anything - twice to decide which
+    # nodes to exclude, once to calibrate - and onnxruntime's CUDA provider
+    # does not fuse attention. At the locked envelope each of those runs asks
+    # for 457 GB for a single MatMul: 75,600^2 positions x 40 heads x 2 bytes,
+    # the whole score matrix materialised. The TensorRT provider fuses it,
+    # which is why ModelOpt's own default eps list ends with 'trt'.
     eps = [e.strip() for e in calibration_eps.split(",") if e.strip()]
     started = time.time()
     print(f"[fp8] quantising {src_dir.name} -> {out.name}, calibration "
@@ -1141,6 +1149,21 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
         calibration_method=calibration_method,
         calibration_eps=eps,
         nodes_to_exclude=graph_report["nodes_to_exclude"],
+        # True, and not as a preference. ModelOpt decides whether attention
+        # MatMuls get Q/DQ by *running the graph* to read two integers off an
+        # attention input - seq_len and head_size - and onnxruntime does not
+        # fuse attention. At the locked envelope that asked for 457 GB for one
+        # MatMul (75,600^2 x 40 heads x 2 bytes, the entire score matrix) and
+        # the build died before calibration began. With this set the same
+        # function short-circuits on a name match and never executes anything.
+        #
+        # The cost is the thing section 8 is about: Phase 2 priced attention at
+        # 72% of Wan's FLOPs and 90% of Hunyuan's, so an engine built this way
+        # has FP8 acting on the projections alone. That is a real measurement
+        # of a real engine and a floor on what FP8 can be worth here, not an
+        # answer to whether attention *could* be quantised - which needs that
+        # shape lookup to stop being a forward pass.
+        disable_mha_qdq=disable_mha_qdq,
         use_external_data_format=True,
         high_precision_dtype="fp16",
         output_path=str(out / "transformer.onnx"),
@@ -1563,6 +1586,29 @@ def check_onnx_ptq_route() -> dict:
         anchors = [i for i, line in enumerate(lines) if "head_size" in line]
         out["mha_dispatch"] = ["\n".join(lines[max(0, i - 6):i + 10])
                                for i in anchors[:2]]
+
+        # Does disable_mha_qdq let the MHA analysis skip *running* the graph?
+        # That is now the question the route turns on. The analysis called
+        # get_extended_model_outputs, which executes the graph in onnxruntime,
+        # and ORT does not fuse attention - so at the locked envelope it asked
+        # for 457 GB for one MatMul (75,600^2 x 40 heads x 2 bytes, the whole
+        # score matrix) and the build died before calibration started.
+        from modelopt.onnx.quantization.graph_utils import (
+            find_nodes_from_mha_to_exclude)
+
+        mha_source = inspect.getsource(find_nodes_from_mha_to_exclude)
+        # Numbered, and only the executable lines, because the question is one
+        # of *order*: does the disable_mha_qdq branch return before or after the
+        # call that runs the graph.
+        body = [line for line in mha_source.splitlines()
+                if line.strip() and not line.strip().startswith("#")]
+        start = next((i for i, line in enumerate(body)
+                      if line.strip().endswith('"""') and i > 2), 0)
+        out["mha_source_body"] = [
+            f"{i}: {line}" for i, line in enumerate(body[start + 1:], start + 1)]
+        out["mha_mentions_disable"] = [
+            line.strip() for line in mha_source.splitlines()
+            if "disable_mha_qdq" in line or "return" in line][:12]
 
         # And whichever module implements the mode dispatch.
         import modelopt.onnx.quantization as q
