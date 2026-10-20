@@ -83,7 +83,8 @@ export async function handleVideoCallback(jobId: string, rawBody: string, signat
     log.warn("clip withheld", { generationId: job.id });
     return { status: 200, body: { settled: "withheld" } };
   }
-  await markVideoFailed(job.id, callback.error ? `The clip could not be made: ${callback.error}` : "The clip could not be made.");
+  // The backend's reason is for us (logged); the creator learns it failed and was refunded.
+  await markVideoFailed(job.id, "The clip could not be made.");
   log.error("clip failed", { generationId: job.id, error: callback.error });
   return { status: 200, body: { settled: "failed" } };
 }
