@@ -2171,9 +2171,22 @@ def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
              if i.data_type == bool_type
              and (lambda d: [1] and all(d) and d)(list(i.dims))]
 
+    # Every op type, not the top few. The FP8 build failed with TensorRT
+    # UNSUPPORTED_NODE on SplitToSequence and SequenceAt - which is how the
+    # dynamo exporter lowers torch.chunk, and which the exporter's optimiser is
+    # what normally folds into a plain Split. A truncated op census could not
+    # have shown that, and TensorRT's own refusal is the only other way to find
+    # out, which costs a container.
+    unsupported = {op: n for op, n in ops.items()
+                   if op in ("SplitToSequence", "SequenceAt", "SequenceConstruct",
+                             "SequenceInsert", "SequenceEmpty", "SequenceLength",
+                             "SequenceErase", "SplitToSequence", "ConcatFromSequence",
+                             "Loop", "Scan", "If", "Optional", "OptionalGetElement")}
     report = {
         "dir": str(directory),
         "activation_matmul": len(activation_matmuls),
+        "all_ops": dict(sorted(ops.items(), key=lambda kv: -kv[1])),
+        "tensorrt_unsupported_ops": unsupported,
         "onnx_bytes": path.stat().st_size,
         "total_bytes": sum(f.stat().st_size for f in directory.iterdir()
                            if f.is_file()),
@@ -2383,3 +2396,248 @@ def build_hunyuan_plan(precision: str = "fp16",
                   flush=True)
     print(f"\n[plan] {json.dumps(result, indent=2, default=str)}", flush=True)
     return result
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=64_000, timeout=1800)
+def inspect_calibration(spec_name: str = "hunyuanvideo15-720p-t2v") -> dict:
+    """What shapes the pipeline really passed the transformer. Generic, on CPU.
+
+    Written because a build log said something a spec did not. The Hunyuan
+    calibration arrays came out as
+
+        encoder_hidden_states   [8, 1000, 3584]
+
+    while the spec declares `text_len=256` and `text_len_max=512`, and those two
+    numbers are what video_profiles hands TensorRT as the opt and max of that
+    axis. A profile whose maximum sits below a length the pipeline really
+    produces does not fail at build time: `set_input_shape` fails on the first
+    real call, the output shape stays -1, and the generation dies allocating a
+    negative tensor. That failure is recorded in flux_engines.vae_profiles'
+    docstring and it is the reason profiles are written down rather than
+    inferred - so the declared range has to be checked against a capture of the
+    real thing rather than against the reasoning that produced it.
+
+    Reports every distinct shape per input, with how many forwards had it.
+    """
+    import json
+    import pathlib
+
+    import torch
+
+    directory = pathlib.Path("/onnx") / f"{spec_name}-calibration"
+    out: dict = {"dir": str(directory)}
+    found = sorted(directory.glob("samples*.pt"))
+    if not found:
+        raise RuntimeError(f"no samples*.pt under {directory}")
+    if (directory / "meta.json").exists():
+        meta = json.loads((directory / "meta.json").read_text())
+        out["capture"] = {k: v for k, v in meta.items()
+                          if k not in ("experts",)}
+
+    for path in found:
+        # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors; weights_only=True loads tensors only, never pickled code
+        rows = torch.load(path, map_location="cpu", weights_only=True)
+        shapes: dict = {}
+        for row in rows:
+            for name, value in row.items():
+                key = str(tuple(value.shape))
+                bucket = shapes.setdefault(name, {})
+                bucket[key] = bucket.get(key, 0) + 1
+        timesteps = sorted(float(r["timestep"].flatten()[0]) for r in rows
+                           if "timestep" in r)
+        # How many text positions actually carry a token. The engine's contract
+        # is `cat([byt5, mllm])` with no mask and every supplied position valid,
+        # so serving will feed it the trimmed stream - while diffusers' pipeline
+        # pads, and this capture recorded what diffusers passed. If the padding
+        # is exactly zero the valid length is recoverable from the tensors; if
+        # it is not, the capture has to record the masks instead, because
+        # calibrating at a length the engine never sees collects ranges for a
+        # computation it never performs.
+        occupancy: dict = {}
+        for name in ("encoder_hidden_states", "encoder_hidden_states_2"):
+            if name not in rows[0]:
+                continue
+            counts = []
+            for row in rows:
+                stream = row[name].float().abs().sum(dim=-1)[0]
+                nonzero = (stream > 0).nonzero().flatten()
+                last = int(nonzero[-1]) + 1 if nonzero.numel() else 0
+                counts.append({"positions": int(stream.shape[0]),
+                               "nonzero_positions": int((stream > 0).sum()),
+                               "last_nonzero": last})
+            occupancy[name] = {
+                "distinct": sorted({(c["positions"], c["nonzero_positions"],
+                                     c["last_nonzero"]) for c in counts}),
+                "contiguous_prefix": all(
+                    c["nonzero_positions"] == c["last_nonzero"] for c in counts),
+            }
+        entry = {"samples": len(rows), "shapes": shapes, "occupancy": occupancy,
+                 "dtypes": {n: str(v.dtype) for n, v in rows[0].items()},
+                 "timesteps": [round(t, 1) for t in timesteps]}
+        out[path.name] = entry
+        print(f"\n[calx] {path.name}: {len(rows)} forwards", flush=True)
+        for name, bucket in sorted(shapes.items()):
+            for shape, count in sorted(bucket.items(), key=lambda kv: -kv[1]):
+                print(f"[calx]   {name:26s} {shape:28s} x{count}", flush=True)
+        for name, row in occupancy.items():
+            print(f"[calx]   {name}: (positions, nonzero, last_nonzero) "
+                  f"{row['distinct']}, contiguous prefix "
+                  f"{row['contiguous_prefix']}", flush=True)
+    print(f"\n[calx] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="L4",
+              volumes={"/cache/hf": hf_cache}, memory=64_000, timeout=3600)
+def inspect_text_masks(variant: str = PRIMARY, prompts: int = 3) -> dict:
+    """How many text positions are actually valid. Text encoders only, on an L4.
+
+    This is the number four separate decisions turn on, and none of them can be
+    settled without it:
+
+      * **The trim width.** `trim_joint_text` keeps a fixed
+        `text_len + text_2_len` = 512 positions of the validity-ordered
+        concatenation and drops the mask. That is exact if and only if every
+        kept position is valid. Phase 2 reported "about 19 real tokens in a
+        stream padded to 1,985", and 19 is a prompt's token count, which is not
+        necessarily the mask's valid count - a chat template contributes
+        positions too.
+      * **The engine's profile.** video_profiles offers `encoder_hidden_states`
+        a range of 1..256..512 while the pipeline passes 1000. One of those is
+        the engine's contract and the other is what diffusers pads to, and a
+        profile whose max sits under a length serving really sends fails on the
+        first call with the output shape left at -1.
+      * **The calibration.** The captured arrays are 1000 positions wide with
+        all 1000 non-zero, so the padding is not zero and the valid prefix
+        cannot be recovered from the tensors. Calibrating at a width the engine
+        never sees collects ranges for a computation it never performs.
+      * **The unresolved 7.14%.** docs/video-amplification.md records the
+        trimmed clip as 7.14% different and measurably stiller, attributed to
+        chaotic amplification of a per-call difference measured at 8.87e-06. If
+        the trim keeps zeroed-but-unmasked positions, that per-call difference
+        is not sub-epsilon and the attribution is wrong.
+
+    Text encoders only, so it costs an L4 and seconds rather than an H200 and
+    half an hour. The masks are read off whatever the pipeline's own
+    `encode_prompt` returns, by signature, because guessing its return shape is
+    how this project has lost hours before.
+    """
+    import inspect
+    import json
+
+    import torch
+    from diffusers import HunyuanVideo15Pipeline
+
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from video_score import CALIBRATION_PROMPTS
+
+    repo = T2V_VARIANTS[variant]
+    # The transformer is left behind - 8.33B would not fit an L4 and this probe
+    # has no use for it. The VAE is not: the pipeline's __init__ reads
+    # `self.vae.config.latent_channels` behind a `hasattr(self, "vae")` guard,
+    # which a None vae passes and then fails on. It is a few hundred MB, so it
+    # rides along rather than being worked around.
+    pipe = HunyuanVideo15Pipeline.from_pretrained(
+        repo, transformer=None, dtype=torch.bfloat16).to("cuda")
+
+    sig = inspect.signature(pipe.encode_prompt)
+    out: dict = {"repo": repo,
+                 "encode_prompt_signature": str(sig)[:600],
+                 "prompts": []}
+    print(f"[mask] encode_prompt{sig}", flush=True)
+
+    for i in range(min(prompts, len(CALIBRATION_PROMPTS))):
+        prompt = CALIBRATION_PROMPTS[i]
+        kwargs: dict = {"prompt": prompt}
+        if "device" in sig.parameters:
+            kwargs["device"] = torch.device("cuda")
+        if "num_videos_per_prompt" in sig.parameters:
+            kwargs["num_videos_per_prompt"] = 1
+        with torch.no_grad():
+            returned = pipe.encode_prompt(**kwargs)
+        if not isinstance(returned, (tuple, list)):
+            returned = (returned,)
+
+        row: dict = {"prompt": prompt[:70], "returned": []}
+        for position, value in enumerate(returned):
+            if not torch.is_tensor(value):
+                row["returned"].append({"index": position,
+                                        "type": type(value).__name__})
+                continue
+            entry = {"index": position, "shape": list(value.shape),
+                     "dtype": str(value.dtype)}
+            # A mask is the thing whose values are all 0 or 1. Identified by
+            # content rather than by its position in the tuple, so a diffusers
+            # reordering cannot make this read the wrong tensor.
+            flat = value.flatten().float()
+            if flat.numel() and bool(((flat == 0) | (flat == 1)).all()):
+                entry["looks_like_a_mask"] = True
+                entry["valid_positions"] = int(flat.sum())
+                entry["total_positions"] = int(flat.numel())
+            row["returned"].append(entry)
+        out["prompts"].append(row)
+        print(f"\n[mask] prompt {i}: {prompt[:62]}", flush=True)
+        for entry in row["returned"]:
+            if entry.get("looks_like_a_mask"):
+                print(f"[mask]   mask  {entry['shape']}  "
+                      f"{entry['valid_positions']} valid of "
+                      f"{entry['total_positions']}", flush=True)
+            elif "shape" in entry:
+                print(f"[mask]   tensor {entry['shape']} {entry['dtype']}",
+                      flush=True)
+    print(f"\n[mask] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=64_000, timeout=3600)
+def repair_graph_sequences(onnx_dir: str = "") -> dict:
+    """Fold SplitToSequence out of graphs already on the volume. Generic, CPU.
+
+    The exports now do this themselves. This is for the six graphs written
+    before they did, and it is cheap for the reason that makes the whole
+    approach viable: the weights live in the external data file and this touches
+    only the 14 MB protobuf beside them, so repairing a 28.7 GB graph costs the
+    same as repairing a 16.6 GB one.
+
+    With no argument it repairs every directory holding a transformer.onnx,
+    because leaving one behind would mean a build failing on an op the other
+    five no longer have.
+    """
+    import json
+    import pathlib
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from video_engines import fold_split_to_sequence
+
+    root = pathlib.Path("/onnx")
+    targets = ([pathlib.Path(onnx_dir)] if onnx_dir
+               else sorted(d for d in root.iterdir()
+                           if (d / "transformer.onnx").exists()))
+    if not targets:
+        raise RuntimeError(f"no graph under {root}")
+
+    out: dict = {"repaired": {}}
+    for directory in targets:
+        report = fold_split_to_sequence(directory / "transformer.onnx")
+        out["repaired"][directory.name] = {
+            k: v for k, v in report.items() if k != "onnx"}
+        print(f"[fix] {directory.name}: folded {report['folded']}, removed "
+              f"{report['sequence_at_removed']} SequenceAt, "
+              f"{len(report['skipped'])} skipped, "
+              f"{report['remaining_sequence_ops'] or 'no sequence ops left'}",
+              flush=True)
+    onnx_cache.commit()
+    bad = {name: row for name, row in out["repaired"].items()
+           if row["remaining_sequence_ops"] or row["skipped"]}
+    out["blocking"] = bad
+    print(f"\n[fix] {json.dumps(out, indent=2)}", flush=True)
+    print("\n[fix] " + ("every graph is free of sequence ops"
+                        if not bad else
+                        f"still unbuildable: {sorted(bad)}"), flush=True)
+    return out

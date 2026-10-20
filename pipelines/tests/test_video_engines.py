@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
+    fold_split_to_sequence,
     attention_matmuls,
     check_spec_against_model,
     HUNYUAN_15_720P,
@@ -865,6 +866,66 @@ def test_attention_matmuls_survive_the_transpose_an_unoptimised_export_adds():
           f"Cast, with 3 projections rejected")
 
 
+def test_fold_split_to_sequence_rewrites_only_what_it_understands():
+    """The one graph surgery, and the groups it declines to touch.
+
+    Two requirements collided: the keep-list needs parameter names, which the
+    exporter's optimiser destroys, and TensorRT cannot parse the
+    SplitToSequence/SequenceAt pair the exporter emits for torch.chunk when the
+    optimiser is off. Folding the pair back into a plain Split satisfies both,
+    and it must not touch anything else - a wrong fold here is a wrong clip.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    inits = [
+        numpy_helper.from_array(np.array([2, 2], dtype=np.int64), "sizes"),
+        numpy_helper.from_array(np.array(0, dtype=np.int64), "i0"),
+        numpy_helper.from_array(np.array(1, dtype=np.int64), "i1"),
+        numpy_helper.from_array(np.array(1, dtype=np.int64), "j1"),
+    ]
+    nodes = [
+        # A group that folds: explicit sizes, indices 0 and 1, both SequenceAt.
+        helper.make_node("SplitToSequence", ["x", "sizes"], ["seq"],
+                         name="/good", axis=1),
+        helper.make_node("SequenceAt", ["seq", "i0"], ["a"], name="/at0"),
+        helper.make_node("SequenceAt", ["seq", "i1"], ["b"], name="/at1"),
+        # A group that must be left alone: index 1 only, so 0..n-1 does not hold
+        # and folding would silently renumber the pieces.
+        helper.make_node("SplitToSequence", ["x", "sizes"], ["seq2"],
+                         name="/gappy", axis=1),
+        helper.make_node("SequenceAt", ["seq2", "j1"], ["c"], name="/at2"),
+        helper.make_node("Add", ["a", "b"], ["out"], name="/add"),
+    ]
+    graph = helper.make_graph(
+        nodes, "folds",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 4])],
+        [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 2])],
+        initializer=inits)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "s.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+        report = fold_split_to_sequence(path)
+        after = onnx.load(str(path), load_external_data=False).graph
+
+    assert report["folded"] == 1, report
+    assert report["sequence_at_removed"] == 2, report
+    assert len(report["skipped"]) == 1, report["skipped"]
+    assert "0..n-1" in report["skipped"][0]["why"], report["skipped"]
+    # The folded group is now one Split with both outputs, in index order, and
+    # carrying the original sizes input rather than a guessed num_outputs.
+    split = [n for n in after.node if n.op_type == "Split"]
+    assert len(split) == 1, [n.op_type for n in after.node]
+    assert list(split[0].output) == ["a", "b"], list(split[0].output)
+    assert list(split[0].input) == ["x", "sizes"], list(split[0].input)
+    # And the group it declined is untouched, so nothing silently changed shape.
+    assert report["remaining_sequence_ops"] == {"SplitToSequence": 1,
+                                                "SequenceAt": 1}, report
+    print("[ok] one chunk group folded to Split, one declined and left intact")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -891,4 +952,5 @@ if __name__ == "__main__":
     test_plan_size_gate_reproduces_both_measured_flux_plans()
     test_spec_gate_rejects_a_keep_list_that_names_a_container()
     test_attention_matmuls_survive_the_transpose_an_unoptimised_export_adds()
+    test_fold_split_to_sequence_rewrites_only_what_it_understands()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")

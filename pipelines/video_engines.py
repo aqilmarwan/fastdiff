@@ -902,6 +902,146 @@ def attention_matmuls(graph, max_hops: int = 4) -> list:
             and not any(from_weight(i) for i in node.input)]
 
 
+def fold_split_to_sequence(onnx_path, out_path=None) -> dict:
+    """Rewrite SplitToSequence + SequenceAt back into a plain Split.
+
+    The one graph surgery this project performs, and it exists because two
+    requirements collided head-on:
+
+      * The keep-list anchors on parameter names, and the dynamo exporter's
+        optimiser renames every tensor it rewrites - including `proj_out`, the
+        output layer. So exports run with `optimize=False`.
+      * Without the optimiser, `torch.chunk` lowers to `SplitToSequence`
+        followed by one `SequenceAt` per piece, and **TensorRT cannot parse
+        either**: `UNSUPPORTED_NODE ... operator: SequenceAt`. The FP8 build
+        died on exactly that, 111 SplitToSequence and 650 SequenceAt on
+        Hunyuan, 43 and 248 on Wan - which is the per-block modulation's
+        `.chunk(6, dim=1)` and nothing else.
+
+    So rather than choosing between a nameable graph and a buildable one, the
+    sequence pair is folded back into the `Split` the optimiser would have
+    produced. Narrow by construction: it touches no initializer, so every
+    parameter name survives, and it rewrites only groups it fully understands -
+    anything else is left alone and reported rather than guessed at.
+
+    Cheap in a way worth stating: the model's 16.6 GB lives in the external data
+    file, and this rewrites only the 14 MB protobuf beside it. Writing in place
+    (`out_path=None`) leaves that external file untouched, so a 16.6 GB model is
+    repaired for the cost of its graph.
+    """
+    import onnx
+    from onnx import numpy_helper
+
+    onnx_path = Path(onnx_path)
+    model = onnx.load(str(onnx_path), load_external_data=False)
+    graph = model.graph
+
+    inline: dict = {}
+    for init in graph.initializer:
+        if init.data_location == onnx.TensorProto.EXTERNAL:
+            continue
+        try:
+            inline[init.name] = numpy_helper.to_array(init)
+        except Exception:                               # noqa: BLE001 - optional
+            continue
+    for node in graph.node:
+        if node.op_type == "Constant":
+            for attr in node.attribute:
+                if attr.name == "value":
+                    try:
+                        inline[node.output[0]] = numpy_helper.to_array(attr.t)
+                    except Exception:                   # noqa: BLE001 - optional
+                        pass
+
+    consumers: dict = {}
+    for index, node in enumerate(graph.node):
+        for name in node.input:
+            consumers.setdefault(name, []).append(index)
+
+    def attribute(node, name, default=None):
+        for attr in node.attribute:
+            if attr.name == name:
+                return onnx.helper.get_attribute_value(attr)
+        return default
+
+    folded, skipped, drop = 0, [], set()
+    new_nodes: dict = {}
+    for index, node in enumerate(graph.node):
+        if node.op_type != "SplitToSequence":
+            continue
+        pieces, bad = [], None
+        for other in consumers.get(node.output[0], ()):
+            consumer = graph.node[other]
+            if consumer.op_type != "SequenceAt":
+                bad = f"consumed by {consumer.op_type}"
+                break
+            position = inline.get(consumer.input[1])
+            if position is None:
+                bad = "SequenceAt index is not a readable constant"
+                break
+            pieces.append((int(position), other, consumer.output[0]))
+        if bad is None and not pieces:
+            bad = "no SequenceAt consumers"
+        if bad is None:
+            # keepdims only matters when `split` is a scalar, and a scalar split
+            # with keepdims=0 squeezes the axis - which Split does not do, so
+            # that case needs an extra node and is left alone instead.
+            sizes = inline.get(node.input[1]) if len(node.input) > 1 else None
+            scalar = sizes is not None and sizes.ndim == 0
+            if scalar and attribute(node, "keepdims", 1) != 1:
+                bad = "scalar split with keepdims=0 would need a Squeeze"
+        if bad is None:
+            positions = sorted(p for p, _, _ in pieces)
+            if positions != list(range(len(positions))):
+                bad = f"SequenceAt indices are {positions}, not 0..n-1"
+        if bad is not None:
+            skipped.append({"node": node.name or f"#{index}", "why": bad})
+            continue
+
+        outputs = [name for _, _, name in sorted(pieces)]
+        axis = attribute(node, "axis", 0)
+        split = onnx.helper.make_node(
+            "Split", list(node.input[:1]), outputs,
+            name=(node.name or f"split_{index}") + "_folded", axis=int(axis))
+        sizes = inline.get(node.input[1]) if len(node.input) > 1 else None
+        if sizes is not None and sizes.ndim == 1:
+            # Explicit sizes ride along as Split's second input, unchanged.
+            split.input.append(node.input[1])
+        else:
+            split.attribute.append(
+                onnx.helper.make_attribute("num_outputs", len(outputs)))
+        new_nodes[index] = split
+        drop.update(other for _, other, _ in pieces)
+        folded += 1
+
+    kept = []
+    for index, node in enumerate(graph.node):
+        if index in drop:
+            continue
+        kept.append(new_nodes.get(index, node))
+    del graph.node[:]
+    graph.node.extend(kept)
+
+    out_path = Path(out_path) if out_path else onnx_path
+    # Never with save_as_external_data: the data file already exists next to the
+    # graph and is not being changed. Rewriting it would turn a 14 MB edit into
+    # a 16.6 GB one.
+    onnx.save(model, str(out_path))
+    remaining: dict = {}
+    for node in graph.node:
+        if node.op_type.startswith("Sequence") or node.op_type == "SplitToSequence":
+            remaining[node.op_type] = remaining.get(node.op_type, 0) + 1
+    report = {"onnx": str(out_path), "folded": folded,
+              "sequence_at_removed": len(drop), "skipped": skipped,
+              "remaining_sequence_ops": remaining,
+              "nodes_before": len(kept) + len(drop) - folded + folded,
+              "nodes_after": len(graph.node)}
+    log.info("folded %d SplitToSequence groups, removed %d SequenceAt, "
+             "%d skipped, %s left", folded, len(drop), len(skipped),
+             remaining or "no sequence ops")
+    return report
+
+
 def weight_name_origins(onnx_path, prefix: str = "m.") -> dict:
     """How much of a graph's weight still carries its parameter name.
 
@@ -1321,7 +1461,16 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
         # 2.6B SDXL export on a 44 GB card. TensorRT folds during the build.
         do_constant_folding=fold,
     )
+    # Immediately, and in place. With `optimize=False` the exporter leaves
+    # torch.chunk as SplitToSequence plus one SequenceAt per piece, and
+    # TensorRT cannot parse either - so a graph that skipped this step is
+    # exportable and unbuildable, which is the worst of the two states to leave
+    # an artifact in. Costs the 14 MB protobuf, not the weights beside it.
+    sequences = (fold_split_to_sequence(path)
+                 if optimize is False else {"folded": 0, "skipped": []})
     return {"onnx": str(path), "dims": str(dims_path), "shape": shape,
+            "sequences_folded": sequences.get("folded", 0),
+            "sequences_skipped": sequences.get("skipped", []),
             "masks_neutralised": masks, "blocks_trimmed": trimmed,
             "graph": "bespoke" if bespoke else "wrapped",
             "joint_text_keep": keep, "norms_patched": norms,
@@ -1508,6 +1657,16 @@ def onnx_calibration_arrays(samples: list, spec: VideoSpec,
         "shape_groups": len(groups),
         "discarded_other_shapes": len(samples) - len(chosen),
         "chosen_shapes": {n: list(s) for n, s in key},
+        # Every group, not only the chosen one. The discarded groups are other
+        # prompts' text lengths, and those are exactly the numbers the TensorRT
+        # profile has to cover - a profile whose max sits below a length the
+        # pipeline really produces fails on the first call, with the output
+        # shape left at -1.
+        "all_shape_groups": [
+            {"samples": len(rows),
+             "shapes": {n: list(s) for n, s in group_key}}
+            for group_key, rows in sorted(groups.items(),
+                                          key=lambda kv: -len(kv[1]))],
         "group_sizes": sorted((len(rows) for rows in groups.values()),
                               reverse=True),
         "timestep_span": round(timestep_span(spread), 1),
