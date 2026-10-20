@@ -833,6 +833,25 @@ Cinema, for **T2V and I2V**, at **1280 x 720 and 720 x 1280** (Quick: 1280 x 704
    model do less work makes the clip calmer until measured otherwise. **Every gate
    comparison uses at least four paired seeds per arm**: single pairs have been wrong in
    both directions (a 14.6% drop that was noise, a 42-52% drop that was really 31.9%).
+   **Precision.** The reference is the released model in bf16, and every engine is
+   gated against those same reference clips, whatever it runs in. An FP8 engine built
+   through the ONNX route has an fp16 base, not bf16 (ModelOpt's ONNX path is
+   numpy-based and numpy has no bfloat16; engine track, 2026-10-20). So: gate it
+   against the bf16 reference, never against its own fp16 export; and treat no
+   Phase 2/3 number as evidence about an FP8 engine, since those runs were bf16.
+   That route stacks two changes, and only the second is quantisation: report
+   **bf16 to fp16** (the fp16 base against the bf16 reference) and **fp16 to FP8**
+   as two numbers, never folded into one, so neither is charged to the other or
+   hidden by it.
+
+   **Tolerances are per model and per precision, measured, never inherited.** Each
+   band comes from that model's own noise floor at that precision. Hunyuan's bf16
+   floor measured exactly zero (byte-identical over four runs), so its tolerance
+   came from VAE tiling instead; its fp16 floor must be measured before it bounds
+   anything. Wan's floor has not been measured at any precision, and it does not
+   inherit Hunyuan's: it runs an fp32 VAE and a second-order multistep solver.
+   Until a model's floor at a precision is measured, an engine at that precision
+   cannot pass the gate.
 5. Licence records: Wan 2.2 Apache-2.0; Lightning Apache-2.0; any other distilled
    checkpoint's licence verified and recorded.
 
