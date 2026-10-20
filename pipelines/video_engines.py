@@ -209,6 +209,7 @@ def write_dims(spec: VideoSpec, onnx_dir: Path, height: int, width: int,
         dims.update(extra)
     path = onnx_dir / "dims.json"
     path.write_text(json.dumps(dims, indent=2) + "\n")
+    # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- "tokens" here is a sequence-length count, not a credential; every value logged is a shape
     log.info("wrote %s: %s tokens at %dx%d/%df (%s)", path, dims["tokens"],
              width, height, frames, precision)
     return path
@@ -1238,6 +1239,7 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
         text_dynamic_shapes(spec, using_dynamo,
                             varargs=takes_varargs(traced)) or {})
 
+    # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- "tokens" here is a sequence-length count, not a credential; every value logged is a shape or an input name
     log.info("exporting %s %s ONNX: opset %d, %s tokens, inputs %s, text %s",
              spec.name, precision, opset, shape["tokens"], names,
              "static" if static_text else "dynamic")
