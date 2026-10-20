@@ -1087,6 +1087,65 @@ is what answers it. The profile rule now follows the export's own
 directions, and the plan builders compute profiles from the spec instead of
 trusting a file written hours earlier.
 
+## The graphs do not build at the envelope, and that is not an FP8 problem
+
+The **fp16 reference** plan - no quantisation anywhere in it - fails:
+
+    Could not find any implementation for node
+    {ForeignNode[...node__unsafe_view + node_view_411 + node_view_412]}
+    cheapest tactic found: 917,554,176,000 bytes
+
+917 GB is `75,600^2 x 40 heads x 4 bytes`: the attention score matrix in fp32.
+TensorRT is not fusing this attention, so every tactic it can find materialises
+that matrix, and none of them fit on any card that exists. Attention in these
+graphs is **decomposed** - 774 MatMuls with Softmax between pairs, no single
+attention op - so TensorRT has to pattern-match it, and the failing node is
+wrapped in `__unsafe_view` and two `view` nodes sitting inside the pattern.
+
+That is the residue `optimize=False` leaves behind, which inverts the trade made
+for the keep-list: **a nameable graph that cannot be built is worth nothing.**
+
+### Shape is not a usable anchor, measured
+
+If the optimiser has to go back on, the keep-list needs an anchor that survives
+it. Weight shape was the obvious candidate - Hunyuan's modulation is 54
+identical 12288x2048 matrices - and it is exact if and only if the shapes of
+protected weights never occur among unprotected ones. On a meta-device model:
+
+| | colliding shapes | hot modules wrongly protected |
+|---|---|---|
+| Hunyuan conservative | 2 | **444** |
+| Hunyuan aggressive | 2 | **444** |
+| Wan conservative | 1 | **320** |
+
+Wan's `condition_embedder.time_embedder.linear_2` is 5120x5120 and so are all
+120 of `blocks.N.attn1.to_q/k/v`. A shape-anchored keep-list would hold 320
+hot-path projections out of FP8 and report that it had protected seven modules.
+Not usable, and it fails the same way on both models.
+
+### What is left, in the order it should be tried
+
+1. **Does an optimised graph build at all.** Being tested. If it does, the
+   problem is well posed and the question becomes how to recover parameter
+   names on a graph whose optimiser renamed them.
+2. **Byte-identical matching.** The weights are the same tensors in both
+   exports; only the names differ. Hashing every 2-D initializer in the
+   nameable graph and in the buildable one recovers the mapping exactly, with
+   a check that each kept weight found exactly one match. Costs a read of both
+   files and nothing else.
+3. **Emit attention as one op.** If the optimised graph also fails to build,
+   pattern matching is the wrong thing to rely on. `torch.onnx.export`'s dynamo
+   path takes a `custom_translation_table`, so
+   `aten.scaled_dot_product_attention` could lower to a single node TensorRT
+   recognises instead of to a decomposition it has to recognise. That makes
+   fusion a non-question rather than a gamble - and it is the same mechanism
+   the torch FP8 route needs for `tensorrt.quantize_op`.
+
+If the optimised graph does not build either, the finding is larger than
+anything about FP8: these models may not be buildable as single TensorRT
+engines at 720p and five seconds, which reopens the envelope rather than the
+method.
+
 ### Still to build
 
 Wan's two bf16 graphs are exported, 28.6 GB each, 6,110 nodes, 26 distinct ops,
