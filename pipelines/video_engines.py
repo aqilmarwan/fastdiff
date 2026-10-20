@@ -1648,6 +1648,32 @@ def capture_quant_amax(transformer, samples: list, spec: VideoSpec,
             for i, row in enumerate(spread):
                 kwargs = {k: to_model(k, v) for k, v in row.items()
                           if k in spec.transformer_inputs}
+                # The masks the forward requires but the engine does not bind.
+                # All-ones, which is the graph's own contract - every supplied
+                # token is valid, and hunyuan_t2v_graph builds exactly this.
+                #
+                # It is also a *limitation* worth stating rather than hiding.
+                # The captured streams are padded as diffusers produced them
+                # (1000 Qwen positions, 17-20 valid; 256 ByT5, 0 valid), so an
+                # all-ones mask attends padding the engine will never be sent.
+                # The amax of a tensor is barely moved by that - pad embeddings
+                # are ordinary magnitudes - but activations deeper in the stack
+                # are, so these scales are approximate for Hunyuan in a way
+                # they are not for Wan, whose 512 umT5 positions are what the
+                # engine really gets. The *plan-size* ratio does not depend on
+                # scale values at all; a quality comparison does, and fixing it
+                # properly means recording the masks in the capture.
+                for name in spec.neutralised_inputs:
+                    partner = name.replace("attention_mask", "hidden_states")
+                    stream = kwargs.get(partner)
+                    if stream is None:
+                        raise ValueError(
+                            f"{spec.name}: {name} has no partner stream "
+                            f"{partner} among {sorted(kwargs)}, so its width "
+                            f"cannot be derived")
+                    kwargs[name] = torch.ones(
+                        stream.shape[0], stream.shape[1],
+                        dtype=torch.bool, device=device)
                 missing = [n for n in spec.transformer_inputs
                            if n not in kwargs]
                 for name in missing:
