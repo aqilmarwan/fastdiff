@@ -13,6 +13,26 @@
    it still clears WCAG AA, before a reviewer has to squint at it.
 ---------------------------------------------------------------------------- */
 
+/*
+ * Stand-ins for Archivo at its expanded width while it loads, so a headline
+ * wraps the same before and after the swap and the page does not jump. Sized
+ * by measurement: each size is the one under which the fewest display headings
+ * on /, /video, /pricing and /models change height when the font arrives, at
+ * six widths from 360 to 1440 (Arial 137%: 2 of 276; Roboto 140%: 1 of 276;
+ * next/font's own fallback, sized for normal width, wrapped them on fewer
+ * lines). Arial covers macOS, iOS and Windows; Roboto, Android.
+ */
+@font-face {
+  font-family: "Archivo Expanded Arial";
+  src: local("Arial"), local("ArialMT");
+  size-adjust: 137%;
+}
+@font-face {
+  font-family: "Archivo Expanded Roboto";
+  src: local("Roboto"), local("Roboto-Regular");
+  size-adjust: 140%;
+}
+
 @theme {
   /* Surfaces: four steps of near-black, solid rather than translucent, so the
      contrast test can measure what is actually painted. */
@@ -72,7 +92,7 @@
   /* Type. Archivo carries display at its expanded width; Inter Tight is the
      interface; Geist Mono for code and ids. All SIL Open Font Licence, loaded
      through next/font in app/layout.tsx. */
-  --font-display: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-display-face, var(--font-archivo)), "Archivo Expanded Arial", "Archivo Expanded Roboto", ui-sans-serif, system-ui, sans-serif;
   --font-sans: var(--font-inter-tight), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 
