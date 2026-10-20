@@ -1,0 +1,831 @@
+# Phase 4: the ONNX exports, and the three decisions taken before building
+
+Phase 4 of `docs/video-engines-prompt.md` section 8. Green-lit after the section
+7.1 stop.
+
+Section 8 asks for three things to be settled **before anything is built** - the
+frames axis, Wan's expert residency, and the keep-list - because each one changes
+what gets exported, and an export is the expensive step. All three are settled
+here, on paper, with the arithmetic shown. Results get appended as they land.
+
+## The baseline this phase measures against
+
+Not the as-shipped pipeline. Phase 3 adopted the padded-text trim as the
+reference for everything afterwards, and that decision does most of the work in
+reading any number below:
+
+| HunyuanVideo 1.5, 720p / 121f / 50 steps | seconds | peak VRAM |
+|---|---|---|
+| as shipped | 3636 | 88.4 GB |
+| **trimmed, the Phase 4 reference** | **1818** | **64.0 GB** |
+
+So FP8 on Hunyuan has to beat 1818 s, not 3636 s. FLUX.2's FP8 win was 1.35x; if
+FP8 here lands anywhere near that it is still slower than simply not building a
+12.45 GB attention mask, and `docs/fp8-when-it-pays.md` has to say so.
+
+Wan has no equivalent trim - its text is in cross-attention at under 0.5% of the
+forward - so its reference is the Phase 2 bf16 number unchanged: **984 s**, 77.9
+GB, 536 TFLOP/s achieved (54.1% of peak).
+
+## 8.1 The frames axis: fixed per engine
+
+**Decision: frames fixed, resolution fixed. One engine per envelope point.**
+
+The brief recommends this and asks for the reasoning recorded. The reasoning is
+stronger than the brief's, and it is not the same argument that applies to an
+image model:
+
+A dynamic axis costs what the kernel selection costs across its range. For a
+batch axis that is linear - twice the batch is twice the work in every kernel.
+For the **time** axis on a video DiT it is not, because the frame count enters
+the token count linearly and the token count enters self-attention
+**quadratically**:
+
+| frames | latent frames | tokens | attention work, relative |
+|---|---|---|---|
+| 1 | 1 | 3,600 | 0.001x |
+| 49 | 13 | 46,800 | 0.18x |
+| **121** | **31** | **111,600** | **1.00x** |
+
+A profile spanning 1 to 121 frames spans a factor of **961 in the dominant term**.
+TensorRT picks kernels at the opt point and tolerates the rest; there is no
+tiling or tile-quantisation strategy that is good at both ends of a 970x range.
+The FLUX engines are per-resolution for the same reason at a far smaller
+dynamic range, and that decision has held.
+
+**And the same test, applied to the text axis, gives the opposite answer.** Total
+self-attention sequence is `tokens + text`, so moving Hunyuan's text length from
+its real 19 to a 512 ceiling moves the dominant term by **0.89%**. So the text
+axis is *dynamic* and the frames axis is pinned, from one criterion rather than
+two conventions - and that is what removes the attention mask from the graph
+entirely. Phase 3's 2.00x stops being a monkeypatch on diffusers' attention
+dispatcher and becomes a property of the exported engine: variable-length
+prompts, no padding, no mask, nothing to hide.
+
+The cost, stated rather than hidden: **a 3-second clip has no engine.** It either
+gets its own build or runs on the 5-second engine with padded frames, and padding
+the time axis wastes quadratically - a 73-frame clip on the 121-frame engine does
+2.7x the attention it needs. The locked envelope is a single point (720p, 5s), so
+v1 pays nothing for this. A second duration is a second build, and that is the
+number to quote when someone asks for 3-second clips later.
+
+The token arithmetic also confirms the latent geometry independently of the
+Phase 2 run: `(frames-1)/4 + 1` latent frames, `720/8 x 1280/8` spatially, a
+`2x2` patch, giving 111,600 for Hunyuan and 75,600 for Wan - both exactly what
+the instrumented run reported. The `dims.json` written before each export uses
+these, derived, not copied from a log.
+
+## 8.2 Wan's experts: co-resident, and that is measured not predicted
+
+The brief calls residency "the problem to solve, not latency" and asks whether
+both experts fit one H200. The Phase 0 prediction was yes at both precisions.
+**Phase 2 already settled it for bf16 without anyone noticing:** the 77.9 GB peak
+was measured with both experts loaded, because `WanPipeline` holds
+`transformer` and `transformer_2` simultaneously. 57.2 GB of that is the two sets
+of weights.
+
+| | one expert | both | + activations | of 141 GB |
+|---|---|---|---|---|
+| bf16 | 28.6 GB | 57.2 GB | **77.9 GB, measured** | 55% |
+| FP8 @ 98.3% | 14.5 GB | 29.1 GB | ~49.8 GB | 35% |
+
+So **there is no mid-generation engine swap, at either precision**, and the
+sigma-boundary cost the brief worried about does not exist. That removes the
+phase's single largest engineering risk before any GPU time is spent, which is
+exactly what the brief asked the arithmetic to do.
+
+What remains real is the **build**, not the runtime. Two plans means two
+TensorRT builds at 14.29B each, and the FLUX.2 FP8 export OOMed twice before it
+was traced on CPU. The discipline from section 8 applies unchanged: FP8 pins
+`dynamo=False`, calibrate on GPU, then move the model to CPU for the trace.
+
+Since the configs are identical the graph is identical, so the export runs
+**once** and the build runs twice against different weights. That is the brief's
+own suggestion and the arithmetic supports it; whether TensorRT will rebind
+weights into one plan is a separate question and not needed, because both plans
+fit.
+
+## 8.3 Calibration: per-expert, and the uncond pass
+
+- **Per-expert for Wan.** The high-noise expert only ever sees timesteps at or
+  above the boundary. From Phase 2's measurement that is **13 of 40 steps** - and
+  that number came from the integer-timestep correction, not from `boundary_ratio`
+  read naively, which gave 12. Calibration draws from each expert's own range.
+- **The unconditional pass is in the calibration set.** Both models run true CFG
+  as two separate batch-1 forwards, so half of all transformer calls see a
+  distribution a conditional-only calibration set does not contain. This was
+  flagged on Qwen-Image and never tested. It gets tested here, as an A/B: one
+  FP8 build calibrated on conditional forwards only, one on both.
+- Motion-bearing prompts from the calibration set, never the scoring set.
+
+## 8.4 The keep-list: two builds for Hunyuan, one for Wan
+
+The guard section 8.4 asks for is now wired into the build path, not just the
+Phase 0 analysis: `disable_fp8_on_fragile_layers` computes the keep-list's
+**parameter share** against the live model via `model_probe`, logs it with the
+plan-ratio floor, and warns above 20%. It does not raise - a heavy keep-list is
+sometimes the deliberate choice, and one of the two Hunyuan builds below is
+deliberately at 33%.
+
+| build | keep-list | held out | plan-ratio floor | guard |
+|---|---|---|---|---|
+| Hunyuan A | conservative, FLUX-style | 33.1% | 0.666 | **fires** |
+| Hunyuan B | aggressive, modulation quantised | 0.3% | 0.502 | silent |
+| Wan | shared modulation held back | 1.6% | 0.508 | silent |
+
+**Hunyuan gets both builds.** Its modulation is 32.85% of its weight, which makes
+it the only checkpoint in this repo where the open question in
+`docs/fp8-when-it-pays.md` - is the modulation keep-list worth what it costs? -
+has a consequential answer either way. Building only the conservative one would
+confirm a prediction and learn nothing.
+
+## The estimate
+
+Per the brief's standing rule, the cost before the spend. H200 time, at the
+measured rates from Phases 2 and 3:
+
+| step | GPU time | note |
+|---|---|---|
+| Hunyuan bf16 export + build | ~0.6 h | dynamo traces over FakeTensors, so weights-only |
+| Hunyuan FP8 calibrate (x2 keep-lists, x2 uncond A/B) | ~1.2 h | 4 calibration runs, ~20 min each |
+| Hunyuan FP8 export + build (x2) | ~1.4 h | legacy exporter, CPU trace, two builds |
+| Wan bf16 export + build | ~0.7 h | one graph, two plans |
+| Wan FP8 calibrate, per-expert, x2 uncond A/B | ~1.0 h | |
+| Wan FP8 export + build (x2 experts) | ~1.6 h | |
+| contingency, at the historical rate | ~2.5 h | every phase so far has needed it |
+| **total** | **~9 h** | |
+
+The contingency line is not padding. Phase 2 lost an hour to a VAE OOM and Phase
+3 lost one to a cache sweep calibrated at the wrong step count; a 35% allowance
+is the measured rate on this project, not a guess.
+
+No rendering is included. Phase 4's acceptance gate is a built plan with its FP8
+tensor count and plan-size ratio recorded - latency and quality are Phase 5, and
+scoring an engine against the temporal harness needs the four-or-more paired
+seeds Phase 3 established, which is its own estimate.
+
+## 8.5 Acceptance gate, and what would stop this phase
+
+Per model and precision: plan built, FP8 tensor count and plan-size ratio
+recorded, ratio compared against the Phase 0 prediction and scored honestly.
+
+**Stop and report if a plan-size ratio comes out above 0.75.** Hunyuan A is
+*predicted* to do exactly that, which is the one case where the stop is the
+result rather than a problem: it tests the share-based method at the bad end,
+where FLUX.1 sat. A ratio above 0.75 on **Wan**, predicted at 0.50-0.58, would
+falsify the method outright and is the finding that would matter most.
+
+## Results
+
+### The spec gate, run on CPU before any export: four blocking findings
+
+`verify_export_spec` materialises each transformer on the meta device from its
+own config, reads `forward`'s real signature, and checks every field of the
+`VideoSpec` that the live model can confirm. It downloads no weights and uses no
+GPU. On its first run against Hunyuan it blocked, with four findings - **all four
+of which would have produced a wrong engine rather than an error:**
+
+| the spec said | the checkpoint says | what it would have cost |
+|---|---|---|
+| `forward` takes `guidance` | it does not; CFG is two forwards | `TypeError` at trace, the cheap one |
+| `encoder_attention_mask` omitted | it is a **required** argument | trace with a default, not what serving sends |
+| `patch_size` `(1,2,2)` | `patch_size` 1, `patch_size_t` 1 | wrong latent shape in `dims.json` |
+| 32 input channels | **65** | an engine that binds the wrong input and renders |
+
+The third and fourth are the interesting pair, because **they cancel in the token
+count.** The draft spec gave Hunyuan an 8x VAE with a 2x2 patch where it really
+has a 16x VAE with no patching; `8 x 2 == 16 x 1`, so the token count came out at
+exactly the 111,600 that Phase 2 measured on an H200 and every test passed - while
+the latent shape was `[1,32,31,90,160]` against the real `[1,65,31,45,80]`. A
+token count is not a geometry check, and `test_latent_geometry_not_just_the_token_count`
+now pins the geometry directly.
+
+Every one of these facts was already correct in
+`docs/hunyuan15-architecture.md`, read in Phase 0. They were wrong in the spec
+because the spec was written from analogy with FLUX rather than from the document
+that recorded them. **The lesson is not "read the config" - that was done. It is
+that a constant copied out of a document needs a check that it was copied right.**
+That check is now a function and costs nothing.
+
+### After the fixes: both models agree on every checkable field
+
+| | HunyuanVideo 1.5 720p T2V | Wan 2.2 A14B |
+|---|---|---|
+| transformer params | 8,326,608,160 | 14,288,491,584 per expert |
+| binds | `[1, 65, 31, 45, 80]` | `[1, 16, 21, 90, 160]` |
+| tokens | 111,600 | 75,600 |
+| `forward` requires | hidden_states, timestep, encoder_hidden_states, **encoder_attention_mask** | hidden_states, timestep, encoder_hidden_states |
+| second text stream | ByT5 glyph encoder, 1472 wide | none |
+| two experts, one graph | n/a | **configs and module lists identical** |
+
+**Section 8.2's plan is confirmed, not assumed.** The two Wan expert configs are
+byte-equal and their module lists are identical, so one export serves both plans.
+That was previously "the configs look identical"; it is now checked.
+
+### The keep-lists, priced on the live model
+
+Phase 0 computed these on a meta-device model. The build path now computes them
+too, through the same `model_probe` code, and they agree exactly:
+
+| build | keep-list holds | quantised | plan-ratio floor | Phase 0 said | guard |
+|---|---|---|---|---|---|
+| Hunyuan conservative | **33.14%** | 66.82% | **0.666** | 33.1%, 0.666 | **fires** |
+| Hunyuan aggressive | 0.50% | 99.46% | 0.503 | 0.3%, 0.502 | silent |
+| Wan, both experts | **1.63%** | 98.34% | **0.508** | 1.6%, 0.508 | silent |
+
+The aggressive number moved from 0.30% to 0.50% because the keep-list was
+changed, and the change is worth recording: the original aggressive list released
+the per-block modulators **and** the timestep embedder at the same time. That
+confounds the experiment with FLUX.1's known failure mode, so a bad result would
+have answered neither question. The two lists now differ in exactly one thing -
+whether `norm1.linear` and `norm1_context.linear` are quantised - and keeping the
+timestep embedder safe in both costs **0.2% of the weight**, which is the price of
+a clean comparison and is not worth arguing about.
+
+Wan gets **one** build. Its aggressive variant holds back 0.0%, because its only
+quantisable modulation module is the shared `time_proj`; a keep-list matching
+nothing is the documented failure that renders noise, and
+`disable_fp8_on_fragile_layers` raises on it by design. There is no second
+experiment to run there.
+
+### Five failed exports, and what each one taught
+
+The bf16 export is five attempts deep, and **not one of the five failures was a
+bug in the export code**. Each was a fact about the model that had to be
+discovered, and four of the five would have shipped silently as a wrong engine
+if the thing that caught them had not been there.
+
+| attempt | died on | the fact underneath |
+|---|---|---|
+| 1 | `dynamic_axes` is not recommended under dynamo | torch 2.9 made dynamo the default and wants `dynamic_shapes`; the FP8 path still needs the old dialect |
+| 2 | `inputs has 1 elements, but dynamic_shapes has 4` | the wrapper takes `*args`, so torch.export sees one pytree node holding a tuple |
+| 3 | `layer_norm(): input must be Tensor, not NoneType` | `image_embeds` defaults to None and is consumed **unconditionally** |
+| 4 | `GuardOnDataDependentSymNode: Eq(u0, 1)` | the forward reorders three conditioning streams with boolean indexing |
+| 5 | the equivalence gate, at 1.5e-02 | the gate was measuring the wrong thing - see below |
+
+Attempt 3 is the one worth dwelling on. `forward_requires` - the check that
+caught four spec errors before any GPU ran - did not catch `image_embeds`,
+because **a default of `None` says nothing about whether the body tolerates
+`None`.** A signature is not a contract. The only way to know was to read the
+body, which is now the third time on this project that reading beat inferring.
+
+### What reading it found: 1,985 = 729 + 256 + 1000
+
+HunyuanVideo 1.5 does not hand its blocks three conditioning streams. It
+concatenates them in validity order,
+
+    [valid_image, valid_byt5, valid_mllm, invalid_image, invalid_byt5, invalid_mllm]
+
+with a matching mask - so **every masked position is already at the tail**. And
+it decides which task it is running by inspecting a value:
+`is_t2v = torch.all(image_embeds == 0)`, after which the 729-token vision stream
+is multiplied by `0.0` and masked out entirely.
+
+729 vision semantic tokens + 256 ByT5 + 1000 Qwen2.5-VL = **1,985**, which is
+exactly the text positions Phase 2 measured inside the 12.45 GB attention mask
+on an H200. Source-reading reproducing an independent measurement to the digit
+is the check that the reading was right, and it is now a test.
+
+Three consequences, and they are what Phase 4 is actually built on:
+
+1. **The trim is a truncation.** Everything it removes was masked, so it is
+   exact by construction rather than approximately right. Phase 3 got the same
+   2.00x by patching diffusers' attention dispatcher to `index_select` inside
+   5,400 attention calls; the engine does it once, from input shapes rather than
+   from the mask's contents, so it survives into the graph.
+2. **The mask is dropped, not set to all-ones.** diffusers builds it
+   unconditionally, with no branch to skip:
+   `mask.view(b,1,1,S).repeat(1,1,S,1) & ...` at `S = 113,585`. There is nowhere
+   to put an all-ones short circuit, and leaving the ops in is worse than
+   useless: in the T2V graph the mask would be a `torch.ones` constant, which
+   ONNX constant-folding would fold into a 12.45 GB *constant baked into the
+   engine*. The operations must be absent, not constant.
+3. **A T2V engine and an I2V engine are different engines.** `image_embeds` is
+   bound as zeros, which bakes the T2V branch in. That is what locked decision 8
+   ("T2V first, I2V after") already implied; it is now a property of the
+   artifact, recorded in `dims.json`, because feeding a real image to a T2V
+   engine would take the T2V branch and ignore it in silence.
+
+So the conditioning assembly is ours, and only that: the RoPE, the time
+embedding, both context embedders, all 54 blocks, the output projection and the
+unpatchify are the model's own modules in the model's own order.
+
+### The gate that failed, and why it was the gate that was wrong
+
+A bespoke graph needs a proof that it is the same model, and the first version
+of that proof compared a full forward against bf16 epsilon. It failed at
+**1.5e-02**, twice epsilon. Three measurements sorted out what that meant:
+
+| measurement | result | what it rules out |
+|---|---|---|
+| control: pad the mllm stream to 1000 vs 500, same real tokens | **exactly 0.0** | there is no accumulation noise floor to normalise against, and masked positions are neutral *to the bit* |
+| one block, latent stream | 4.0e-06 | the attention truncation |
+| one block, text stream | 6.0e-04 | the stream assembly |
+| ByT5 embedder | **exactly 0.0** | the unmasked embedder |
+| token refiner | 4.4e-03 | the masked embedder - the worst component, still under epsilon |
+| **one full forward, 54 blocks** | **1.5e-02** | nothing: it is 3.4x the worst component |
+
+Every component is equivalent to within bf16 accumulation. One forward is not,
+by a factor of 3.4. That is `docs/video-amplification.md`'s thesis arriving
+somewhere new - **Phase 2 measured this same trim at 8.87e-06 per attention call
+and the finished clip was 7.14% different** - and it means the structural claim
+is testable per component and *not* testable on the output. So the gate is per
+component, and the forward numbers are reported as context without a verdict.
+
+One detail that decides where the gate may run: the token refiner comparison is
+**exactly zero on CPU and 4.4e-03 on an H200**. The noise floor is a property of
+the kernels, so a gate that passes on a laptop says nothing about the card that
+serves, and this one runs on the card.
+
+It also moved off the CPU for a plainer reason. For one revision the gate ran
+inside the bf16 export on CPU, where two 8.33B forwards over a 9,185-token joint
+sequence cost most of an hour - more than the export it was guarding. **A gate
+nobody can afford to run is not a gate.** On an H200 it is a minute.
+
+### Two bugs the gate found in itself
+
+Both would have reported success:
+
+- The maskless processor was installed by duck-typing any module with `to_q` and
+  `add_q_proj`, which caught the token refiner's own attention - a module with a
+  different processor, no `norm_q`, and no mask problem. It now matches the
+  processor class it replaces, which is narrower and says what it means.
+- Installing it mutates the model, and the gate uses one model for both arms. On
+  the second frame count the "reference" was already maskless, so it compared the
+  graph against itself and reported a perfect match. A green result that proves
+  nothing is worse than a red one, so the processors are snapshotted and
+  restored.
+
+### Two more dtype failures, and both were the same mistake
+
+| attempt | died on | the fact underneath |
+|---|---|---|
+| 6 | `inputs has 5 elements, but dynamic_shapes has 1` | the bespoke graph has named parameters where the generic wrapper has `*args` |
+| Wan 1-2 | `Input type (float) and bias type (c10::BFloat16)` | `next(parameters()).dtype` reports float32 for a 99.8% bf16 model |
+
+Attempt 6 is the mirror image of attempt 2, and its docstring had predicted it
+exactly - "a parameter rather than a constant so that it stays wrong-proof if
+the wrapper ever gains an explicit signature" - and then it was called with the
+default. **A parameter nobody passes is a constant.** The nesting is read off the
+module about to be traced now.
+
+Wan's is the better finding, and it took one print after two wrong guesses:
+
+    parameter dtypes {'torch.float32': 0.03, 'torch.bfloat16': 14.26} B
+    first() torch.float32, patch_embedding weight bfloat16 bias bfloat16
+    keep_in_fp32 ['rope', 'time_embedder', 'scale_shift_table', 'norm1', 'norm2', 'norm3']
+
+diffusers keeps six of Wan's modules in fp32 deliberately, and one of them
+iterates first. So `next(parameters()).dtype` - the usual idiom, and the one
+`flux_engines` also uses - reports float32 for a model whose compute is 99.8%
+bf16, and every dummy built from it was float32. `model_dtype` counts by
+parameter instead. **It has not bitten on FLUX because neither FLUX transformer
+declares `_keep_in_fp32_modules`, which is luck rather than design**, and worth
+knowing before a third architecture arrives.
+
+The two guesses spent before measuring both went into the timestep, and reading
+Wan's embedder showed why they could not have worked: it already casts the
+timestep to its own dtype. The timestep is per-spec now, recording what each
+model actually does - Hunyuan's `time_embed` keeps whatever dtype it is given,
+so a float32 timestep there makes the modulation float32 and attention fails
+with `query.dtype: BFloat16 ... value.dtype: float`.
+
+### And one decision that fell out of a failure
+
+Wan then got **past** tracing and failed in FX decomposition, with
+`Expected same OpOverload packet, got prim.device != aten.add`. Rather than
+fight it: **Wan does not need the dynamic text axis at all.** That axis exists
+for one reason, to make padding unnecessary so that no mask is needed, and Wan's
+text reaches the blocks through *cross*-attention at a fixed 512 umT5 positions
+with no joint mask anywhere. So it is exported static, with the legacy exporter,
+which also lines its bf16 path up with the FP8 one the brief already pins to
+`dynamo=False`.
+
+The rule is now derived rather than configured: a model needs the dynamic axis
+exactly when it has a mask to neutralise.
+
+### The bf16 export, read back from disk
+
+| | |
+|---|---|
+| directory | `hunyuanvideo15-720p-t2v-1280x720-121f-bf16` |
+| size | **16.59 GB** against 16.65 GB of weights |
+| nodes / distinct ops | 9,071 / 33 |
+| RMSNorms decomposed | 216 |
+| exporter | dynamo, on **CPU** |
+
+```
+hidden_states          [1, 65, 31, 45, 80]
+timestep               [1]
+encoder_hidden_states  [1, text_0, 3584]      <- dynamic
+encoder_hidden_states_2 [1, text_1, 1472]     <- dynamic, independently
+image_embeds           [1, 729, 1152]
+noise_pred             [1, 32, 31, 45, 80]
+```
+
+Three things in that listing are the phase's results rather than decoration.
+**65 channels in and 32 out** is the fact the spec gate caught before any GPU
+ran. The **two independent symbolic text dimensions** are what make the engine
+mask-free. And the largest initializer in the whole graph is a 12288x2048
+modulation weight at 25.2M elements, against the **12.57 billion** a baked mask
+would be - so the mask is genuinely absent rather than constant-folded, which
+`inspect_onnx` now checks on every export.
+
+The export cost 16.59 GB and no GPU, which settles the brief's claim about the
+dynamo exporter: it traces over FakeTensors, so a bf16 export costs its weights
+and nothing else.
+
+## The route in section 8 does not reach the envelope, and here is the measurement
+
+Wan's bf16 export then ran for over an hour on CPU with no output at all. The
+cause is structural rather than a bug, and it invalidates part of the brief.
+
+Section 8's FP8 recipe is the FLUX.2 one: calibrate with ModelOpt on GPU, pin
+`dynamo=False`, trace on CPU. The reason for pinning the legacy exporter is
+recorded in `build_engines.py` from 2024 - "the dynamo exporter mangles Q/DQ" -
+with the note that it "needs to be retested". Both halves of that recipe are now
+measured, and both fail at the locked envelope.
+
+### The legacy exporter: correct, and 5x over the memory ceiling
+
+It retains every activation, because it runs a real forward. Measured on the
+largest container Modal offers, exporting Wan's 14.29B transformer at three
+sequence lengths:
+
+| frames | tokens | seconds | peak RSS | onnx |
+|---|---|---|---|---|
+| 1 | 3,600 | 193 | 153.2 GB | 31.6 GB |
+| 5 | 7,200 | 284 | 216.1 GB | 34.6 GB |
+| 13 | 14,400 | 728 | **342.1 GB** | 40.5 GB |
+
+At 14,400 tokens - **19% of the envelope's 75,600** - peak RSS is 342.1 GB
+against **Modal's hard ceiling of 344,064 MiB**. Time is not the problem: the
+scaling factor is 0.94, so it is roughly linear in tokens and the full envelope
+projects to about 64 minutes. Memory is, and it projects to **1,674 GB** - five
+times the largest container that exists here.
+
+Three functions in this repo were also asking for *more* than that ceiling,
+including two FLUX.2 ones that predate this work and would fail at launch today.
+`MAX_MEMORY_MIB` is now a named constant, because the limit is a property of the
+platform and belongs somewhere other than inline in a decorator.
+
+### The dynamo exporter: cheap, and cannot trace a quantised model at all
+
+The retest the brief asks for, on torch 2.9.1 / ModelOpt 0.47.0, against a
+two-layer Wan quantised with `FP8_DEFAULT_CFG`:
+
+| exporter | result |
+|---|---|
+| legacy | **50 QuantizeLinear, 50 DequantizeLinear**, 2,102 nodes |
+| dynamo | `GuardOnDataDependentSymNode: Could not guard on data-dependent expression Eq(u0, 1)` |
+
+So the 2024 finding has changed shape. The legacy exporter carries ModelOpt's
+Q/DQ **correctly** - that half is fine. What fails is dynamo, and it fails
+*tracing* rather than mangling: it never gets as far as emitting Q/DQ. The
+unquantised model traces past that same step, so the data-dependent expression
+comes from ModelOpt's own quantizers.
+
+Different mechanism, same consequence: **FP8 is pinned to the legacy exporter,
+and the legacy exporter cannot reach the envelope.**
+
+> A correction. The first run of this retest reported "dynamo still does not
+> carry ModelOpt's Q/DQ", and it had not tested that. Both arms had died
+> earlier - the legacy one on `aten::rms_norm`, because the test called
+> `torch.onnx.export` directly and skipped `patch_norms_for_export`. The test
+> now patches the norms and prints the **root cause** rather than the first 200
+> characters, since torch's ONNX errors put the actual cause after several
+> paragraphs of advice. "dynamo loses Q/DQ" and "dynamo cannot trace this" are
+> different findings with different fixes, and only the first would have been
+> about Q/DQ at all.
+
+### The route that does work: quantise the graph, not the model
+
+ModelOpt has an ONNX-side PTQ path, and it is in the installed stack once the
+`[onnx]` extra is asked for rather than the `[torch]` one that modelopt 0.47
+dropped:
+
+    modelopt.onnx.quantization.quantize(
+        onnx_path, quantize_mode='int8' | 'int4' | 'fp8',
+        calibration_data=<numpy array or dict of arrays>, ...)
+
+**`'fp8'` is one of the documented modes.** That changes the memory profile
+completely, because quantising an ONNX file costs its *weights* rather than its
+activations - and the bf16 ONNX already exists, verified, at 16.59 GB. It also
+takes calibration as numpy arrays, which is exactly the shape of what
+`capture_hunyuan_calibration` and `capture_wan_calibration` already record.
+
+#### Proven, on a two-layer model, for pennies
+
+Before spending GPU time capturing calibration for a 16.59 GB graph, the route
+was run end to end on a model small enough to be free:
+
+| | |
+|---|---|
+| input | fp16 ONNX, 1,789 nodes, 2.5 MB |
+| output | 1,867 nodes, **80 QuantizeLinear / 80 DequantizeLinear** |
+| zero-point dtypes | **`{'FLOAT8E4M3FN': 160}`** |
+| inputs and output | preserved exactly |
+
+**Every zero-point is FP8 E4M3 already.** That removes both of the workarounds
+the torch route existed to perform: no forcing quantizers to 8 bits, no amax
+rescale by 127/448 into INT8 Q/DQ, and no `convert_fp8_zero_points` rewrite
+afterwards. `prepare_fp8_export` and `convert_fp8_zero_points` are simply not
+needed here, which also removes the failure mode they guarded - that missing the
+rewrite builds a perfectly good INT8 engine with nothing reporting it.
+
+Four things learned getting there, each of which would have cost a real run:
+
+1. **The reference dtype moves from bf16 to fp16.** ModelOpt's ONNX machinery is
+   numpy-based and numpy has no bfloat16; a bf16 graph draws "Could not convert:
+   BFLOAT16 to a corresponding NumPy type. The original ONNX type will be
+   preserved", which is a polite way of saying the tensors are invisible to it.
+   This is a **consequence, not a detail**: every Phase 2 and Phase 3 number was
+   measured in bf16, so the engine's reference has to be re-measured in fp16 or
+   the FP8 comparison is cross-dtype.
+2. **It needs a GPU container.** TensorRT initialises during *preprocessing*,
+   before calibration runs, so a CPU container dies with "CUDA initialization
+   failure with error: 35" - a SIGABRT, not an exception, so no `try` can catch
+   it. `calibration_eps=['cpu']` does not avoid it. An L4 is enough for a proof.
+3. **Calibration arrays must be in the graph's dtype**, or onnxruntime rejects
+   them with "Unexpected input data type. Actual: (tensor(float)), expected:
+   (tensor(float16))" - after the GPU container has started.
+4. **The ONNX gets bigger, not smaller** - 1.095x here - because the weights
+   stay fp16 in the file and Q/DQ nodes are added on top. Compression happens at
+   TensorRT build time, so **section 8.5's plan-size ratio must be measured on
+   the built plan and never on the ONNX.** On this route the ONNX size carries
+   no signal at all.
+
+Two things to check before the full build, neither of them guessed:
+
+- The mode dispatch has a head-size condition on the FP8 path (`if head_size >
+  256 or head_size <= 8`). Both models are 128, so both should be inside it -
+  but "should be" is how this phase got five failed exports, so it gets read.
+- The keep-list has to be expressed as ONNX **node** names rather than torch
+  module names. That is a translation, and `quantised_param_share` cannot score
+  it the way it scores a module-name list, so the parameter-share guard needs an
+  equivalent on the graph side or Phase 4's acceptance gate loses its signal.
+
+### Both open questions, answered
+
+**The head-size condition reads better than expected and worse than it looks.**
+The full text, from `quantize`'s own source:
+
+> (3) else when `quantize_mode == "fp8"`, if `head_size > 256` or
+> `head_size <= 8` **or mha doesn't meet fp8 fMHA v2 pattern**, don't add Q/DQ
+> layers to MatMuls in MHA pattern.
+
+Both models run 128-dim heads, so the clause that was predicted is clear. The
+clause that was not predicted is the third one, and it is about graph *shape*
+rather than about the model - whether the exported attention still looks like
+the pattern TensorRT fuses. A bespoke graph that assembles its own conditioning
+and carries no mask is exactly the kind that might not.
+
+**That one ratio decides most of section 8's answer.** Phase 2 priced attention
+at 90% of Hunyuan's FLOPs and 72% of Wan's. FP8 shrinks weights, and if the
+attention MatMuls are excluded then FP8 is acting on a tenth of Hunyuan's
+arithmetic - in which case the honest answer to "does FP8 pay on video" is close
+to no, whatever the plan-size ratio comes out at.
+
+So it is measured rather than predicted, off the graph, by topology rather than
+by any naming convention: **a projection MatMul consumes a weight; an attention
+MatMul multiplies two activations.** On the bf16 Hunyuan export:
+
+| | |
+|---|---|
+| nodes | 9,071 |
+| MatMul | 774 |
+| **of which multiply two activations** | **112** |
+
+which is 54 double-stream blocks at two each, plus the token refiner. That is
+now part of `inspect_onnx`, and `inspect_fp8_graph` reports how many of those
+112 ended up behind a `DequantizeLinear` in the built FP8 graph.
+
+A direct probe of ModelOpt's own `find_nodes_from_mha_to_exclude` was written
+and then deleted rather than left half-working. It needs a calibration data
+reader it cannot be handed yet, and it cannot run against a bf16 graph at all,
+so it could never have answered before the fp16 export exists - and once that
+exists, the real build answers the question on the real artifact. A function
+whose name promises an answer it cannot reach is worse than no function.
+
+**The keep-list travels, and it is checked twice.** `graph_keep_list` resolves a
+module-name keep-list against an ONNX file, and the translation turns out to be
+exact rather than approximate, because the exporter keeps the parameter names:
+the Hunyuan graph's largest initializer is
+
+    m.transformer_blocks.9.norm1.linear.weight     [12288, 2048]
+
+which is the torch module name with the export wrapper's `m.` in front and
+`.weight` behind. Strip both and the same `matches_keep_list` that drives the
+torch path applies unchanged - one keep-list, two representations, no second
+definition to drift.
+
+Three details that each cost something to learn:
+
+- `nodes_to_exclude` **supports regular expressions**, so node names are escaped
+  and anchored. An unescaped block name would claim nodes nobody chose, because
+  `.` matches any character.
+- `use_external_data_format` must be `True`. A protobuf cannot exceed 2 GB and
+  the graph is 16.59 GB, so without it the write fails at the very end.
+- The first probe truncated `quantize`'s signature at 600 characters, which cut
+  off exactly at `nodes_to_exclude`. A probe that reads a signature should not
+  be the thing that hides it.
+
+### The three gates, and the one that can fail for a good reason
+
+| gate | catches |
+|---|---|
+| graph vs meta-model share | a keep-list that did not survive the move |
+| zero-point dtype | an INT8 engine nothing reports as INT8 |
+| kept nodes vs `DequantizeLinear` | a regex that matched nothing |
+
+The first is the new one and the one worth stating. Both FP8 builds price the
+same keep-list twice - once on the graph and once on a meta-device model, by the
+code Phase 0 used - and refuse to build if the two disagree by more than a
+point. The denominators differ on purpose: the torch share is over all
+parameters and the graph share is over quantisable weights only, because a 1-D
+initializer is not something FP8 shrinks, so the comparable pair is
+kept-over-quantisable. If they disagreed, the build would be quantising
+modulation while reporting that it is not, which is precisely the failure the
+keep-list exists to prevent and precisely the one nothing else would mention.
+
+### Wan's dynamo export: a torch bug, in one diffusers line
+
+Wan's two bf16 graphs were blocked in FX decomposition:
+
+    AssertionError: Expected same OpOverload packet,
+                    got prim.device != aten.add
+    ConversionError: Failed to decompose the FX graph for ONNX
+                     compatibility. This is step 2/3
+
+That had been read as the price of asking for dynamo when Wan did not need it,
+and the static-text/legacy pairing was adopted instead. The cost probe then
+removed that option: the legacy exporter needs 342 GB at 19% of this envelope
+against Modal's 344 GB ceiling, and since FP8 moved to the ONNX route this file
+is the *input* to the FP8 build rather than merely a reference. So the error had
+to be fixed rather than avoided.
+
+Diagnosed with three arms on a two-layer model, on CPU, in about a minute:
+
+| arm | | |
+|---|---|---|
+| `uniform` | bf16 throughout | **exported** |
+| `mixed` | diffusers' own `_keep_in_fp32_modules` applied | **FAILED** |
+| `mixed_patched` | the same, with the patch | **exported** |
+
+The failing node is diffusers' own, at `transformer_wan.py:714`:
+
+```python
+shift, scale = (self.scale_shift_table.to(temb.device)
+                + temb.unsqueeze(1)).chunk(2, dim=1)
+```
+
+and the trace the diagnosis printed says the rest:
+
+    traced_ops = ['prim.device.default', 'aten.add.Tensor', 'prim.device.default']
+
+`find_compatible_op_overload` re-dispatches the op under a `TorchDispatchMode` to
+discover which overload the promoted arguments select, and then takes
+`traced_ops[0]`. Reading `.device` off a FakeTensor dispatches `prim.device`, so
+`traced_ops[0]` is a metadata query rather than the operation, and the assertion
+fires on the wrong element.
+
+Why only Wan, and only as diffusers actually loads it: the pass runs on
+mixed-dtype nodes, and `_keep_in_fp32_modules` keeps `rope`, `time_embedder`,
+`scale_shift_table` and the norms in fp32 under a bf16 model. A bf16 Wan really
+does add fp32 to bf16. The uniformly-bf16 copy of the same model exports clean,
+which is how the trigger was identified rather than assumed.
+
+The fix is the function's own stated intent - the first traced op whose overload
+*packet* is the one being resolved - with torch's original left to raise when
+there is none, so an unresolvable promotion still fails and still fails in
+torch's words. Narrow enough to upstream.
+
+**Not the alternative.** Casting the model to a single dtype would also silence
+the pass, by changing the numbers the engine exists to reproduce. diffusers keeps
+those modules in fp32 on purpose. Silence is the wrong kind of fix for an
+assertion that is right to exist.
+
+### The reference dtype moves, and that is a real consequence
+
+`modelopt.onnx.quantization` is numpy-based and numpy has no bfloat16, so a bf16
+graph fails with "Could not convert: BFLOAT16 to a corresponding NumPy type" and
+ModelOpt's `high_precision_dtype` defaults to fp16 for everything it leaves
+alone. **An FP8 engine on this route has an fp16 reference whether anyone chose
+one or not**, while every Phase 2 and Phase 3 number is bf16. Comparing them
+would be a cross-dtype comparison dressed up as a quantisation result, so the
+reference has to be re-measured in fp16 before any FP8 number means anything.
+
+`export_hunyuan_bf16` and `export_wan_bf16` are therefore `export_*_reference`
+with a `precision` argument. The old names would have had to lie.
+
+### The keep-list could not reach the layers it named, three ways
+
+The graph-side gate was built so that section 8.5 would have a share to compare
+against. The first thing it did was fail, and it failed for three independent
+reasons. Each one alone would have produced a quantised modulation layer and a
+build log reporting that it had not.
+
+**1. The keep-list named containers.** `x_embedder` is an `nn.Module` holding a
+Conv3d called `proj`. It owns no weight, nothing iterates it, and no initializer
+carries its name. Same for `context_embedder`, whose layer is
+`context_embedder.proj_in`. `time_proj` is worse and has no fix at all: on
+Hunyuan it is the sinusoidal embedding and owns no weight at any depth, so there
+was never anything there to hold in high precision.
+
+**2. The spec gate agreed with all three**, because it compared patterns against
+`model.named_modules()`, which includes containers. Three phases of checking
+passed a keep-list in which three of eight patterns protected nothing, and
+nothing looked wrong because the `contains` patterns matched enough modulation
+to make every count plausible. That is the FLUX.2 failure exactly, from
+`disable_fp8_on_fragile_layers`' own docstring: "reusing FLUX.1's list against
+FLUX.2 matches four of seven patterns, which looks like success at build time
+and only shows up as a degraded image an hour later."
+
+The gate now compares against the modules that actually hold weights, and when a
+pattern misses it says which kind of miss it is:
+
+    'x_embedder': ['x_embedder.proj']
+    'time_proj':  []
+
+A pattern naming a container needs the child's name. A pattern with no
+candidates at any depth is a pattern with nothing to protect, and the fix is to
+delete it.
+
+**3. The exporter renames most of the weights.** Measured on the two 720p graphs
+as exported:
+
+| | named weight initializers | share of weight |
+|---|---|---|
+| HunyuanVideo 1.5 | 118 | **33.4%** |
+| Wan 2.2 (per expert) | **4** | **1.3%** |
+
+and the survivors are not a random sample. They are exactly the modulation and
+conditioning MLPs:
+
+    1,358,954,496  transformer_blocks.N.norm1.linear
+    1,358,954,496  transformer_blocks.N.norm1_context.linear
+       16,777,216  context_embedder.token_refiner.refiner_blocks.N.norm_out.linear
+        8,388,608  norm_out.linear
+        7,340,032  context_embedder.time_text_embed.text_embedder.linear_1
+          133,120  x_embedder.proj
+
+The entire main data path - every attention projection, every FFN, and
+`proj_out` - came back as `val_9711`. For Hunyuan that happens to cover most of
+what the keep-list wants, which is the kind of luck that is worse than a
+failure. It still loses `proj_out`, the output layer, which is precisely the
+kind of layer a keep-list exists to protect. For Wan it loses everything.
+
+Node names are no alternative. They come back as `node_linear_3` and
+`node_MatMul_187`, with no module path at all, on both models.
+
+The cause is `torch.onnx.export`'s own `optimize`, which renames every tensor it
+rewrites. With it off, a two-layer probe keeps **100% of weight named over the
+same 27 weight initializers** - including `proj_out`, every attention projection
+and the FFN. So video exports now default to `optimize=False`. What is given up
+is exporter-side graph tidying, which TensorRT redoes during its own build; what
+is bought is a keep-list that can name what it protects. The reference graphs are
+exported the same way on purpose, so the FP8 engine and the engine it is
+compared against differ in precision and in nothing else.
+
+#### The probe's first answer was right by accident, which is not right
+
+The first run reported 100% named with `optimize=False` while the weight count
+*fell* from 27 to 4. That should not have been believable and was not believed.
+An unoptimised export puts a Transpose between a Linear's `[out, in]` weight and
+its MatMul, so a detector looking only at direct GEMM consumers found four
+weights in a graph with dozens and computed a share over the four. `graph_weights`
+now follows Transpose, Reshape and Cast forward, and the honest answer is the
+same one - 100%, over 27 initializers in both arms.
+
+Same shape as the gate that compared a graph against itself, earlier in this
+phase, and the same rule settles it: **a green result that proves nothing is
+worse than a red one.**
+
+### And both calibration captures asked for a video they do not want
+
+The Hunyuan capture died in the VAE decode, trying to allocate **179.46 GiB on a
+139.79 GiB card**, after every forward it existed to record had already been
+recorded. Phase 2 had already measured that this decode needs tiling - 145.7 GB
+without, 44.6 GB with - and the capture simply did not enable it.
+
+The better fix is not tiling. The capture wants transformer inputs; the decode is
+waste at any memory cost, so both captures now pass `output_type="latent"`.
+Tiling is enabled as well, so that a pipeline which ignores `output_type` still
+decodes inside the card rather than taking the capture down with it.
+
+### Still to build
+
+Wan's two bf16 graphs are exported, 28.6 GB each, 6,110 nodes, 26 distinct ops,
+no mask-sized initializer and no boolean initializer, 160 activation MatMuls
+(40 blocks x 4: self-attention and cross-attention, two each). Both agree with
+their `dims.json`. They were exported before `optimize=False` became the
+default, so they are being re-made.
+
+Then: the fp16 references, the calibration captures, and the three FP8 builds. GPU spend in Phase 4 so far is a handful of short H200 runs for the
+equivalence work and the dtype isolation, plus two L4 minutes for the FP8 route
+proof - well inside the estimate. Every spec check, both cost probes, the dynamo
+diagnosis and both bf16 exports run on CPU.
+
+The fp16 re-baseline is the one item that was not in the estimate, because the
+estimate assumed bf16 throughout. It is not optional and it is not cheap: it is
+a full reference clip per model on an H200.

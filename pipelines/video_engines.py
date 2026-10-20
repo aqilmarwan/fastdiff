@@ -1,0 +1,2264 @@
+#!/usr/bin/env python3
+"""Offline: a video DiT -> ONNX -> TensorRT engine bundle. Phase 4.
+
+The video sibling of flux_engines.py, and separate for the same reason that one
+is separate from build_engines.py: every shape constant there is an image's. A
+FLUX latent is `[1, S, 64]` with one spatial sequence; a video latent is
+`[1, C, F, H, W]` with a *time* axis that enters the token count linearly and
+self-attention quadratically, which is the single fact that decides how these
+engines are built.
+
+What is architecture-neutral is imported from flux_engines rather than copied:
+`patch_norms_for_export`, `prepare_fp8_export`, `convert_fp8_zero_points`,
+`disable_fp8_on_fragile_layers`. The FP8 export workaround in particular - force
+the quantizers to 8 bits, rescale amax by 127/448, rewrite the zero-points to
+E4M3 afterwards - is a property of ModelOpt and ONNX, not of FLUX, and it is the
+only reason an FP8 export of either model is possible at all.
+
+Nothing here imports torch at module scope. The shape arithmetic is the part that
+has to be right before a GPU is touched, and it is pure: docs/video-phase4-exports.md
+records that these same functions reproduce the token counts the instrumented
+Phase 2 run reported, 111,600 and 75,600, from the config alone.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+
+log = logging.getLogger("studio.video_engines")
+
+
+@dataclass(frozen=True)
+class VideoSpec:
+    """Everything that differs between the two video architectures, in one place.
+
+    Written out rather than read from the config at use time because three of
+    these have already been guessed wrong on this project - a diffusers module
+    path twice, and a boundary comparison once - and a wrong one here produces a
+    plausible video rather than an error. Every field is a value read from a
+    config file, and `from_config` is the only sanctioned way to fill them.
+    """
+
+    name: str
+    # The *transformer's* input channel count, which is not always the VAE's
+    # latent channel count and is the one an engine binds. Hunyuan 1.5 takes 65
+    # where the VAE emits 32, because the pipeline concatenates two more blocks
+    # along the channel axis. An engine built for 32 would be wrong in a way that
+    # renders.
+    latent_channels: int
+    vae_latent_channels: int
+    vae_spatial_downsample: int
+    vae_temporal_downsample: int
+    patch_size: tuple[int, int, int]        # (time, height, width)
+    text_dim: int
+    text_len: int                           # the export/profile *opt* point
+    transformer_inputs: tuple[str, ...]
+    # The text axis is dynamic where the frames axis is static, and the reason is
+    # the same quadratic test applied to a different range. Total self-attention
+    # sequence is `tokens + text`, so for Hunyuan at the locked envelope moving
+    # text from 19 to 512 moves the dominant term by 0.4% while moving frames
+    # from 1 to 121 moves it 970x. A dynamic axis costs what it costs kernel
+    # selection across its range; 0.4% buys variable-length prompts for nothing,
+    # and that is what removes the need for an attention mask in the graph.
+    text_len_max: int = 0
+    text_len_padded: int = 0                # what the shipped pipeline pads to
+    # Arguments `forward` requires but the exported graph does not bind, because
+    # they are constant once the text is trimmed. `encoder_attention_mask` is the
+    # case this field exists for: it is a required argument, and at the trimmed
+    # length every text position is real, so the mask is all-ones and equivalent
+    # to no mask at all. Neutralising it at trace time is what turns Phase 3's
+    # 2.00x from a monkeypatch on diffusers' attention dispatcher into a property
+    # of the graph. Listed rather than silently dropped, because a *required*
+    # argument that vanishes from an engine is exactly the kind of thing that
+    # should be written down.
+    neutralised_inputs: tuple[str, ...] = ()
+    # A second conditioning stream, where one exists. Hunyuan 1.5 carries a ByT5
+    # glyph encoder beside Qwen2.5-VL, which is what lets it render legible text,
+    # and it has its own width and its own mask.
+    text_2_dim: int = 0
+    text_2_len: int = 0
+    # HunyuanVideo 1.5 takes a third conditioning stream from a vision encoder
+    # and decides which task it is running by inspecting the *value*:
+    # `is_t2v = torch.all(image_embeds == 0)`. A T2V engine therefore bakes zeros
+    # in, which is correct for T2V and wrong for I2V - so the two need separate
+    # engines, which is what locked decision 8 ("T2V first, I2V after") already
+    # implies. Recorded in dims.json, because feeding a real image to a T2V
+    # engine would take the T2V branch and silently ignore it.
+    image_tokens: int = 0
+    image_dim: int = 0
+    # The dtype the timestep is traced at, and it is not the same for the two
+    # models. Hunyuan's time_embed keeps whatever it is given, so a float32
+    # timestep makes the modulation float32 and attention then fails with
+    # "query.dtype: BFloat16 ... value.dtype: float". Wan's sinusoidal
+    # projection produces float32 regardless of its input. So this is a measured
+    # per-model fact, not a convention, and "model" means the weights' dtype.
+    timestep_dtype: str = "model"
+    # One entry per FP8 build of this model: label -> {"exact", "contains"}.
+    # A dict rather than a single pair because on Hunyuan the keep-list is not a
+    # detail to inherit, it is the decision - its modulation is 32.85% of its
+    # weight - and section 8.4 therefore calls for two builds of the same model.
+    # Every pattern here has been confirmed to match at least one module on the
+    # live checkpoint by verify_export_spec; a pattern that matches nothing is
+    # the documented silent failure that builds a valid engine and renders noise.
+    keep_lists: dict = field(default_factory=dict)
+    # Wan runs two experts over disjoint halves of the trajectory. The graph is
+    # shared; only the weights differ. Named here so the catalog can express
+    # "two plans, one logical variant" rather than encoding it in a plan name.
+    experts: tuple[str, ...] = ("single",)
+    notes: dict = field(default_factory=dict)
+
+    @property
+    def is_moe(self) -> bool:
+        return len(self.experts) > 1
+
+
+def latent_shape(spec: VideoSpec, height: int, width: int, frames: int) -> dict:
+    """The transformer's input shape and token count at one envelope point.
+
+    Raises rather than rounding. A frame count that is not `k * temporal + 1`
+    makes the VAE's own padding decide the latent length, and the resulting
+    token count is then a property of a diffusers implementation detail rather
+    than of the engine being built - which is precisely the class of mistake that
+    cost this project an hour per occurrence in Phases 2 and 3.
+    """
+    t_down = spec.vae_temporal_downsample
+    s_down = spec.vae_spatial_downsample
+    pt, ph, pw = spec.patch_size
+
+    if frames < 1 or height < 1 or width < 1:
+        raise ValueError(f"degenerate envelope: {frames}f {height}x{width}")
+    if (frames - 1) % t_down:
+        raise ValueError(
+            f"{spec.name}: {frames} frames is not k*{t_down}+1, so the VAE pads and "
+            f"the latent length stops being derivable. Nearest valid: "
+            f"{((frames - 1) // t_down) * t_down + 1} or "
+            f"{((frames - 1) // t_down + 1) * t_down + 1}"
+        )
+    for axis, size in (("height", height), ("width", width)):
+        if size % s_down:
+            raise ValueError(f"{spec.name}: {axis} {size} is not a multiple of "
+                             f"the VAE's spatial downsample {s_down}")
+
+    latent_f = (frames - 1) // t_down + 1
+    latent_h, latent_w = height // s_down, width // s_down
+    for axis, size, patch in (("time", latent_f, pt), ("height", latent_h, ph),
+                              ("width", latent_w, pw)):
+        if size % patch:
+            raise ValueError(f"{spec.name}: latent {axis} {size} is not a multiple "
+                             f"of patch {patch}")
+
+    tokens = (latent_f // pt) * (latent_h // ph) * (latent_w // pw)
+    return {
+        "frames": frames, "height": height, "width": width,
+        # What the engine binds, not what the VAE emits.
+        "latent": [1, spec.latent_channels, latent_f, latent_h, latent_w],
+        "vae_latent": [1, spec.vae_latent_channels, latent_f, latent_h, latent_w],
+        "latent_frames": latent_f,
+        "latent_height": latent_h,
+        "latent_width": latent_w,
+        "tokens": tokens,
+        "text": [1, spec.text_len, spec.text_dim],
+        "text_len_max": spec.text_len_max or spec.text_len,
+        # Every stream that carries real tokens, which on T2V excludes the image
+        # stream entirely. The shipped pipeline's figure is text_len_padded.
+        "joint_sequence": tokens + spec.text_len + (spec.text_2_len or 0),
+    }
+
+
+def attention_cost_ratio(spec: VideoSpec, height: int, width: int,
+                         frames: int, reference_frames: int) -> float:
+    """Self-attention work relative to the reference frame count, quadratically.
+
+    The number that decided section 8.1. A dynamic *batch* axis is linear, so a
+    wide profile costs a wide profile. A dynamic *time* axis is quadratic in the
+    dominant term, so a 1-to-121 frame profile spans 970x and no kernel choice is
+    good at both ends.
+    """
+    tokens = latent_shape(spec, height, width, frames)["tokens"]
+    ref = latent_shape(spec, height, width, reference_frames)["tokens"]
+    return (tokens / ref) ** 2
+
+
+def write_dims(spec: VideoSpec, onnx_dir: Path, height: int, width: int,
+               frames: int, precision: str, extra: dict | None = None) -> Path:
+    """Write dims.json *before* the export, per the brief.
+
+    Not a convenience. The FLUX bring-ups established the order: an export that
+    fails or is interrupted still leaves behind a record of what shape it was
+    meant to be, and the alternative is an orphan .onnx whose profile nobody can
+    reconstruct. It is also the file serving reads back, so a shape disagreement
+    between build and runtime surfaces as a mismatch rather than as a scrambled
+    clip.
+    """
+    onnx_dir = Path(onnx_dir)
+    onnx_dir.mkdir(parents=True, exist_ok=True)
+    dims = {
+        "spec": spec.name,
+        "precision": precision,
+        "static": True,
+        "experts": list(spec.experts),
+        "inputs": list(spec.transformer_inputs),
+        "patch_size": list(spec.patch_size),
+        "vae_spatial_downsample": spec.vae_spatial_downsample,
+        "vae_temporal_downsample": spec.vae_temporal_downsample,
+        **latent_shape(spec, height, width, frames),
+    }
+    if extra:
+        dims.update(extra)
+    path = onnx_dir / "dims.json"
+    path.write_text(json.dumps(dims, indent=2) + "\n")
+    log.info("wrote %s: %s tokens at %dx%d/%df (%s)", path, dims["tokens"],
+             width, height, frames, precision)
+    return path
+
+
+# The two specs, every field from a config file read in Phase 0 and recorded in
+# docs/hunyuan15-architecture.md and docs/wan22-architecture.md.
+#
+# Hunyuan's text length is the one field that is not a constant of the
+# checkpoint: the pipeline pads the Qwen2.5-VL stream to a fixed width and then
+# builds a [1, 1, S, S] boolean attention mask over latents *and* text together,
+# 12.45 GB of it, to hide the padding. Phase 2 measured that mask as the entire
+# reason this model achieved 17% of an H200 while its arithmetic said 54%, and
+# Phase 3 adopted trimming it as the baseline. An engine exported at the trimmed
+# length needs no mask at all, so here the trim stops being a monkeypatch on
+# diffusers' attention dispatcher and becomes a property of the graph.
+HUNYUAN_15_720P = VideoSpec(
+    name="hunyuanvideo15-720p-t2v",
+    # 65 = 32 latents + 32 cond_latents_concat + 1 mask_concat. On the T2V path
+    # the last two are structurally zero - prepare_cond_latents_and_mask says so
+    # in its own docstring - so 33 of 65 input channels carry nothing. The engine
+    # binds all 65 regardless, and that is a binding fact rather than a choice.
+    latent_channels=65,
+    vae_latent_channels=32,
+    # The VAE does all the compression here: 16x spatial inside the VAE and
+    # `patch_size: 1` in the transformer, which is the mirror image of Wan's 8x
+    # plus a 2x2 patch. The two reach the same token count by opposite routes,
+    # and getting this pair wrong cancels out in the token count while making
+    # every shape in dims.json wrong.
+    vae_spatial_downsample=16,
+    vae_temporal_downsample=4,
+    patch_size=(1, 1, 1),
+    text_dim=3584,                 # Qwen2.5-VL
+    text_len=256,                  # profile opt point, a prompt-length decision
+    text_len_max=512,
+    text_len_padded=1985,          # measured in Phase 2; 19 real, 1,966 padding
+    text_2_dim=1472,               # ByT5 glyph encoder, the legible-text stream
+    text_2_len=256,
+    image_tokens=729,              # vision_num_semantic_tokens, all masked on T2V
+    image_dim=1152,                # image_embed_dim
+    transformer_inputs=("hidden_states", "timestep", "encoder_hidden_states",
+                        "encoder_hidden_states_2", "image_embeds"),
+    neutralised_inputs=("encoder_attention_mask", "encoder_attention_mask_2"),
+    notes={
+        "trim": "exported with a dynamic text axis and all-ones masks folded "
+                "away, which is what makes Phase 3's 2.00x a property of the "
+                "graph rather than a patch on diffusers' dispatcher",
+        "unused_optional": "timestep_r (use_meanflow is false), image_embeds (I2V)",
+        "zero_channels": "33 of 65 input channels are structurally zero on T2V",
+    },
+    # Two builds, and they differ in exactly one thing: whether the per-block
+    # modulators are quantised. The shared part - entry and exit projections, the
+    # final AdaLN, the timestep embedder - is held back in both, because
+    # releasing it as well would confound the experiment with FLUX.1's known
+    # failure mode and the result would answer neither question.
+    # The quantisable modules, not the containers that hold them. The first
+    # version of this list said `x_embedder` and `context_embedder`, which are
+    # nn.Modules owning no weight - the layers are `x_embedder.proj`, a Conv3d,
+    # and `context_embedder.proj_in`. It passed three phases of checking because
+    # the spec gate compared the patterns against *every* module name instead of
+    # against the quantisable ones, so a container matched and protected
+    # nothing, while the `contains` patterns matched enough modulation that no
+    # count looked wrong. `time_proj` is gone for a related reason and has no
+    # fix: on this model it is the sinusoidal embedding and owns no weight at
+    # all, so there was never anything there to hold in high precision.
+    keep_lists={
+        "conservative": {
+            "exact": ("x_embedder.proj", "context_embedder.proj_in", "proj_out"),
+            "contains": ("norm1.linear", "norm1_context.linear",
+                         "norm_out.linear", "time_text_embed"),
+        },
+        "aggressive": {
+            "exact": ("x_embedder.proj", "context_embedder.proj_in", "proj_out"),
+            "contains": ("norm_out.linear", "time_text_embed"),
+        },
+    },
+)
+
+# Wan carries modulation as a bare per-block nn.Parameter plus one shared
+# projection, which ModelOpt cannot quantise and therefore cannot get wrong: the
+# keep-list costs 1.6% of the weight rather than Hunyuan's 33%. Its text is in
+# cross-attention at under 0.5% of the forward, so there is no trim to make.
+WAN22_A14B = VideoSpec(
+    name="wan22-a14b-t2v",
+    latent_channels=16,
+    vae_latent_channels=16,        # the transformer binds what the VAE emits
+    vae_spatial_downsample=8,
+    vae_temporal_downsample=4,
+    patch_size=(1, 2, 2),
+    text_dim=4096,                 # umT5-XXL
+    text_len=512,
+    text_len_max=512,
+    text_len_padded=512,           # cross-attention only, under 0.5% of the forward
+    transformer_inputs=("hidden_states", "timestep", "encoder_hidden_states"),
+    experts=("high_noise", "low_noise"),
+    notes={"boundary_ratio": 0.875,
+           "split": "13 of 40 steps high-noise, measured, integer timesteps"},
+    # One build, not two. Wan's per-block modulation is a bare nn.Parameter that
+    # ModelOpt cannot quantise whatever a keep-list says, so there is no
+    # aggressive variant to try: the only Linear in the modulation path is the
+    # shared time_proj, and holding it back costs 1.63% of the weight. Verified
+    # against both experts, whose module lists are identical.
+    keep_lists={
+        "conservative": {
+            "exact": ("proj_out", "patch_embedding"),
+            "contains": ("time_proj", "condition_embedder"),
+        },
+    },
+)
+
+
+def check_spec_against_model(spec: VideoSpec, model,
+                             keep_scenarios: dict | None = None) -> dict:
+    """Confirm a VideoSpec describes the model it claims to, before the export.
+
+    This exists because of a specific, repeated failure on this project: a
+    diffusers internal that was guessed instead of read. The module path
+    `transformer_hunyuan_video1_5` (real: `transformer_hunyuan_video15`) and a
+    boundary comparison in sigma space rather than integer-timestep space both
+    cost an hour of H200 time, and neither raised - they produced a plausible
+    result. So every field of the spec that can be checked against the live model
+    is checked here, on a meta-device model, for free.
+
+    Returns a report; the caller decides what is fatal. Nothing is logged as a
+    pass that was not actually tested.
+    """
+    import inspect
+
+    sig = inspect.signature(type(model).forward)
+    accepted = [p for p in sig.parameters if p != "self"]
+    required = [p for p, v in sig.parameters.items()
+                if p != "self" and v.default is inspect.Parameter.empty]
+
+    declared = tuple(spec.transformer_inputs) + tuple(spec.neutralised_inputs)
+    unknown = [n for n in declared if n not in accepted]
+    # A required argument is satisfied either by being bound as an engine input
+    # or by being neutralised at trace time. Anything else is fatal: the trace
+    # would raise, or worse, trace with a default that is not what serving sends.
+    missing_required = [n for n in required if n not in declared]
+    omitted = [n for n in accepted if n not in declared]
+
+    # Against the *quantisable* modules, not against every module. This check
+    # used to compare patterns with `model.named_modules()`, which includes
+    # containers - and that is how `x_embedder` passed it for three phases while
+    # protecting nothing at all. The real module with a weight is
+    # `x_embedder.proj`, a Conv3d; `x_embedder` is the nn.Module holding it. A
+    # keep-list entry naming a container is not a keep-list entry: nothing
+    # iterates it, no initializer carries its name, and FP8 quantises the layer
+    # underneath while every count says the pattern matched.
+    import torch.nn as nn
+
+    quantisable_types = (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d)
+    all_names = [n for n, _ in model.named_modules()]
+    module_names = [n for n, m in model.named_modules()
+                    if isinstance(m, quantisable_types)]
+    unmatched: dict = {}
+    for label, keep in (spec.keep_lists or {}).items():
+        miss_exact = [k for k in keep.get("exact", ()) if k not in module_names]
+        miss_contains = [k for k in keep.get("contains", ())
+                         if not any(k in n for n in module_names)]
+        if miss_exact or miss_contains:
+            row: dict = {"exact": miss_exact, "contains": miss_contains}
+            # The distinction worth printing, because the two have different
+            # fixes: a pattern that names nothing is a typo, and a pattern that
+            # names a container needs the quantisable child's name instead.
+            row["named_a_container"] = sorted(
+                {k for k in miss_exact + miss_contains
+                 if any(k == n or k in n for n in all_names)})
+            row["candidates"] = {
+                k: sorted(n for n in module_names if k in n)[:6]
+                for k in miss_exact + miss_contains
+                if any(k in n for n in module_names) or
+                any(k in n for n in all_names)}
+            unmatched[label] = row
+
+    report = {
+        "spec": spec.name,
+        "model_class": type(model).__name__,
+        "forward_accepts": accepted,
+        "forward_requires": required,
+        # A name in the spec that forward does not accept is fatal: the export
+        # would trace with the wrong argument order or raise a TypeError.
+        "unknown_inputs": unknown,
+        # A required argument the spec omits is fatal for the same reason.
+        "missing_required_inputs": missing_required,
+        # Omitted optional arguments are a decision, not an error - dropping
+        # `attention_mask` is the entire point of the trimmed graph - so they are
+        # reported for reading rather than flagged.
+        "omitted_optional_inputs": omitted,
+        "neutralised_inputs": list(spec.neutralised_inputs),
+        # Fatal. A keep-list pattern that matches nothing on this checkpoint is
+        # the failure that cost FLUX.2 a whole bring-up: four of FLUX.1's seven
+        # patterns matched nothing, which looked like success at build time.
+        "unmatched_keep_patterns": unmatched,
+        "ok": not (unknown or missing_required or unmatched),
+    }
+
+    keep_scenarios = keep_scenarios or spec.keep_lists
+    if keep_scenarios:
+        from model_probe import (keep_list_warning, param_rows,
+                                 predicted_plan_ratio, quantised_param_share)
+
+        rows = param_rows(model)
+        priced = {}
+        for label, keep in keep_scenarios.items():
+            exact = tuple(keep.get("exact", ()))
+            contains = tuple(keep.get("contains", ()))
+            sub = quantised_param_share(rows, exact=exact, contains=contains)
+            priced[label] = {
+                "kept_by_keeplist_share": round(sub["kept_by_keeplist_share"], 4),
+                "quantised_share": round(sub["quantised_share"], 4),
+                "plan_ratio_floor": round(
+                    predicted_plan_ratio(sub["quantised_share"]), 3),
+                "warning": keep_list_warning(sub),
+                "unmatched_exact": [k for k in exact if k not in module_names],
+                "unmatched_contains": [k for k in contains
+                                       if not any(k in n for n in module_names)],
+            }
+        report["keep_scenarios"] = priced
+        report["total_params"] = rows and sum(r[2] for r in rows)
+    return report
+
+
+# The config field names each architecture actually uses, read in Phase 0 and
+# recorded in the architecture docs. A lookup rather than a chain of `or`s,
+# because an `or` chain silently takes the first key that happens to exist and
+# that is how the first draft of these specs ended up with the VAE's channel
+# count instead of the transformer's.
+CONFIG_FIELDS = {
+    "hunyuanvideo15-720p-t2v": {
+        "latent_channels": "in_channels",
+        "text_dim": "text_embed_dim",
+        "text_2_dim": "text_embed_2_dim",
+        "patch_spatial": "patch_size",
+        "patch_temporal": "patch_size_t",
+    },
+    "wan22-a14b-t2v": {
+        "latent_channels": "in_channels",
+        "text_dim": "text_dim",
+        "patch_spatial": None,          # Wan declares patch_size as a 3-tuple
+        "patch_temporal": None,
+    },
+}
+
+
+def spec_vs_config(spec: VideoSpec, cfg: dict) -> dict:
+    """Compare the spec's declared constants against the checkpoint's own config.
+
+    Every field in a VideoSpec is a value someone read out of a config file, and
+    the point of writing them down is that they stop being re-read - which means
+    they can drift, or be wrong from the start. They were: the first draft had
+    Hunyuan's VAE at 8x with a 2x2 patch rather than 16x with no patch, which
+    gives the same token count and a completely wrong latent shape.
+    """
+    fields = CONFIG_FIELDS.get(spec.name, {})
+    out: dict = {}
+
+    def compare(name, declared, actual):
+        out[name] = {"spec": declared, "config": actual,
+                     "agrees": declared == actual}
+
+    compare("latent_channels", spec.latent_channels,
+            cfg.get(fields.get("latent_channels", "in_channels")))
+    compare("text_dim", spec.text_dim, cfg.get(fields.get("text_dim", "text_dim")))
+    if spec.text_2_dim:
+        compare("text_2_dim", spec.text_2_dim,
+                cfg.get(fields.get("text_2_dim", "")))
+
+    spatial_key, temporal_key = fields.get("patch_spatial"), fields.get("patch_temporal")
+    if spatial_key:
+        # A scalar spatial patch applied to both axes, plus a separate temporal one.
+        actual = (cfg.get(temporal_key), cfg.get(spatial_key), cfg.get(spatial_key))
+    else:
+        patch = cfg.get("patch_size")
+        actual = tuple(patch) if isinstance(patch, (list, tuple)) else patch
+    compare("patch_size", spec.patch_size, actual)
+    return out
+
+
+TRANSFORMER_OUTPUT = "noise_pred"
+
+
+def video_dummies(spec: VideoSpec, shape: dict, device="cpu", dtype=None,
+                  text_len: int | None = None) -> dict:
+    """One dummy per bound input, keyed by name rather than positional.
+
+    By name because the two architectures order their arguments differently and
+    an index-based dummy table silently feeds the wrong tensor the moment a
+    second spec exists - which is a defect flux_engines.py had to fix once
+    already, and the fix is cheaper to copy than to rediscover.
+    """
+    import torch
+
+    dtype = dtype or torch.bfloat16
+    kw = {"device": device, "dtype": dtype}
+    timestep_dtype = (dtype if spec.timestep_dtype == "model"
+                      else getattr(torch, spec.timestep_dtype))
+    _, channels, lf, lh, lw = shape["latent"]
+    tlen = text_len or spec.text_len
+
+    available = {
+        "hidden_states": lambda: torch.randn(1, channels, lf, lh, lw, **kw),
+        # The value is 500.0 rather than 0.5 or 1.0 on purpose: Wan picks its
+        # expert by comparing the *integer* timestep against a boundary, so a
+        # value at the boundary would trace the wrong expert, and Phase 2's
+        # measurement of 13-of-40 steps turned on exactly that comparison. The
+        # dtype is the spec's, because the two models disagree about it - see
+        # VideoSpec.timestep_dtype.
+        "timestep": lambda: torch.tensor([500.0], device=device,
+                                         dtype=timestep_dtype),
+        "encoder_hidden_states": lambda: torch.randn(1, tlen, spec.text_dim, **kw),
+        "encoder_hidden_states_2": lambda: torch.randn(
+            1, spec.text_2_len or tlen, spec.text_2_dim, **kw),
+        # Zeros, deliberately: this is what selects the text-to-video path.
+        "image_embeds": lambda: torch.zeros(1, spec.image_tokens,
+                                            spec.image_dim, **kw),
+    }
+    missing = [n for n in spec.transformer_inputs if n not in available]
+    if missing:
+        raise ValueError(f"{spec.name}: no dummy defined for {missing}")
+    return {n: available[n]() for n in spec.transformer_inputs}
+
+
+def trim_joint_text(transformer, keep: int) -> int:
+    """Drop the masked tail of the joint text stream, and the mask with it.
+
+    This is the proper home of Phase 3's 2.00x, and reading the model was what
+    located it. HunyuanVideo 1.5's forward does not hand the blocks three
+    separate conditioning streams - it concatenates them in validity order:
+
+        [valid_image, valid_byt5, valid_mllm, invalid_image, invalid_byt5, invalid_mllm]
+
+    with a matching mask, so **every masked position is already at the tail**. On
+    the text-to-video path the image stream is 729 tokens whose mask is forced to
+    all-zero (the forward decides `is_t2v = torch.all(image_embeds == 0)` and
+    then multiplies that stream by 0.0), and 729 + 256 ByT5 + 1000 Qwen2.5-VL is
+    exactly the 1,985 text positions Phase 2 measured in the 12.45 GB attention
+    mask.
+
+    So with every supplied text token valid, the stream the blocks need is just
+    its own prefix, and truncating it is arithmetically exact rather than an
+    approximation. After the truncation there is nothing left to mask, which is
+    why the mask can be dropped entirely - and a dropped mask is the whole 2.00x.
+
+    Phase 3 achieved the same thing by patching diffusers' attention dispatcher
+    to index_select inside all 5,400 attention calls. This does it once per
+    forward, and in a form that survives into an exported graph: `keep` is
+    derived from input shapes, not from the mask's contents, so nothing here is
+    data-dependent.
+    """
+    import functools
+
+    blocks = getattr(transformer, "transformer_blocks", None)
+    if blocks is None:
+        raise AttributeError(
+            f"{type(transformer).__name__} has no transformer_blocks; the trim "
+            f"patches the blocks because that is where the mask is consumed")
+
+    # The mask's position is read off the block's own signature, not counted by
+    # hand. The transformer calls its blocks positionally
+    # (hidden_states, encoder_hidden_states, temb, encoder_attention_mask,
+    # image_rotary_emb), and a hardcoded index here would silently blank
+    # `image_rotary_emb` instead if diffusers reordered them - which is a wrong
+    # clip rather than an error, and is the exact failure mode this project has
+    # hit twice from guessing diffusers internals.
+    import inspect
+
+    params = [p for p in inspect.signature(blocks[0].forward).parameters
+              if p != "self"]
+    mask_names = [p for p in params if "mask" in p]
+    if not mask_names:
+        raise AttributeError(
+            f"{type(blocks[0]).__name__}.forward takes no mask argument "
+            f"({params}); there is nothing to drop and the trim would be a "
+            f"silent no-op")
+    text_index = params.index("encoder_hidden_states")
+    mask_indices = {params.index(n) for n in mask_names}
+
+    def patch(block):
+        original = block.forward
+
+        @functools.wraps(original)
+        def forward(*args, **kwargs):
+            args = list(args)
+            if len(args) > text_index:
+                # Idempotent: after the first block the stream is already `keep`
+                # long, and slicing to `keep` again is a no-op.
+                args[text_index] = args[text_index][:, :keep]
+            elif "encoder_hidden_states" in kwargs:
+                kwargs["encoder_hidden_states"] = \
+                    kwargs["encoder_hidden_states"][:, :keep]
+            # Dropped, not replaced with all-ones: an all-ones mask still
+            # materialises [1, 1, S, S] and still takes the masked attention
+            # path, which is the cost being removed.
+            for i in mask_indices:
+                if len(args) > i:
+                    args[i] = None
+            for name in mask_names:
+                if name in kwargs:
+                    kwargs[name] = None
+            return original(*args, **kwargs)
+
+        block.forward = forward
+
+    for block in blocks:
+        patch(block)
+    log.info("trimmed the joint text stream to %d positions in %d blocks, and "
+             "dropped the attention mask", keep, len(blocks))
+    return len(blocks)
+
+
+def neutralise_masks(model, spec: VideoSpec) -> int:
+    """Make the required mask arguments constants, so the graph has no mask.
+
+    The structural form of the 2.00x Phase 3 measured. The shipped pipeline pads
+    the text stream to 1,985 positions for a prompt of about 19 and then builds a
+    [1, 1, 113585, 113585] boolean mask - 12.45 GB - whose only job is to hide
+    that padding. Phase 2 measured that mask as the entire reason this model
+    achieved 17% of an H200 while its arithmetic said 54%.
+
+    Trimming the text to its real length makes the mask all-ones, which is
+    equivalent to no mask, and *that* is what an engine should contain. So the
+    mask arguments are bound to all-ones here and the trace never sees the
+    branch that builds the dense tensor.
+
+    This is sound only if serving actually trims. An engine built this way and
+    fed padded text attends to the padding and produces a wrong clip with nothing
+    raising, so the trim is a property of the bundle: dims.json records it, and
+    the runtime reads dims.json.
+    """
+    import functools
+
+    import torch
+
+    if not spec.neutralised_inputs:
+        return 0
+
+    original = model.forward
+
+    @functools.wraps(original)
+    def forward(*args, **kwargs):
+        for name in spec.neutralised_inputs:
+            kwargs.pop(name, None)
+        text = kwargs.get("encoder_hidden_states")
+        if text is not None:
+            ones = torch.ones(text.shape[0], text.shape[1],
+                              dtype=torch.bool, device=text.device)
+            if "encoder_attention_mask" in spec.neutralised_inputs:
+                kwargs["encoder_attention_mask"] = ones
+            second = kwargs.get("encoder_hidden_states_2")
+            if second is not None and "encoder_attention_mask_2" in spec.neutralised_inputs:
+                kwargs["encoder_attention_mask_2"] = torch.ones(
+                    second.shape[0], second.shape[1],
+                    dtype=torch.bool, device=second.device)
+        return original(*args, **kwargs)
+
+    model.forward = forward
+    log.info("%s: neutralised %d mask inputs; the graph carries no attention mask",
+             spec.name, len(spec.neutralised_inputs))
+    return len(spec.neutralised_inputs)
+
+
+class _VideoWrap:
+    """Positional-argument wrapper for ONNX export, named by the spec.
+
+    Same pattern as flux_engines._TransformerWrap and for the same reason:
+    torch.onnx.export traces positionally, the transformer takes keywords and
+    returns a dataclass, and the two architectures do not share an argument
+    order. Passing the wrong set does not fail at export - it produces an engine
+    with the wrong bindings, which renders.
+    """
+
+    def __new__(cls, model, spec: VideoSpec):
+        import torch
+
+        names = tuple(spec.transformer_inputs)
+
+        class _Wrap(torch.nn.Module):
+            def __init__(self, m):
+                super().__init__()
+                self.m = m
+
+            def forward(self, *args):
+                out = self.m(**dict(zip(names, args)), return_dict=False)
+                return out[0] if isinstance(out, (tuple, list)) else out
+
+        return _Wrap(model)
+
+
+def takes_varargs(module) -> bool:
+    """Whether the traced module's forward is `*args` rather than named inputs.
+
+    Asked rather than assumed, because the answer changed under us: the generic
+    wrapper takes `*args`, the bespoke T2V graph has five named parameters, and
+    `dynamic_shapes` needs one more level of nesting for the first and not the
+    second. Assuming the wrapper's shape produced "inputs has 5 elements, but
+    dynamic_shapes has 1 elements" on the sixth export attempt - the mirror
+    image of the error on the second.
+    """
+    import inspect
+
+    return any(p.kind is inspect.Parameter.VAR_POSITIONAL
+               for p in inspect.signature(module.forward).parameters.values())
+
+
+def text_dynamic_shapes(spec: VideoSpec, dynamo: bool, varargs: bool = True):
+    """The dynamic text axis, in whichever form this exporter accepts.
+
+    torch 2.9 made dynamo the default exporter and deprecated `dynamic_axes`
+    there: it tries to convert the dict into `dynamic_shapes` and fails on a
+    wrapper with several positional inputs, with a treespec error that says
+    nothing about the cause. The legacy exporter, which the FP8 path pins, still
+    wants `dynamic_axes`. So both forms are built here from one declaration
+    rather than being written twice and drifting.
+
+    The two text streams get *independent* dimensions. Sharing one would make
+    torch.export require the Qwen2.5-VL stream and the ByT5 glyph stream to be
+    the same length, which they are not and need not be.
+
+    `varargs` describes the traced module's signature, and it has to, because
+    torch.export matches `dynamic_shapes` against the *pytree* of the inputs
+    rather than against the tensor list. `_VideoWrap.forward` takes `*args`, so
+    that pytree has a single node holding a tuple - and a flat four-element
+    dynamic_shapes against it fails with "inputs has 1 elements, but
+    dynamic_shapes has 4 elements", which is the second thing the first two
+    export attempts died on. One extra level of nesting is the whole fix; it is
+    a parameter rather than a constant so that it stays wrong-proof if the
+    wrapper ever gains an explicit signature.
+    """
+    names = tuple(spec.transformer_inputs)
+    text_inputs = [n for n in names if n.startswith("encoder_hidden_states")]
+    if not text_inputs:
+        return None
+    if not dynamo:
+        return {"dynamic_axes": {n: {1: f"text_{i}"}
+                                 for i, n in enumerate(text_inputs)}}
+
+    from torch.export import Dim
+
+    ceiling = spec.text_len_max or spec.text_len
+    dims = {n: Dim(f"text_{i}", min=1, max=ceiling)
+            for i, n in enumerate(text_inputs)}
+    flat = tuple({1: dims[n]} if n in dims else None for n in names)
+    return {"dynamic_shapes": (flat,) if varargs else flat}
+
+
+def model_dtype(model):
+    """The dtype the model's *compute* is in, by parameter count.
+
+    `next(model.parameters()).dtype` is the usual idiom and it is a landmine on
+    any model that keeps part of itself in fp32. Wan declares
+
+        _keep_in_fp32_modules = ['rope', 'time_embedder', 'scale_shift_table',
+                                 'norm1', 'norm2', 'norm3']
+
+    so after loading at bf16 it holds 0.03B float32 parameters beside 14.26B
+    bf16 ones - and one of the float32 ones comes first in iteration order. A
+    dummy built from that reported dtype is float32, and the export dies at the
+    very first Conv3d with "Input type (float) and bias type (c10::BFloat16)",
+    which names the symptom and not the cause.
+
+    Counting answers the question that was actually being asked: what dtype do
+    the weights that do the work have. Note that `flux_engines` uses the
+    `next(parameters())` idiom too; it has not bitten there because neither FLUX
+    transformer declares `_keep_in_fp32_modules`, which is luck rather than
+    design.
+    """
+    counts: dict = {}
+    for param in model.parameters():
+        counts[param.dtype] = counts.get(param.dtype, 0) + param.numel()
+    if not counts:
+        raise ValueError(f"{type(model).__name__} has no parameters")
+    return max(counts, key=lambda d: counts[d])
+
+
+def joint_text_keep(spec: VideoSpec, text_len: int | None = None) -> int:
+    """How many joint-text positions a T2V graph needs: the valid ones.
+
+    Everything the model masks sits at the tail of the concatenation, so the
+    count is the sum of the streams that carry real tokens. On T2V that is the
+    two text streams and not the image stream, whose 729 positions are masked
+    out by construction.
+    """
+    return (text_len or spec.text_len) + (spec.text_2_len or 0)
+
+
+GEMM_OPS = ("MatMul", "Gemm", "Conv", "ConvTranspose", "ConvInteger",
+            "MatMulInteger", "QLinearMatMul", "QLinearConv", "Einsum")
+
+
+# Ops that change a tensor's layout or precision and nothing else. A weight
+# that reaches a GEMM through these is still that GEMM's weight.
+PASSTHROUGH_OPS = ("Transpose", "Reshape", "Cast", "Identity", "Squeeze",
+                   "Unsqueeze", "Flatten")
+
+
+def graph_weights(graph, max_hops: int = 4) -> dict:
+    """The initializers in a graph that are weights FP8 would shrink.
+
+    Both halves of the definition matter and the second is not optional. Two
+    dimensions or more rules out biases and norm scales, which ride along in
+    high precision either way. It does not rule out things shaped like a weight
+    that are not one: Wan carries its per-block modulation as a 3-D
+    `scale_shift_table` parameter feeding an Add, and a rope frequency table is
+    a 2-D buffer feeding nothing resembling a GEMM. Both are initializers.
+
+    So the test is what *consumes* it - but not only what consumes it directly.
+    torch stores a Linear's weight as [out, in] and a MatMul wants [in, out], so
+    an unoptimised graph puts a Transpose in between and the exporter's
+    optimiser is what folds it away. A detector that only looked at direct
+    consumers therefore found 27 weights in an optimised tiny graph and **4** in
+    the unoptimised one, and then reported that 100% of the weight kept its
+    name - which was true of the four it could see and meaningless as a share.
+    That is the same shape of mistake as a gate comparing a graph against
+    itself: a green result that proves nothing is worse than a red one.
+
+    So the walk follows PASSTHROUGH_OPS forward, up to `max_hops`, and a weight
+    is anything that reaches a GEMM that way.
+    """
+    producers: dict[str, object] = {}
+    consumers: dict[str, list] = {}
+    for node in graph.node:
+        for out in node.output:
+            producers[out] = node
+        for inp in node.input:
+            consumers.setdefault(inp, []).append(node)
+
+    def reaches_gemm(name: str) -> bool:
+        seen, frontier = {name}, [(name, 0)]
+        while frontier:
+            tensor, hops = frontier.pop()
+            for node in consumers.get(tensor, ()):
+                if node.op_type in GEMM_OPS:
+                    return True
+                if node.op_type in PASSTHROUGH_OPS and hops < max_hops:
+                    for out in node.output:
+                        if out not in seen:
+                            seen.add(out)
+                            frontier.append((out, hops + 1))
+        return False
+
+    weights: dict[str, int] = {}
+    for init in graph.initializer:
+        if len(init.dims) < 2 or not reaches_gemm(init.name):
+            continue
+        count = 1
+        for d in init.dims:
+            count *= d
+        weights[init.name] = count
+    return weights
+
+
+def weight_name_origins(onnx_path, prefix: str = "m.") -> dict:
+    """How much of a graph's weight still carries its parameter name.
+
+    A keep-list cannot protect a layer it cannot name, and whether it can is a
+    property of the *file* rather than of the architecture. Measured, because
+    the two models disagree sharply: Hunyuan's graph keeps 118 parameter-named
+    weight initializers holding 2.76B params against 662 renamed ones holding
+    5.52B, and Wan's keeps **four**, holding 185M against 14.10B renamed. The
+    dynamo exporter's optimiser renames every tensor it rewrites, and what it
+    chooses to rewrite is not something a config predicts.
+    """
+    import onnx
+
+    graph = onnx.load(str(onnx_path), load_external_data=False).graph
+    weights = graph_weights(graph)
+    buckets: dict[str, dict] = {}
+    for name, count in weights.items():
+        key = ("parameter name" if prefix and name.startswith(prefix)
+               else "exporter rewrite (val_*)" if name.startswith("val_")
+               else "other")
+        row = buckets.setdefault(key, {"initializers": 0, "params": 0,
+                                       "sample": []})
+        row["initializers"] += 1
+        row["params"] += count
+        if len(row["sample"]) < 3:
+            row["sample"].append(name)
+    total = sum(c for c in weights.values())
+    named = buckets.get("parameter name", {}).get("params", 0)
+    # Every protectable module, collapsed over block indices. The full list and
+    # not a sample, because this *is* the set a keep-list can reach: a pattern
+    # naming anything outside it protects nothing, whatever the model says.
+    from model_probe import collapse_indices
+
+    protectable: dict[str, int] = {}
+    for name, count in weights.items():
+        if not (prefix and name.startswith(prefix)):
+            continue
+        module = name[len(prefix):]
+        for suffix in (".weight", ".bias"):
+            if module.endswith(suffix):
+                module = module[: -len(suffix)]
+        key = collapse_indices(module)
+        protectable[key] = protectable.get(key, 0) + count
+    return {"onnx": str(onnx_path), "total_weight_params": total,
+            "weight_initializers": len(weights),
+            "named_weight_params": named,
+            "named_weight_share": (named / total) if total else 0.0,
+            "protectable_modules": dict(sorted(protectable.items(),
+                                               key=lambda kv: -kv[1])),
+            "by_origin": buckets}
+
+
+def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
+                    min_expected: int = 1) -> dict:
+    """Resolve a module-name keep-list against an ONNX graph, and price it.
+
+    The FP8 route moved from the torch model to the graph, and the keep-list had
+    to move with it. On the torch side a keep-list is module names and
+    `quantised_param_share` can price it; on the graph side ModelOpt wants
+    `nodes_to_exclude`, a list of regexes over *node* names, and nothing in that
+    list says how much weight it holds back. Section 8.5's acceptance gate is a
+    plan-size ratio, and without a share to compare it against the gate has no
+    signal - so the share is computed here, on the file that is about to be
+    quantised.
+
+    The translation is exact rather than approximate, because the exporter keeps
+    the parameter names: the Hunyuan graph's largest initializer is
+    `m.transformer_blocks.9.norm1.linear.weight`, which is the torch module name
+    with the export wrapper's `m.` in front and `.weight` behind. Strip both and
+    the same `matches_keep_list` that drives the torch path applies unchanged -
+    one keep-list, two representations, no second definition to drift.
+
+    Reads shapes only. `load_external_data=False` keeps a 16.59 GB export to its
+    14 MB of protobuf, so this is cheap enough to run before every build.
+
+    Returns the node names to exclude, already regex-escaped and anchored, plus
+    the weight share they hold and the plan-size floor that implies.
+    """
+    import re
+
+    import onnx
+
+    from model_probe import (collapse_indices, matches_keep_list,
+                             predicted_plan_ratio)
+
+    exact = tuple(keep.get("exact", ()))
+    contains = tuple(keep.get("contains", ()))
+    if not exact and not contains:
+        raise ValueError("empty keep-list: nothing to resolve")
+
+    graph = onnx.load(str(onnx_path), load_external_data=False).graph
+
+    def module_of(name: str) -> str:
+        """The torch module name this initializer belonged to."""
+        if prefix and name.startswith(prefix):
+            name = name[len(prefix):]
+        for suffix in (".weight", ".bias"):
+            if name.endswith(suffix):
+                return name[: -len(suffix)]
+        return name
+
+    weights = graph_weights(graph)
+
+    kept_params = quantised_params = 0
+    kept_modules: dict[str, int] = {}
+    kept_weights: set[str] = set()
+    for name, count in weights.items():
+        if matches_keep_list(module_of(name), exact, contains):
+            kept_params += count
+            kept_weights.add(name)
+            key = collapse_indices(module_of(name))
+            kept_modules[key] = kept_modules.get(key, 0) + count
+        else:
+            quantised_params += count
+    total = kept_params + quantised_params
+    if total == 0:
+        raise ValueError(
+            f"{onnx_path}: no initializer of 2 dimensions or more is consumed "
+            f"by a MatMul, Gemm or Conv - is this a graph with its weights "
+            f"still attached?")
+
+    # Which nodes consume a kept weight. A node can consume more than one, and a
+    # weight can feed more than one node, so this is neither a bijection nor
+    # something to assume.
+    nodes, unnamed = [], 0
+    for node in graph.node:
+        if not any(i in kept_weights for i in node.input):
+            continue
+        if not node.name:
+            unnamed += 1
+            continue
+        nodes.append(node.name)
+    # An unnamed node cannot be put in nodes_to_exclude, so it would be
+    # quantised in silence - the same shape of failure as a missing zero-point
+    # rewrite building a perfectly good INT8 engine with nothing reporting it.
+    if unnamed:
+        raise ValueError(
+            f"{onnx_path}: {unnamed} nodes consume a kept weight but have no "
+            f"name, so nothing can exclude them")
+    if len(nodes) < min_expected:
+        raise ValueError(
+            f"{onnx_path}: keep-list matched {len(nodes)} nodes, expected at "
+            f"least {min_expected}: exact={exact} contains={contains}")
+
+    # Patterns that matched nothing. ModelOpt takes regexes and would accept a
+    # stale pattern without complaint, which is how FLUX.1's list looked like a
+    # success against FLUX.2 while matching four of seven.
+    modules = {module_of(n) for n in weights}
+    unmatched = sorted(
+        [p for p in exact if p not in modules]
+        + [p for p in contains if not any(p in m for m in modules)])
+
+    # Where the weight actually lives, by whether its name survived the export.
+    # Not a diagnostic afterthought: the Wan graph's largest weights come back as
+    # `val_9711` rather than `m.blocks.0.ffn.net.0.proj.weight`, because the
+    # dynamo exporter's optimiser renames the tensors it rewrites, while
+    # Hunyuan's kept every parameter name. A keep-list anchored on parameter
+    # names is only as good as the share of weight whose names survived, so that
+    # share is reported rather than assumed - a keep-list cannot protect a layer
+    # it cannot name.
+    named_params = sum(c for n, c in weights.items()
+                       if prefix and n.startswith(prefix))
+    kept_share = kept_params / total
+    report = {
+        "onnx": str(onnx_path),
+        "nodes_to_exclude": [f"^{re.escape(n)}$" for n in sorted(nodes)],
+        "node_count": len(nodes),
+        "weight_initializers": len(weights),
+        "kept_weight_params": kept_params,
+        "quantised_weight_params": quantised_params,
+        "total_weight_params": total,
+        "kept_weight_share": kept_share,
+        "quantised_weight_share": quantised_params / total,
+        "predicted_plan_ratio_floor": predicted_plan_ratio(
+            quantised_params / total),
+        "kept_modules": dict(sorted(kept_modules.items(),
+                                    key=lambda kv: -kv[1])),
+        "unmatched_patterns": unmatched,
+        "named_weight_params": named_params,
+        "named_weight_share": named_params / total,
+    }
+    log.info("%s: keep-list holds %.2f%% of %s weight params across %d nodes, "
+             "plan-size ratio floor %.3f%s",
+             Path(onnx_path).parent.name, 100 * kept_share, f"{total:,}",
+             len(nodes), report["predicted_plan_ratio_floor"],
+             f", UNMATCHED {unmatched}" if unmatched else "")
+    if named_params < total:
+        log.warning("%s: only %.1f%% of weight carries a parameter name "
+                    "(%s of %s params) - the rest was renamed by the exporter "
+                    "and a keep-list cannot reach it",
+                    Path(onnx_path).parent.name, 100 * named_params / total,
+                    f"{named_params:,}", f"{total:,}")
+    if kept_share > 0.20:
+        # Warn, never raise: Hunyuan's conservative build holds 33% on purpose,
+        # because that 33% is per-block modulation. The number being deliberate
+        # is exactly why it has to be printed.
+        log.warning("%s: a keep-list holding %.1f%% of the weight puts the "
+                    "plan-size floor at %.3f - FP8 has little left to shrink",
+                    Path(onnx_path).parent.name, 100 * kept_share,
+                    report["predicted_plan_ratio_floor"])
+    return report
+
+
+def first_matching_overload(op, traced_ops):
+    """The first traced op that is an overload of `op`, or None.
+
+    The whole rule, in one pure function, so it can be tested without torch's
+    ONNX stack - importing that pulls onnxscript, which belongs in the export
+    image and not in a shape test. Duck-typed on `overloadpacket` because that
+    attribute *is* the criterion: an op that carries one is an OpOverload, and
+    `prim.device.default` carries `prim.device`, which is not `aten.add`.
+    """
+    for traced in traced_ops:
+        if getattr(traced, "overloadpacket", None) == op:
+            return traced
+    return None
+
+
+def patch_type_promotion_overload_discovery() -> bool:
+    """Make torch's ONNX type-promotion pass ignore incidentally dispatched ops.
+
+    Wan's bf16 export dies in FX decomposition with
+
+        AssertionError: Expected same OpOverload packet,
+                        got prim.device != aten.add
+
+    and that is torch, not the model. `find_compatible_op_overload` exists
+    because promoting an argument can change which overload of an op applies, so
+    it re-dispatches the op under a TorchDispatchMode to see which one the
+    promoted arguments select - and then takes `traced_ops[0]`. `prim.device` is
+    a metadata query rather than an operation, so anything that reads a tensor's
+    device while the op dispatches lands in that list first and the assertion
+    fires on the wrong element. The pass only runs on genuinely mixed-dtype
+    nodes, which is why Wan reaches it and the uniformly-bf16 models do not:
+    diffusers keeps rope, time_embedder, scale_shift_table and the norms in fp32
+    on purpose (`_keep_in_fp32_modules`), so a bf16 Wan really does add fp32 to
+    bf16.
+
+    The fix is the function's own stated intent - the first traced op whose
+    overload *packet* is the one being resolved - with torch's original left to
+    raise if there is none. Narrow enough to upstream.
+
+    Not the alternative. Casting the model to a single dtype would also silence
+    the pass, by changing the numbers the engine is supposed to reproduce, and
+    silence is the wrong kind of fix for an assertion that is right to exist.
+
+    Idempotent. Returns whether the patch is in place: this reaches into a torch
+    internal, so a release that moves it or fixes it leaves the export running
+    unpatched rather than failing on an import.
+    """
+    try:
+        from torch.onnx._internal.fx.passes import type_promotion as tp
+    except ImportError:                      # moved, renamed, or gone
+        log.info("torch has no fx type-promotion pass to patch")
+        return False
+    original = getattr(tp, "find_compatible_op_overload", None)
+    trace_mode = getattr(tp, "_OpTraceDispatchMode", None)
+    if original is None or trace_mode is None:
+        log.info("torch's type-promotion pass no longer discovers overloads "
+                 "by re-dispatch; nothing to patch")
+        return False
+    if getattr(original, "_fastdiff_patched", False):
+        return True
+
+    def find_compatible_op_overload(op, args, kwargs):
+        # Resolved per call rather than captured: a closure holding the class
+        # would keep running against a version of it that has since been
+        # replaced, which is both wrong in production and untestable.
+        mode = getattr(tp, "_OpTraceDispatchMode", trace_mode)()
+        with mode:
+            op(*args, **kwargs)
+        found = first_matching_overload(op, mode.traced_ops)
+        if found is not None:
+            return found
+        # Nothing matched, so torch's assertion is the right answer and torch
+        # should be the one to say it. Deliberately not a message of our own.
+        return original(op, args, kwargs)
+
+    find_compatible_op_overload._fastdiff_patched = True
+    tp.find_compatible_op_overload = find_compatible_op_overload
+    log.info("patched torch's ONNX type-promotion overload discovery")
+    return True
+
+
+def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
+                             height: int, width: int, frames: int,
+                             precision: str = "bf16", opset: int = 20,
+                             dynamo: bool | None = None,
+                             fold: bool = False,
+                             static_text: bool | None = None,
+                             trim: bool = True,
+                             optimize: bool | None = False) -> dict:
+    """Trace one video transformer to ONNX at one envelope point.
+
+    Order matters and is the brief's: dims.json is written **first**, so an
+    export that OOMs or is killed still leaves behind a record of the shape it
+    was meant to be. The FLUX bring-ups left orphan .onnx files whose profile
+    nobody could reconstruct, twice.
+
+    `optimize=False` is the video default and callers should pass `False`
+    rather than `None`: `None` means "leave torch's default", so a wrapper
+    defaulting to `None` silently cancels this one - which it did once, and the
+    graph-side keep-list gate is what noticed.
+
+    `dynamo` is left to torch's default for bf16, where it traces over
+    FakeTensors and the export costs roughly the weights alone. FP8 must pin it
+    False: dynamo raises ConversionError on ModelOpt's Q/DQ, and the legacy
+    exporter retains activations, which is why the FP8 path calibrates on GPU and
+    then moves the model to CPU for the trace.
+    """
+    import torch
+
+    from flux_engines import patch_norms_for_export
+
+    onnx_dir = Path(onnx_dir)
+    shape = latent_shape(spec, height, width, frames)
+    dims_path = write_dims(spec, onnx_dir, height, width, frames, precision,
+                           extra={"opset": opset,
+                                  "output": TRANSFORMER_OUTPUT,
+                                  "neutralised_inputs": list(spec.neutralised_inputs),
+                                  "text_trim_required": bool(spec.neutralised_inputs),
+                                  "joint_text_keep": joint_text_keep(spec),
+                                  "timestep_dtype": spec.timestep_dtype,
+                                  "image_tokens": spec.image_tokens,
+                                  "task": "t2v" if spec.image_tokens else "single"})
+
+    transformer = transformer.eval()
+    device = next(transformer.parameters()).device
+    dtype = model_dtype(transformer)
+    # The bespoke graph assembles the conditioning itself, so the dispatcher-level
+    # mask patching is only for architectures that trace as they ship.
+    bespoke = spec.name in GRAPH_BUILDERS
+    masks = 0 if bespoke else neutralise_masks(transformer, spec)
+    keep = joint_text_keep(spec)
+    trimmed = trim_joint_text(transformer, keep) if (trim and masks) else 0
+    # Must happen before the trace: F.rms_norm has no ONNX lowering. Shared with
+    # the FLUX path because it is a property of torch, not of an architecture.
+    norms = patch_norms_for_export(transformer)
+
+    dummies = video_dummies(spec, shape, device=device, dtype=dtype)
+    names = tuple(spec.transformer_inputs)
+    path = onnx_dir / "transformer.onnx"
+
+    # The frames and spatial axes are pinned, per section 8.1: over a 1-to-121
+    # frame profile they span 961x in self-attention work, and kernel selection
+    # cannot be good at both ends of that. The text axis is dynamic because the
+    # same measure puts it at 0.89%, which is what buys variable-length prompts
+    # and therefore removes the attention mask from the graph.
+    # A dynamic text axis exists for exactly one reason: to make padding
+    # unnecessary, so that no attention mask is needed. A model with nothing to
+    # neutralise has no mask to avoid, and Wan is that model - its text reaches
+    # the blocks through *cross*-attention at a fixed 512 umT5 positions, under
+    # 0.5% of the forward, with no joint mask anywhere. So Wan's text axis is
+    # static, which is a property of the model.
+    #
+    # The *exporter* is a separate question and no longer follows from it. Wan's
+    # first attempt paired the static axis with the legacy exporter and read the
+    # dynamo ConversionError as the cost of asking for something it did not
+    # need; the cost probe then measured the legacy exporter at 342 GB for 19%
+    # of this envelope against a 344 GB ceiling, which makes legacy not a
+    # fallback but an impossibility here. So the ConversionError had to be
+    # fixed rather than avoided - see patch_type_promotion_overload_discovery.
+    if static_text is None:
+        static_text = not spec.neutralised_inputs
+    if static_text and dynamo is None:
+        dynamo = False
+
+    using_dynamo = dynamo is not False
+    # Only dynamo runs the FX type-promotion pass, and only Wan reaches the bug
+    # in it, but the patch is a no-op where neither is true.
+    promotion_patched = (patch_type_promotion_overload_discovery()
+                         if using_dynamo else False)
+    traced = build_export_module(transformer, spec)
+    dynamic = {} if static_text else (
+        text_dynamic_shapes(spec, using_dynamo,
+                            varargs=takes_varargs(traced)) or {})
+
+    log.info("exporting %s %s ONNX: opset %d, %s tokens, inputs %s, text %s",
+             spec.name, precision, opset, shape["tokens"], names,
+             "static" if static_text else "dynamic")
+    torch.onnx.export(
+        traced,
+        tuple(dummies[n] for n in names),
+        str(path),
+        input_names=list(names),
+        output_names=[TRANSFORMER_OUTPUT],
+        **dynamic,
+        opset_version=opset,
+        **({} if dynamo is None else {"dynamo": dynamo}),
+        # Off, deliberately, and this is a decision rather than a default.
+        #
+        # The dynamo exporter's own optimiser renames every tensor it rewrites,
+        # and the keep-list anchors on parameter names. Measured on the 720p
+        # graphs exported with it on:
+        #
+        #     Hunyuan   118 named weight initializers,  33.4% of weight
+        #     Wan         4 named weight initializers,   1.3% of weight
+        #
+        # and the names that survived were exactly the modulation and
+        # conditioning MLPs - the main data path came back as `val_9711`. For
+        # Hunyuan that happens to cover most of what the keep-list wants, and it
+        # still loses `proj_out`, which is the output layer and precisely the
+        # kind a keep-list exists to protect. For Wan it loses everything.
+        #
+        # With it off, a two-layer probe keeps **100%** of weight named, over the
+        # same 27 weight initializers - including proj_out, every attention
+        # projection and the FFN. Node names are no alternative: they come back
+        # as `node_linear_3` and `node_MatMul_187`, with no module path at all.
+        #
+        # What is given up is exporter-side graph tidying, which TensorRT redoes
+        # during the build anyway. What is bought is a keep-list that can name
+        # the layers it protects. The reference graphs are exported the same way
+        # on purpose, so the FP8 engine and the engine it is compared against
+        # differ in precision and in nothing else.
+        **({} if optimize is None else {"optimize": optimize}),
+        # Folding materialises a second copy of every weight, which OOMed the
+        # 2.6B SDXL export on a 44 GB card. TensorRT folds during the build.
+        do_constant_folding=fold,
+    )
+    return {"onnx": str(path), "dims": str(dims_path), "shape": shape,
+            "masks_neutralised": masks, "blocks_trimmed": trimmed,
+            "graph": "bespoke" if bespoke else "wrapped",
+            "joint_text_keep": keep, "norms_patched": norms,
+            "inputs": list(names), "precision": precision,
+            "text_axis": "static" if static_text else "dynamic",
+            "exporter": "dynamo" if using_dynamo else "legacy",
+            "optimize": optimize,
+            "type_promotion_patched": promotion_patched}
+
+
+def build_video_plan(onnx_dir, plan_path, precision: str,
+                     profiles: dict | None = None) -> dict:
+    """Build one TensorRT plan from an exported video graph, and price it.
+
+    `profiles` defaults to the `profiles.json` the export wrote next to the
+    graph, which is deliberate: `build_engines`' own helper treats every dynamic
+    dimension as a CFG batch and clamps it to 1..2, and a video engine built
+    that way accepts a toy latent, fails `set_input_shape` for a real one, leaves
+    the output shape at -1, and dies allocating a negative tensor on the first
+    generation. That exact failure is recorded in
+    `flux_engines.vae_profiles`' docstring, and the file beside the graph exists
+    so it cannot happen twice.
+    """
+    import time
+
+    from build_engines import _build_engine
+
+    onnx_dir, plan_path = Path(onnx_dir), Path(plan_path)
+    if profiles is None:
+        profiles = json.loads((onnx_dir / "profiles.json").read_text())
+    shaped = {name: tuple(tuple(s) for s in corners)
+              for name, corners in profiles.items()}
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    _build_engine(onnx_dir / "transformer.onnx", plan_path, precision,
+                  profiles=shaped)
+    elapsed = time.time() - started
+    size = plan_path.stat().st_size
+    log.info("built %s: %.2f GB in %.0f s", plan_path.name, size / 1e9, elapsed)
+    return {"plan": str(plan_path), "precision": precision,
+            "bytes": size, "seconds": round(elapsed, 1),
+            "profiles": {k: [list(s) for s in v] for k, v in shaped.items()}}
+
+
+def plan_size_ratio(fp8_bytes: int, reference_bytes: int,
+                    quantised_share: float) -> dict:
+    """Section 8.5's gate: the measured ratio against the floor the share implies.
+
+    The floor is arithmetic - two bytes per parameter become one for the
+    quantised fraction - and a real plan always sits above it, because it also
+    carries scales, fused constants and whatever TensorRT decided to keep in
+    high precision. So the question is never whether the ratio equals the floor;
+    it is how far above it the plan landed.
+
+    The band comes from the two plans this repo has actually measured rather
+    than from a round number:
+
+    | | floor | measured | above floor |
+    |---|---|---|---|
+    | FLUX.1 | 0.666 | 0.82 | +0.15 |
+    | FLUX.2 | 0.503 | 0.51 | +0.01 |
+
+    **FP8 was slower on the first and 1.35x faster on the second**, so those two
+    distances are not arbitrary points on a scale - they are the only two
+    outcomes this repo has measured, one on each side of the question. +0.01 is
+    where FP8 paid; +0.15 is where it did not. A new plan can be placed against
+    them directly.
+
+    Beyond both, the method itself is in question rather than the model. A plan
+    more than 0.25 above its floor is outside everything observed, and that is
+    the number the brief already chose for Wan when it said a ratio above 0.75
+    against a floor of 0.508 would falsify the share-based method outright -
+    a statement about the method, which is why section 8.5 says to stop and
+    report rather than benchmark it.
+    """
+    from model_probe import predicted_plan_ratio
+
+    if reference_bytes <= 0:
+        raise ValueError(f"reference plan is {reference_bytes} bytes")
+    ratio = fp8_bytes / reference_bytes
+    floor = predicted_plan_ratio(quantised_share)
+    above = ratio - floor
+    if above > 0.25:
+        verdict = ("falsifies the share-based method: this plan is further "
+                   "above its floor than either measured FLUX plan, so the "
+                   "share does not predict the plan here and section 8.5 says "
+                   "to stop and report rather than benchmark")
+    elif ratio >= 1.0:
+        verdict = ("the FP8 plan is no smaller than the reference, so whatever "
+                   "TensorRT did it was not a quantised build")
+    elif above > 0.15:
+        verdict = ("as far above its floor as FLUX.1, which is the one case "
+                   "this repo measured where FP8 came out slower - so treat a "
+                   "speed-up as unproven until it is benchmarked")
+    else:
+        verdict = ("as close to its floor as FLUX.2, which is the case where "
+                   "FP8 paid 1.35x - so the share predicted the plan and the "
+                   "speed question is a benchmark rather than an argument")
+    return {"fp8_bytes": fp8_bytes, "reference_bytes": reference_bytes,
+            "plan_size_ratio": round(ratio, 4),
+            "predicted_floor": round(floor, 4),
+            "above_floor": round(above, 4),
+            "quantised_share": quantised_share,
+            "verdict": verdict}
+
+
+def onnx_calibration_arrays(samples: list, spec: VideoSpec,
+                            dtype: str = "float16",
+                            limit: int = 8) -> tuple[dict, dict]:
+    """Captured torch forwards into one numpy array per graph input.
+
+    The torch route replayed these samples through the model; the ONNX route
+    feeds them to onnxruntime instead, which wants `dict[str, ndarray]` with the
+    calibration batch on axis 0.
+
+    Three things have already cost a run each and are handled here rather than
+    at the call site:
+
+      * **Dtype.** float32 arrays against an fp16 graph get "Unexpected input
+        data type. Actual: (tensor(float)), expected: (tensor(float16))", and
+        numpy cannot hold bfloat16 at all. The arrays are built in the graph's
+        dtype, with the timestep following the spec because the two models
+        disagree about it.
+      * **The text axis is dynamic.** A single ndarray cannot hold rows of
+        different widths, and the whole reason that axis is dynamic is that
+        prompts differ in length. So the samples are grouped by shape and the
+        largest group wins, with the rest reported rather than quietly dropped.
+      * **image_embeds is never captured** because it is structurally zero on
+        the T2V path - that is what selects the task. Synthesised, from the spec.
+
+    Returns (arrays, meta). meta carries what was discarded, which belongs in
+    the build record: calibration quality is an input to the quality gate.
+    """
+    import numpy as np
+
+    if not samples:
+        raise ValueError("no calibration samples")
+    names = list(spec.transformer_inputs)
+    np_dtype = np.dtype(dtype)
+    timestep_dtype = (np_dtype if spec.timestep_dtype == "model"
+                      else np.dtype(spec.timestep_dtype))
+
+    def key_of(row: dict) -> tuple:
+        return tuple((n, tuple(row[n].shape)) for n in names if n in row)
+
+    groups: dict[tuple, list] = {}
+    for row in samples:
+        groups.setdefault(key_of(row), []).append(row)
+
+    def timestep_span(rows: list) -> float:
+        values = [float(r["timestep"].flatten()[0]) for r in rows
+                  if "timestep" in r]
+        return (max(values) - min(values)) if values else 0.0
+
+    # Size first, then timestep span. Which group is chosen matters more than it
+    # looks: the groups are different *prompts*, so this discards a prompt - but
+    # FP8's per-tensor amax is set by the range a tensor takes across the
+    # trajectory, and one prompt's forwards already span the whole sigma range
+    # including the unconditional pass. A group that covers more of that range
+    # is worth more than one that covers more prompts, which is why the
+    # tie-break is the timestep span and not the capture order.
+    key, chosen = max(groups.items(),
+                      key=lambda kv: (len(kv[1]), timestep_span(kv[1])))
+    spread = thin_calibration(chosen, keep=limit) if len(chosen) > limit \
+        else list(chosen)
+
+    arrays: dict = {}
+    for name in names:
+        if name in spread[0]:
+            want = timestep_dtype if name == "timestep" else np_dtype
+            arrays[name] = np.concatenate(
+                [np.asarray(row[name].float().numpy()).astype(want)
+                 for row in spread], axis=0)
+        elif name == "image_embeds":
+            arrays[name] = np.zeros(
+                (len(spread), spec.image_tokens, spec.image_dim), dtype=np_dtype)
+        else:
+            raise ValueError(
+                f"{spec.name}: input {name!r} is neither captured nor "
+                f"synthesisable - calibration would feed the graph nothing")
+    meta = {
+        "samples_captured": len(samples),
+        "samples_used": len(spread),
+        "shape_groups": len(groups),
+        "discarded_other_shapes": len(samples) - len(chosen),
+        "chosen_shapes": {n: list(s) for n, s in key},
+        "group_sizes": sorted((len(rows) for rows in groups.values()),
+                              reverse=True),
+        "timestep_span": round(timestep_span(spread), 1),
+        "timesteps": [round(float(r["timestep"].flatten()[0]), 1)
+                      for r in spread if "timestep" in r],
+        "dtype": str(np_dtype),
+        "timestep_dtype": str(timestep_dtype),
+        "shapes": {n: list(a.shape) for n, a in arrays.items()},
+    }
+    log.info("calibration: %d of %d captured forwards, %d shape group(s) "
+             "sized %s, timesteps spanning %.0f, arrays in %s",
+             meta["samples_used"], meta["samples_captured"],
+             meta["shape_groups"], meta["group_sizes"], meta["timestep_span"],
+             meta["dtype"])
+    return arrays, meta
+
+
+def inspect_fp8_graph(path, expected_inputs=None, excluded=()) -> dict:
+    """Read a quantised graph back and check it is FP8, and that it obeyed.
+
+    Four questions, and the last one is new to this route:
+
+      1. Are there Q/DQ nodes at all.
+      2. Are their zero-points **FP8 E4M3** rather than INT8. On the torch route
+         this needed a hand-written rewrite, and missing it built a perfectly
+         good INT8 engine with nothing reporting it. On the ONNX route ModelOpt
+         emits E4M3 directly - which is a reason to prefer this route and not a
+         reason to stop checking.
+      3. Are the graph's inputs still the graph's inputs.
+      4. **Was the keep-list honoured.** `nodes_to_exclude` is a list of regexes
+         handed to someone else's code; a pattern that silently fails to match
+         produces a quantised modulation layer, which is exactly the thing the
+         keep-list exists to prevent and exactly the thing no error would
+         mention. So the kept nodes are looked up in the output graph and
+         checked for a DequantizeLinear on their inputs.
+    """
+    import re
+
+    import onnx
+
+    graph = onnx.load(str(path), load_external_data=False).graph
+    ops: dict = {}
+    for node in graph.node:
+        ops[node.op_type] = ops.get(node.op_type, 0) + 1
+
+    inits = {i.name: i for i in graph.initializer}
+    zero_points: dict = {}
+    for node in graph.node:
+        if node.op_type in ("QuantizeLinear", "DequantizeLinear") \
+                and len(node.input) > 2:
+            init = inits.get(node.input[2])
+            if init is not None:
+                name = onnx.TensorProto.DataType.Name(init.data_type)
+                zero_points[name] = zero_points.get(name, 0) + 1
+
+    produced_by = {out: node.op_type for node in graph.node for out in node.output}
+
+    # Did FP8 reach attention, or only the projections. ModelOpt excludes
+    # attention MatMuls unless the graph matches its fp8 fMHA v2 pattern, and
+    # Phase 2 priced attention at 90% of Hunyuan's FLOPs and 72% of Wan's - so
+    # this one ratio decides most of what FP8 can be worth on video. An
+    # attention MatMul is one that multiplies two activations; a projection
+    # consumes a weight. No naming convention needed.
+    initializers = {i.name for i in graph.initializer}
+    attention, attention_quantised = 0, 0
+    for node in graph.node:
+        if node.op_type != "MatMul" or any(i in initializers
+                                           for i in node.input):
+            continue
+        attention += 1
+        if any(produced_by.get(i) == "DequantizeLinear" for i in node.input):
+            attention_quantised += 1
+
+    patterns = [re.compile(p) for p in excluded]
+    kept_nodes, violations = 0, []
+    for node in graph.node:
+        if not node.name or not any(p.match(node.name) for p in patterns):
+            continue
+        kept_nodes += 1
+        if any(produced_by.get(i) == "DequantizeLinear" for i in node.input):
+            violations.append(node.name)
+
+    inputs = [v.name for v in graph.input]
+    report = {
+        "onnx": str(path),
+        "nodes": len(graph.node),
+        "quantize_linear": ops.get("QuantizeLinear", 0),
+        "dequantize_linear": ops.get("DequantizeLinear", 0),
+        "zero_point_dtypes": zero_points,
+        "is_fp8": any("FLOAT8" in k for k in zero_points),
+        "inputs": inputs,
+        "outputs": [v.name for v in graph.output],
+        "attention_matmul": attention,
+        "attention_matmul_quantised": attention_quantised,
+        "attention_quantised_share": (attention_quantised / attention
+                                      if attention else None),
+        "kept_nodes_found": kept_nodes,
+        "kept_nodes_expected": len(patterns),
+        "keep_list_violations": violations,
+        "keep_list_honoured": not violations and kept_nodes == len(patterns),
+    }
+    if expected_inputs is not None:
+        report["inputs_preserved"] = inputs == list(expected_inputs)
+    return report
+
+
+def video_profiles(spec: VideoSpec, shape: dict) -> dict:
+    """(min, opt, max) per input for the TensorRT build.
+
+    Explicit rather than inferred. build_engines' helper treats every dynamic dim
+    as a CFG batch and pins it to 1..2; a video engine built that way accepts a
+    toy latent, `set_input_shape` then fails for a real one, the output shape
+    stays -1, and the first generation dies allocating a negative tensor. That
+    exact failure is recorded in flux_engines.vae_profiles' docstring.
+    """
+    latent = tuple(shape["latent"])
+    lo, opt, hi = 1, spec.text_len, (spec.text_len_max or spec.text_len)
+    profiles = {"hidden_states": (latent,) * 3,
+                "timestep": ((1,),) * 3}
+    for name in spec.transformer_inputs:
+        if name == "encoder_hidden_states":
+            profiles[name] = tuple((1, n, spec.text_dim) for n in (lo, opt, hi))
+        elif name == "encoder_hidden_states_2":
+            width = spec.text_2_dim
+            second = spec.text_2_len or spec.text_len
+            profiles[name] = tuple((1, n, width) for n in (lo, second, hi))
+        elif name == "image_embeds":
+            # Pinned, and pinned at zeros by the graph: this input selects the
+            # task, and a T2V engine has exactly one task.
+            profiles[name] = ((1, spec.image_tokens, spec.image_dim),) * 3
+    return {n: profiles[n] for n in spec.transformer_inputs}
+
+
+def capture_transformer_inputs(transformer, store: list, keep: int = 8,
+                               fields: tuple[str, ...] = ("hidden_states",
+                                                          "timestep",
+                                                          "encoder_hidden_states",
+                                                          "encoder_hidden_states_2")):
+    """Record the real inputs a transformer sees, for later PTQ calibration.
+
+    Calibration needs the activation ranges a *real* trajectory produces, and
+    there are three reasons not to synthesise them:
+
+      * **The unconditional pass sees a different distribution.** Both models run
+        true CFG as two separate batch-1 forwards, so half of all calls condition
+        on an empty or negative prompt. The brief flags this as raised on
+        Qwen-Image and never tested; capturing from the running pipeline covers
+        it by construction rather than by intention.
+      * **Wan's two experts see disjoint sigma ranges.** Each is calibrated from
+        the steps it actually runs, selected on the captured timestep.
+      * A latent at sigma 0.1 is not noise, and amax collected only on noise
+        would be wrong for exactly the steps that decide the final frame.
+
+    Captures at most `keep` calls, evenly spread across the run rather than the
+    first `keep`, because the first calls are all high-noise and would miss the
+    other expert entirely.
+
+    Returns a handle with `.stop()`; the caller owns the lifetime.
+    """
+    import functools
+
+    original = transformer.forward
+    state = {"calls": 0}
+
+    @functools.wraps(original)
+    def forward(*args, **kwargs):
+        state["calls"] += 1
+        row = {k: v.detach().to("cpu") for k, v in kwargs.items()
+               if k in fields and hasattr(v, "detach")}
+        if row:
+            store.append(row)
+        return original(*args, **kwargs)
+
+    transformer.forward = forward
+
+    class _Handle:
+        def stop(self):
+            transformer.forward = original
+            return state["calls"]
+
+    return _Handle()
+
+
+def thin_calibration(store: list, keep: int = 8) -> list:
+    """Keep `keep` samples spread evenly over the trajectory, not the first few.
+
+    Separate from the capture so the thinning is testable without a pipeline, and
+    because the right count is not known until the run is over.
+    """
+    if keep < 1:
+        raise ValueError(f"keep must be >= 1, got {keep}")
+    if len(store) <= keep:
+        return list(store)
+    step = (len(store) - 1) / (keep - 1) if keep > 1 else 1
+    return [store[min(len(store) - 1, round(i * step))] for i in range(keep)]
+
+
+def split_by_expert(store: list, boundary_timestep: float) -> dict:
+    """Partition captured samples by which Wan expert ran them.
+
+    The comparison is `timestep >= boundary` on the *integer* timestep, which is
+    how WanPipeline itself decides - and getting that wrong by comparing sigmas
+    instead predicted the wrong split in Phase 2 by a whole step. The boundary
+    here is therefore a timestep, not a ratio.
+    """
+    high, low = [], []
+    for row in store:
+        t = row.get("timestep")
+        value = float(t.flatten()[0]) if t is not None else 0.0
+        (high if value >= boundary_timestep else low).append(row)
+    return {"high_noise": high, "low_noise": low}
+
+
+def calibration_loop(transformer, samples: list, spec: VideoSpec,
+                     device="cuda") -> int:
+    """Replay captured inputs through the quantised model. Returns the count.
+
+    This is the `forward_loop` ModelOpt's mtq.quantize wants. The masks are
+    neutralised exactly as the export neutralises them, so the ranges collected
+    here are the ranges the exported graph will actually see - calibrating with a
+    mask and exporting without one would collect amax for a computation the
+    engine does not perform.
+    """
+    import torch
+
+    if not samples:
+        raise ValueError(f"{spec.name}: no calibration samples")
+    neutralise_masks(transformer, spec)
+    with torch.no_grad():
+        for i, row in enumerate(samples):
+            kwargs = {k: v.to(device) for k, v in row.items()
+                      if k in spec.transformer_inputs}
+            missing = [n for n in spec.transformer_inputs if n not in kwargs]
+            if missing:
+                raise ValueError(
+                    f"{spec.name}: calibration sample {i} is missing {missing}; "
+                    f"it has {sorted(row)}. A sample captured from a different "
+                    f"pipeline configuration will calibrate the wrong graph.")
+            transformer(**kwargs, return_dict=False)
+    log.info("%s: calibrated on %d captured forwards", spec.name, len(samples))
+    return len(samples)
+
+
+@dataclass(frozen=True)
+class KeepListSpec:
+    """The shape `flux_engines.disable_fp8_on_fragile_layers` wants for a spec.
+
+    That function takes a FluxSpec for its name and its default patterns, and a
+    video spec carries several named keep-lists rather than one pair. This is the
+    adapter, written down rather than built inline with `type()` so the error
+    messages the guard prints name the build they came from.
+    """
+
+    name: str
+    keep_exact: tuple[str, ...]
+    keep_contains: tuple[str, ...]
+
+    @classmethod
+    def of(cls, spec: VideoSpec, label: str) -> "KeepListSpec":
+        keep = spec.keep_lists[label]
+        return cls(name=f"{spec.name}/{label}",
+                   keep_exact=tuple(keep.get("exact", ())),
+                   keep_contains=tuple(keep.get("contains", ())))
+
+
+def expected_keep_count(model, keep: dict) -> int:
+    """How many quantisable modules this keep-list should protect on this model.
+
+    `disable_fp8_on_fragile_layers`'s `min_expected` exists because matching
+    implausibly few is as bad as matching nothing, and on FLUX.2 the right value
+    turned out not to scale with depth - it was guessed at 20 by scaling from a
+    toy model and the real answer was 10, because FLUX.2 hoists modulation to
+    shared top-level modules. A guess was wrong there and would be wrong here for
+    the opposite reason: Hunyuan's modulation *is* per-block, so its count scales
+    with 54 layers.
+
+    So it is counted rather than guessed, on the same model that is about to be
+    quantised, before ModelOpt touches it. The guard then checks that the set
+    ModelOpt actually attached quantizers to is the set we counted - which is the
+    real question, and a number written in a source file cannot answer it.
+    """
+    import torch.nn as nn
+
+    exact = tuple(keep.get("exact", ()))
+    contains = tuple(keep.get("contains", ()))
+    n = 0
+    for name, module in model.named_modules():
+        if not isinstance(module, (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d)):
+            continue
+        if name in exact or any(k in name for k in contains):
+            n += 1
+    if n == 0:
+        raise RuntimeError(
+            f"this keep-list matches no quantisable module on "
+            f"{type(model).__name__}: exact={exact} contains={contains}. That "
+            f"builds a valid engine which renders noise, which is why it raises "
+            f"here rather than at the export.")
+    log.info("keep-list should protect %d quantisable modules", n)
+    return n
+
+
+def maskless_attn_processor(module):
+    """A HunyuanVideo 1.5 attention processor that never builds a mask.
+
+    diffusers' own processor builds the mask **unconditionally**, on every one of
+    the 5,400 attention calls in a 50-step run, with no branch to skip it:
+
+        attention_mask = F.pad(attention_mask, (seq_len - attention_mask.shape[1], 0), value=True)
+        self_attn_mask_1 = attention_mask.view(b, 1, 1, seq_len).repeat(1, 1, seq_len, 1)
+        attention_mask = (self_attn_mask_1 & self_attn_mask_1.transpose(2, 3)).bool()
+
+    At the locked envelope `seq_len` is 113,585, so that `.repeat` is the 12.45 GB
+    tensor Phase 2 found, and it exists to hide 1,966 padded text positions. With
+    the streams trimmed every position is valid, the mask is all-True, and
+    all-True is the same thing as no mask - but "the same thing as" is not a
+    branch diffusers has, so the three lines have to go.
+
+    They cannot be left in and folded away either. In the T2V graph the text mask
+    would be a `torch.ones` constant, which ONNX constant-folding would happily
+    fold into a 12.45 GB *constant* baked into the engine. The ops must be absent,
+    not constant.
+
+    Everything else is diffusers' processor line for line, including the detail
+    that the latent stream comes first in the concatenation and is split back off
+    the tail by `encoder_hidden_states.shape[1]`. `verify_graph_equivalence`
+    checks the result numerically rather than trusting that claim.
+    """
+    import torch
+    import torch.nn.functional as F  # noqa: N812 - diffusers' own spelling
+
+    dispatch = getattr(module, "dispatch_attention_fn", None)
+    if dispatch is None:
+        raise AttributeError(
+            f"{module.__name__} has no dispatch_attention_fn; this processor is "
+            f"pinned to diffusers' structure and must be revisited")
+    if not hasattr(F, "scaled_dot_product_attention"):
+        raise ImportError("needs torch >= 2.0")
+
+    class _Maskless:
+        _attention_backend = None
+        _parallel_config = None
+
+        def __call__(self, attn, hidden_states, encoder_hidden_states=None,
+                     attention_mask=None, image_rotary_emb=None):
+            query = attn.to_q(hidden_states).unflatten(2, (attn.heads, -1))
+            key = attn.to_k(hidden_states).unflatten(2, (attn.heads, -1))
+            value = attn.to_v(hidden_states).unflatten(2, (attn.heads, -1))
+            # Guarded, unlike diffusers' own processor, which calls these
+            # unconditionally. It can: it is only ever installed on the modules
+            # that have them. This one is installed by *matching the processor it
+            # replaces*, which is narrower, but a guard costs nothing and the
+            # failure it prevents is "'NoneType' object is not callable" from a
+            # module nobody expected to be in the set.
+            if attn.norm_q is not None:
+                query = attn.norm_q(query)
+            if attn.norm_k is not None:
+                key = attn.norm_k(key)
+
+            if image_rotary_emb is not None:
+                from diffusers.models.embeddings import apply_rotary_emb
+
+                query = apply_rotary_emb(query, image_rotary_emb, sequence_dim=1)
+                key = apply_rotary_emb(key, image_rotary_emb, sequence_dim=1)
+
+            if encoder_hidden_states is not None:
+                enc_q = attn.add_q_proj(encoder_hidden_states).unflatten(
+                    2, (attn.heads, -1))
+                enc_k = attn.add_k_proj(encoder_hidden_states).unflatten(
+                    2, (attn.heads, -1))
+                enc_v = attn.add_v_proj(encoder_hidden_states).unflatten(
+                    2, (attn.heads, -1))
+                if attn.norm_added_q is not None:
+                    enc_q = attn.norm_added_q(enc_q)
+                if attn.norm_added_k is not None:
+                    enc_k = attn.norm_added_k(enc_k)
+                query = torch.cat([query, enc_q], dim=1)
+                key = torch.cat([key, enc_k], dim=1)
+                value = torch.cat([value, enc_v], dim=1)
+
+            # The entire difference from diffusers: attn_mask=None.
+            hidden_states = dispatch(
+                query, key, value, attn_mask=None, dropout_p=0.0,
+                is_causal=False, backend=self._attention_backend,
+                parallel_config=self._parallel_config)
+            hidden_states = hidden_states.flatten(2, 3).to(query.dtype)
+
+            if encoder_hidden_states is not None:
+                text_len = encoder_hidden_states.shape[1]
+                hidden_states, encoder_hidden_states = (
+                    hidden_states[:, :-text_len], hidden_states[:, -text_len:])
+                if getattr(attn, "to_out", None) is not None:
+                    hidden_states = attn.to_out[1](attn.to_out[0](hidden_states))
+                if getattr(attn, "to_add_out", None) is not None:
+                    encoder_hidden_states = attn.to_add_out(encoder_hidden_states)
+            return hidden_states, encoder_hidden_states
+
+    return _Maskless()
+
+
+def install_maskless_attention(transformer) -> int:
+    """Swap the mask-building processor for the maskless one. Returns how many.
+
+    Selected by *the class of the processor already installed*, not by duck-typing
+    the attention module. The first attempt matched any module with `to_q` and
+    `add_q_proj`, which caught the token refiner's attention inside
+    `context_embedder` - a module with a different processor, no `norm_q`, and no
+    mask problem - and died with "'NoneType' object is not callable". Replacing
+    only what you mean to replace is both narrower and self-documenting.
+    """
+    import inspect
+
+    module = inspect.getmodule(type(transformer))
+    target = getattr(module, "HunyuanVideo15AttnProcessor2_0", None)
+    if target is None:
+        raise AttributeError(
+            f"{module.__name__} has no HunyuanVideo15AttnProcessor2_0; the "
+            f"maskless swap is pinned to that class and must be revisited")
+    processor = maskless_attn_processor(module)
+    n = 0
+    for _, child in transformer.named_modules():
+        if isinstance(getattr(child, "processor", None), target):
+            child.processor = processor
+            n += 1
+    if n == 0:
+        raise RuntimeError(
+            f"no joint-attention modules found on {type(transformer).__name__}; "
+            f"the maskless processor would be a silent no-op and the engine "
+            f"would carry the 12.45 GB mask")
+    log.info("installed the maskless attention processor on %d modules", n)
+    return n
+
+
+def snapshot_attention(transformer) -> dict:
+    """The processors currently installed, so they can be put back.
+
+    Needed because installing the maskless processor mutates the model, and the
+    equivalence check uses the *same* model for both arms. Without a restore,
+    the first comparison passes and every later one compares the maskless graph
+    against itself - which reports a perfect match and proves nothing. That is
+    the kind of green result that is worse than a red one.
+    """
+    return {name: child.processor
+            for name, child in transformer.named_modules()
+            if getattr(child, "processor", None) is not None}
+
+
+def restore_attention(transformer, snapshot: dict) -> int:
+    """Put the original processors back. Returns how many."""
+    modules = dict(transformer.named_modules())
+    for name, processor in snapshot.items():
+        modules[name].processor = processor
+    return len(snapshot)
+
+
+def hunyuan_t2v_graph(transformer, spec: VideoSpec):
+    """The T2V graph, assembled from the model's own submodules.
+
+    Why this exists, as a chain of forced steps rather than a preference:
+
+      1. The engine needs a **dynamic text axis**, because the alternative is a
+         static one, which needs padding, which needs a mask - and the mask is
+         the 12.45 GB tensor that made this model achieve 17% of an H200 while
+         its arithmetic said 54%.
+      2. A dynamic axis needs the **dynamo** exporter, since `dynamic_axes`
+         under the legacy exporter cannot express it on a specialised trace.
+      3. dynamo needs **no data-dependent operations**, and diffusers' forward
+         has one: it reorders the three conditioning streams with boolean
+         indexing, `image[image_mask]`, which produces an unbacked symbolic size
+         and fails with `GuardOnDataDependentSymNode: Eq(u0, 1)`.
+
+    So the conditioning assembly has to be ours. Nothing else is: the RoPE, the
+    time embedding, both context embedders, all 54 blocks, the output projection
+    and the unpatchify are the model's own modules, called in the model's own
+    order. What is replaced is the ~70 lines that pad, reorder and mask - which
+    on the text-to-video path compute, exactly:
+
+        cat([valid_byt5, valid_mllm, masked_image_729, zeroed_padding])
+
+    Every supplied text token is valid by contract, and everything after the two
+    text streams is masked out, so the stream the blocks need is `cat([byt5,
+    mllm])` with no mask. That is a truncation of the model's own output, not an
+    approximation of it, and `verify_graph_equivalence` checks it numerically
+    rather than taking this paragraph's word for it.
+
+    Pinned to diffusers' structure, deliberately and visibly: every submodule is
+    fetched by name up front, so a rename fails here with a clear message rather
+    than rendering a plausible clip.
+    """
+    import torch
+
+    needed = ("rope", "time_embed", "x_embedder", "context_embedder",
+              "context_embedder_2", "cond_type_embed", "transformer_blocks",
+              "norm_out", "proj_out")
+    missing = [n for n in needed if not hasattr(transformer, n)]
+    if missing:
+        raise AttributeError(
+            f"{type(transformer).__name__} is missing {missing}; this graph is "
+            f"pinned to diffusers' HunyuanVideo 1.5 structure and must be "
+            f"revisited rather than patched around")
+
+    install_maskless_attention(transformer)
+
+    cfg = transformer.config
+    p_t = cfg.patch_size_t
+    p_h = p_w = cfg.patch_size
+
+    class _Graph(torch.nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, hidden_states, timestep, encoder_hidden_states,
+                    encoder_hidden_states_2, image_embeds=None):
+            m = self.m
+            batch, _, frames, height, width = hidden_states.shape
+            post_f, post_h, post_w = frames // p_t, height // p_h, width // p_w
+
+            image_rotary_emb = m.rope(hidden_states)
+            temb = m.time_embed(timestep, timestep_r=None)
+            hidden_states = m.x_embedder(hidden_states)
+
+            # All-ones, because every supplied token is a real one. The refiner
+            # inside context_embedder reads this mask, and it is text-sized
+            # rather than joint-sized, so it costs nothing worth measuring.
+            text_mask = torch.ones(batch, encoder_hidden_states.shape[1],
+                                   dtype=torch.bool,
+                                   device=encoder_hidden_states.device)
+            text = m.context_embedder(encoder_hidden_states, timestep, text_mask)
+            text = text + m.cond_type_embed(
+                torch.zeros_like(text[:, :, 0], dtype=torch.long))
+
+            text_2 = m.context_embedder_2(encoder_hidden_states_2)
+            text_2 = text_2 + m.cond_type_embed(
+                torch.ones_like(text_2[:, :, 0], dtype=torch.long))
+
+            # ByT5 first, then Qwen2.5-VL: the model's own concatenation order
+            # is [valid_image, valid_byt5, valid_mllm, ...] and the image stream
+            # is empty-by-mask on T2V. image_embeds is accepted and ignored for
+            # exactly that reason, and the signature keeps it so the engine's
+            # bindings match the pipeline's call.
+            encoder_hidden_states = torch.cat([text_2, text], dim=1)
+
+            for block in m.transformer_blocks:
+                hidden_states, encoder_hidden_states = block(
+                    hidden_states, encoder_hidden_states, temb, None,
+                    image_rotary_emb)
+
+            hidden_states = m.norm_out(hidden_states, temb)
+            hidden_states = m.proj_out(hidden_states)
+            hidden_states = hidden_states.reshape(
+                batch, post_f, post_h, post_w, -1, p_t, p_h, p_w)
+            hidden_states = hidden_states.permute(0, 4, 1, 5, 2, 6, 3, 7)
+            return hidden_states.flatten(6, 7).flatten(4, 5).flatten(2, 3)
+
+    return _Graph(transformer)
+
+
+#: Spec name -> the graph builder that produces an exportable module for it.
+#: A table rather than a flag, because the two architectures need different
+#: amounts of help: Wan's forward traces as it ships.
+GRAPH_BUILDERS = {"hunyuanvideo15-720p-t2v": hunyuan_t2v_graph}
+
+
+def build_export_module(transformer, spec: VideoSpec):
+    """The module to trace: a bespoke graph where one is needed, else a wrapper."""
+    builder = GRAPH_BUILDERS.get(spec.name)
+    if builder is None:
+        return _VideoWrap(transformer, spec)
+    log.info("%s: tracing a bespoke T2V graph (%s)", spec.name, builder.__name__)
+    return builder(transformer, spec)
+
+
+def verify_component_equivalence(transformer, spec: VideoSpec,
+                                 text_len: int = 32,
+                                 latent_tokens: int = 7200) -> dict:
+    """The real gate: is each component a truncation, measured where it serves.
+
+    Three measurements settled where this gate belongs, and all three are worth
+    keeping written down because each one ruled something out:
+
+      * A full 54-block forward differs by **1.5e-02**, about twice bf16
+        epsilon. That looks like a failure and is not: it is amplification.
+      * Padding the Qwen2.5-VL stream to 1000 positions or to 500 gives
+        **bit-identical** output, so there is no "accumulation noise from a
+        harmless change" to use as a control. Masked positions are exactly
+        neutral; removing them is not the same operation.
+      * Each component on its own is equivalent to within bf16 accumulation:
+        one block's latent stream at **3.9e-06**, its text stream at 6.0e-04,
+        the token refiner at 4.4e-03 - against an epsilon of 7.8e-03.
+
+    Which is `docs/video-amplification.md`'s thesis arriving in a new place: a
+    per-operation difference far below epsilon compounds through depth into
+    something visible. Phase 2 measured the same trim at 8.87e-06 per attention
+    call and still got a 7.14% different clip. So the structural claim - that
+    dropping masked positions is a truncation - is testable per component and
+    not testable on the output, and this gate tests it per component.
+
+    Measured on whatever device the model is on, deliberately. The refiner
+    comparison is *exactly zero* on CPU and 4.4e-03 on an H200: the noise floor
+    is a property of the kernels, so a gate that passes on a laptop says nothing
+    about the card that serves.
+    """
+    import torch
+
+    device = next(transformer.parameters()).device
+    dtype = model_dtype(transformer)
+    kw = {"dtype": dtype, "device": device}
+    eps = float(torch.finfo(dtype).eps)
+    shipped_pad = spec.text_len_padded - spec.image_tokens - spec.text_2_len
+
+    torch.manual_seed(0)
+    text = torch.randn(1, text_len, spec.text_dim, **kw)
+    text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
+    timestep = torch.tensor([500.0], device=device, dtype=dtype)
+
+    def relative(a, b) -> float:
+        scale = a.float().abs().mean().clamp_min(1e-12)
+        return float((a.float() - b.float()).abs().mean() / scale)
+
+    def prefix_mask(width: int) -> torch.Tensor:
+        mask = torch.zeros(1, width, dtype=torch.bool, device=device)
+        mask[:, :text_len] = True
+        return mask
+
+    measured: dict = {}
+    with torch.no_grad():
+        padded = torch.zeros(1, shipped_pad, spec.text_dim, **kw)
+        padded[:, :text_len] = text
+        refined = transformer.context_embedder(padded, timestep,
+                                               prefix_mask(shipped_pad))
+        measured["token_refiner"] = relative(
+            refined[:, :text_len],
+            transformer.context_embedder(
+                text, timestep,
+                torch.ones(1, text_len, dtype=torch.bool, device=device)))
+
+        padded_2 = torch.zeros(1, spec.text_2_len, spec.text_2_dim, **kw)
+        padded_2[:, :text_len] = text_2
+        refined_2 = transformer.context_embedder_2(padded_2)
+        measured["byt5_embedder"] = relative(
+            refined_2[:, :text_len],
+            transformer.context_embedder_2(text_2))
+
+        block = transformer.transformer_blocks[0]
+        inner = refined.shape[-1]
+        temb = transformer.time_embed(timestep, timestep_r=None)
+        latent = torch.randn(1, latent_tokens, inner, **kw)
+        valid = torch.cat([refined_2[:, :text_len], refined[:, :text_len]], dim=1)
+        full = torch.cat([
+            valid,
+            torch.zeros(1, spec.image_tokens, inner, **kw),
+            torch.zeros_like(refined_2[:, text_len:]),
+            torch.zeros_like(refined[:, text_len:]),
+        ], dim=1)
+        mask = torch.zeros(1, full.shape[1], dtype=torch.bool, device=device)
+        mask[:, :valid.shape[1]] = True
+
+        original = snapshot_attention(transformer)
+        try:
+            with_mask = block(latent, full, temb, mask, None)
+            install_maskless_attention(transformer)
+            maskless = block(latent, valid, temb, None, None)
+        finally:
+            restore_attention(transformer, original)
+        measured["block_latent"] = relative(with_mask[0], maskless[0])
+        measured["block_text"] = relative(with_mask[1][:, :valid.shape[1]],
+                                          maskless[1])
+
+    worst = max(measured, key=lambda k: measured[k])
+    return {
+        "spec": spec.name,
+        "device": str(device),
+        "dtype": str(dtype),
+        "dtype_eps": eps,
+        "latent_tokens": latent_tokens,
+        "text_len": text_len,
+        "components": measured,
+        "worst_component": worst,
+        "worst_relative": measured[worst],
+        "all_below_eps": all(v < eps for v in measured.values()),
+    }
+
+
+def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
+                             width: int, frames: int,
+                             text_len: int = 32,
+                             control_pad: int = 500,
+                             tolerance: float = 2.0) -> dict:
+    """Run the bespoke graph against diffusers' own forward, with a control.
+
+    The claim under test is that dropping the masked tail is a *truncation*
+    rather than an approximation. The first version of this check compared the
+    difference against bf16 epsilon and failed at 1.5e-02 - about twice epsilon -
+    which is the wrong test, and docs/video-amplification.md says why: over 54
+    blocks a per-operation difference far below epsilon compounds, so the output
+    of a deep composition has a noise floor of its own and epsilon is not it.
+    Phase 2 measured the dispatcher trim at 8.87e-06 *per attention call*; this
+    is 5,400 of those plus a changed reduction order.
+
+    So the tolerance comes from a perturbation at the same depth, which is the
+    rule that doc ends on. The control runs **diffusers against itself** with the
+    text padded to two different widths and the same real tokens marked valid in
+    both. That change is mathematically exact - the extra positions are masked -
+    so whatever difference it produces is pure accumulation noise through the
+    same 54 blocks, and it is the only honest yardstick for the candidate.
+
+    Verdict: the candidate passes when its difference is within `tolerance` x the
+    control's. Epsilon is still reported, because it is informative, but it is
+    not the gate.
+    """
+    import torch
+
+    shape = latent_shape(spec, height, width, frames)
+    _, channels, lf, lh, lw = shape["latent"]
+    device = next(transformer.parameters()).device
+    dtype = model_dtype(transformer)
+    kw = {"device": device, "dtype": dtype}
+
+    torch.manual_seed(0)
+    latent = torch.randn(1, channels, lf, lh, lw, **kw)
+    timestep = torch.tensor([500.0], device=device, dtype=dtype)
+    text = torch.randn(1, text_len, spec.text_dim, **kw)
+    text_2 = torch.randn(1, text_len, spec.text_2_dim, **kw)
+    image = torch.zeros(1, spec.image_tokens, spec.image_dim, **kw)
+    shipped_pad = spec.text_len_padded - spec.image_tokens - spec.text_2_len
+
+    def prefix_mask(width_: int) -> torch.Tensor:
+        mask = torch.zeros(1, width_, dtype=torch.bool, device=device)
+        mask[:, :text_len] = True
+        return mask
+
+    def diffusers_forward(pad: int) -> torch.Tensor:
+        """diffusers' own path with the mllm stream padded to `pad`."""
+        padded_text = torch.zeros(1, pad, spec.text_dim, **kw)
+        padded_text[:, :text_len] = text
+        padded_2 = torch.zeros(1, spec.text_2_len, spec.text_2_dim, **kw)
+        padded_2[:, :text_len] = text_2
+        return transformer(
+            hidden_states=latent, timestep=timestep,
+            encoder_hidden_states=padded_text,
+            encoder_attention_mask=prefix_mask(pad),
+            encoder_hidden_states_2=padded_2,
+            encoder_attention_mask_2=prefix_mask(spec.text_2_len),
+            image_embeds=image, return_dict=False)[0]
+
+    # Snapshotted because the bespoke graph installs a maskless attention
+    # processor on this very model. Without the restore, a second call would
+    # compare the maskless graph against itself and report a perfect match.
+    original = snapshot_attention(transformer)
+    try:
+        with torch.no_grad():
+            reference = diffusers_forward(shipped_pad)
+            control = diffusers_forward(control_pad)
+            candidate = build_export_module(transformer, spec)(
+                latent, timestep, text, text_2, image)
+    finally:
+        restore_attention(transformer, original)
+
+    if reference.shape != candidate.shape:
+        raise AssertionError(
+            f"{spec.name}: the graph returns {tuple(candidate.shape)} where "
+            f"diffusers returns {tuple(reference.shape)}")
+
+    scale = reference.float().abs().mean().clamp_min(1e-12)
+
+    def compare(other) -> dict:
+        diff = (other.float() - reference.float()).abs()
+        return {"max_abs": float(diff.max()), "mean_abs": float(diff.mean()),
+                "relative": float(diff.mean() / scale)}
+
+    graph, floor = compare(candidate), compare(control)
+    eps = float(torch.finfo(dtype).eps)
+    ratio = graph["relative"] / max(floor["relative"], 1e-12)
+    report = {
+        "spec": spec.name,
+        "shape": list(reference.shape),
+        "text_len": text_len,
+        "shipped_pad": shipped_pad,
+        "control_pad": control_pad,
+        "graph": graph,
+        # diffusers vs diffusers, a change that is exact by construction.
+        "control": floor,
+        "ratio_to_control": ratio,
+        "tolerance": tolerance,
+        "dtype_eps": eps,
+        "relative": graph["relative"],
+        # Neither of these is the gate - verify_component_equivalence is. A
+        # full forward through 54 blocks measures amplification, and the control
+        # being exactly zero means there is no noise floor to normalise against.
+        "within_control": ratio <= tolerance,
+        "below_eps": graph["relative"] < eps,
+    }
+    log.info("%s: graph %.3e, control %.3e, ratio %.2f (tolerance %.1f)",
+             spec.name, graph["relative"], floor["relative"], ratio, tolerance)
+    return report

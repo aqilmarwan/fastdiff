@@ -29,6 +29,7 @@ from flux_engines import (  # noqa: E402
     FLUX_KEEP_EXACT,
     PACKED_FEATURES,
     disable_fp8_on_fragile_layers,
+    keep_list_param_share,
 )
 
 
@@ -183,10 +184,60 @@ def test_scales_with_depth():
     print(f"[filter]   OK protection scales with depth ({n_shallow} -> {n_deep})")
 
 
+def test_param_share_is_reported_and_is_not_the_module_count():
+    """The module count and the weight share answer different questions.
+
+    FLUX.1 matches 115 modules holding 18.5% of the weight and lost to bf16;
+    FLUX.2 matches 4 holding 2.5% and beat it by 1.35x. A build that only logs
+    the count cannot tell those two apart, which is the whole reason the share
+    is computed at build time and not just in Phase 0.
+    """
+    model = tiny_flux(4, 4)
+    report = keep_list_param_share(model, exact=FLUX_KEEP_EXACT,
+                                   contains=FLUX_KEEP_CONTAINS)
+    share = report["kept_by_keeplist_share"]
+    assert 0.0 < share < 1.0, f"FAIL: implausible keep-list share {share}"
+    # The three buckets must account for every parameter exactly once.
+    assert report["quantised_params"] + report["kept_by_keeplist_params"] \
+        + report["not_quantisable_params"] == report["total_params"], \
+        "FAIL: the parameter buckets do not sum to the model"
+    # And the share must be driven by the per-block modulators, as on the real model.
+    biggest = next(iter(report["kept_modules"]))
+    assert "norm1" in biggest or "time_text_embed" in biggest, \
+        f"FAIL: the keep-list's weight is in {biggest}, not the modulators"
+    print(f"[filter]   OK keep-list holds {share:.1%} of parameters, "
+          f"largest {biggest}")
+
+
+def test_share_guard_fires_on_a_keep_list_that_swallows_the_model():
+    """The silent failure: a keep-list so wide the engine is bf16 in an FP8 label.
+
+    disable_fp8_on_fragile_layers must not raise on it -- a heavy keep-list is
+    sometimes deliberate, and Hunyuan's conservative option is predicted to land
+    at 33% on purpose -- but it must say so.
+    """
+    from model_probe import keep_list_warning
+
+    model = tiny_flux(4, 4)
+    attach_fake_quantizers(model)
+    # "to_" catches every attention projection: the hot path itself.
+    wide = keep_list_param_share(model, contains=("to_", "ff.net", "norm1"))
+    assert wide["kept_by_keeplist_share"] > 0.20, \
+        f"FAIL: fixture keep-list only holds {wide['kept_by_keeplist_share']:.1%}"
+    assert keep_list_warning(wide), "FAIL: the guard stayed silent on a wide keep-list"
+    narrow = keep_list_param_share(model, exact=("proj_out",))
+    assert keep_list_warning(narrow) is None, \
+        "FAIL: the guard fired on a keep-list holding almost nothing"
+    print(f"[filter]   OK the guard fires at {wide['kept_by_keeplist_share']:.1%} "
+          f"and stays quiet at {narrow['kept_by_keeplist_share']:.1%}")
+
+
 if __name__ == "__main__":
     test_keep_list_matches_real_modules_and_spares_the_hot_path()
     test_raises_when_it_matches_nothing()
     test_raises_when_it_matches_too_few()
     test_flux2_spec_keeps_what_flux1_would_miss()
     test_scales_with_depth()
+    test_param_share_is_reported_and_is_not_the_module_count()
+    test_share_guard_fires_on_a_keep_list_that_swallows_the_model()
     print("\nALL FLUX FP8 FILTER TESTS PASSED")

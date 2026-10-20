@@ -81,6 +81,15 @@ flux2_build_image = (
 
 HF_SECRET = modal.Secret.from_name("huggingface-secret")
 
+# Modal's hard ceiling on container memory, in MiB: a request above this is
+# rejected at launch with "Function memory request out of bounds. Must be
+# between 128 and 344064 MiB." Named rather than written inline because three
+# functions here asked for more than the cap - including two FLUX.2 ones that
+# predate this work and would fail at launch today - and the error arrives after
+# the image build, so it costs a few minutes every time.
+MAX_MEMORY_MIB = 344_000
+
+
 FLUX2_DEV_REPO = "black-forest-labs/FLUX.2-dev"
 # Text encoder and processor are staged separately from the engines, on their
 # own path: FLUX.2 uses a Mistral3 VLM where FLUX.1 used T5+CLIP, so the two
@@ -584,7 +593,7 @@ def _flux2_dims(repo: str) -> dict:
 
 @app.function(image=flux2_build_image, gpu="H200", secrets=[HF_SECRET],
               volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
-              memory=360_000, cpu=16.0, timeout=28800)
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=28800)
 def export_flux2_onnx(precision: str = "bf16", height: int = 512, width: int = 512,
                       repo: str = FLUX2_DEV_REPO, force_export: bool = False) -> str:
     """Trace FLUX.2-dev to ONNX. Device-agnostic, so it runs on the biggest card.
@@ -727,7 +736,7 @@ def export_flux2_onnx(precision: str = "bf16", height: int = 512, width: int = 5
 
 @app.function(image=flux2_build_image, gpu="H200", secrets=[HF_SECRET],
               volumes={"/engines": engines, "/cache/hf": hf_cache, "/onnx": onnx_cache},
-              memory=360_000, cpu=16.0, timeout=28800)
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=28800)
 def build_flux2_engine(engine: str = "bf16-flux2-dev", precision: str = "bf16",
                        height: int = 512, width: int = 512,
                        repo: str = FLUX2_DEV_REPO,
