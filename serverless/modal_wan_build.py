@@ -2699,8 +2699,17 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
             shutil.copy2(item, target)
     print(f"[fp8] staged {src_dir.name} -> {out.name}", flush=True)
 
+    # The floor is how many GEMMs *should* be quantised - every weighted one
+    # the keep-list does not hold - not the number it holds. Wan has 407 weight
+    # initializers and a keep-list over 7 nodes, so anything far below 400
+    # means the insertion silently skipped most of the model.
+    expected = max(1, graph_report["weight_initializers"]
+                   - graph_report["node_count"])
     written = insert_fp8_qdq(out / "transformer.onnx", amax, keep,
-                             min_expected=max(1, graph_report["node_count"]))
+                             min_expected=expected)
+    print(f"[fp8] expected at least {expected} quantised GEMMs "
+          f"({graph_report['weight_initializers']} weight initializers less "
+          f"{graph_report['node_count']} held by the keep-list)", flush=True)
     checked = inspect_fp8_graph(out / "transformer.onnx",
                                expected_inputs=spec.transformer_inputs,
                                excluded=graph_report["nodes_to_exclude"])

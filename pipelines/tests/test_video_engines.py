@@ -1197,11 +1197,18 @@ def test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list():
                                 "m.proj_out.weight"),
     ]
     nodes = [
-        helper.make_node("MatMul", ["x", "m.blocks.0.attn1.to_q.weight"],
-                         ["q"], name="/to_q"),
+        # A weight that reaches its MatMul through a Transpose, which is what
+        # every Linear looks like in an `optimize=False` export. Looking only
+        # at direct inputs found 4 weighted GEMMs in a 407-weight graph and
+        # quantised none of them.
+        helper.make_node("Transpose", ["m.blocks.0.attn1.to_q.weight"],
+                         ["wt"], name="/t", perm=[1, 0]),
+        helper.make_node("MatMul", ["x", "wt"], ["q"], name="/to_q"),
+        # And one whose weight feeds in unaltered, as a Conv's does.
         helper.make_node("MatMul", ["q", "m.proj_out.weight"], ["p"],
                          name="/proj_out"),
-        # No weight on either side: attention, and not this pass's business.
+        # No weight behind either side: attention, and not this pass's
+        # business - TensorRT's own fMHA path carries it.
         helper.make_node("MatMul", ["q", "q"], ["attn"], name="/attn"),
         helper.make_node("Add", ["p", "attn"], ["out"], name="/add"),
     ]
@@ -1232,6 +1239,9 @@ def test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list():
     # Two pairs: one for the activation, one for the weight.
     assert ops["QuantizeLinear"] == 2 and ops["DequantizeLinear"] == 2, ops
     assert ops["MatMul"] == 3, ops
+    # The Transpose survives: Q/DQ wraps the tensor entering the GEMM, and
+    # TensorRT folds the pair back through it into the weight at build time.
+    assert ops["Transpose"] == 1, ops
 
     scales = {i.name: float(numpy_helper.to_array(i))
               for i in after.initializer if i.name.endswith("_scale")}
@@ -1247,6 +1257,10 @@ def test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list():
     # attention never had a weight to wrap.
     by_name = {n.name: list(n.input) for n in after.node}
     assert all(i.endswith("_dq") for i in by_name["/to_q"]), by_name["/to_q"]
+    # The weight-side Q/DQ reads the Transpose's output, not the initializer.
+    weight_q = next(n for n in after.node
+                    if n.op_type == "QuantizeLinear" and n.input[0] == "wt")
+    assert weight_q.name.endswith("_w_QuantizeLinear"), weight_q.name
     assert by_name["/proj_out"] == ["q", "m.proj_out.weight"], by_name
     assert by_name["/attn"] == ["q", "q"], by_name
     print(f"[ok] {report['quantised_gemms']} GEMM quantised on both operands "

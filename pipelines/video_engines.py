@@ -1620,10 +1620,33 @@ def capture_quant_amax(transformer, samples: list, spec: VideoSpec,
 
     spread = thin_calibration(samples, keep=limit) if len(samples) > limit \
         else list(samples)
+
+    # The captured samples carry the dtype of the pipeline that produced them -
+    # bf16, because that is what Phase 2 and the calibration capture ran in -
+    # and the model whose scales are wanted may be fp16, because that is what
+    # the FP8 graph is built from. Replaying one into the other gives
+    #
+    #   RuntimeError: Input type (c10::BFloat16) and bias type (c10::Half)
+    #   should be the same
+    #
+    # at the first Conv3d. So every floating input is cast to the model's own
+    # compute dtype, and the timestep follows the spec's rule rather than the
+    # same one - the two models disagree about it, which cost this project two
+    # wrong guesses already (see VideoSpec.timestep_dtype).
+    compute = model_dtype(transformer)
+    timestep_dtype = (compute if spec.timestep_dtype == "model"
+                      else getattr(torch, spec.timestep_dtype))
+
+    def to_model(name: str, value):
+        if not torch.is_floating_point(value):
+            return value.to(device)
+        want = timestep_dtype if name == "timestep" else compute
+        return value.to(device=device, dtype=want)
+
     try:
         with torch.no_grad():
             for i, row in enumerate(spread):
-                kwargs = {k: v.to(device) for k, v in row.items()
+                kwargs = {k: to_model(k, v) for k, v in row.items()
                           if k in spec.transformer_inputs}
                 missing = [n for n in spec.transformer_inputs
                            if n not in kwargs]
@@ -1632,7 +1655,7 @@ def capture_quant_amax(transformer, samples: list, spec: VideoSpec,
                         # Zeros, which is what selects the text-to-video path.
                         kwargs[name] = torch.zeros(
                             1, spec.image_tokens, spec.image_dim,
-                            device=device, dtype=model_dtype(transformer))
+                            device=device, dtype=compute)
                     else:
                         raise ValueError(
                             f"{spec.name}: calibration sample {i} is missing "
@@ -2318,6 +2341,28 @@ def insert_fp8_qdq(onnx_path, amax: dict, keep: dict, out_path=None,
 
     weights = graph_weights(graph)
 
+    # Which weight a GEMM input came from, following the same passthrough ops
+    # backward that graph_weights follows forward. Needed for exactly the
+    # reason attention_matmuls needed it: with `optimize=False` a Linear's
+    # [out, in] weight reaches its MatMul through a Transpose, so neither of
+    # the GEMM's inputs *is* an initializer. Looking only at direct inputs
+    # found 4 weighted GEMMs in a graph with 407 weights - the four Convs and
+    # embedders whose weight feeds in unaltered - and quantised none of them,
+    # because the keep-list holds all four.
+    producers = {out: node for node in graph.node for out in node.output}
+
+    def weight_behind(name: str, hops: int = 0):
+        if name in weights:
+            return name
+        node = producers.get(name)
+        if node is None or hops >= 4 or node.op_type not in PASSTHROUGH_OPS:
+            return None
+        for candidate in node.input:
+            found = weight_behind(candidate, hops + 1)
+            if found is not None:
+                return found
+        return None
+
     added, kept, skipped = [], [], []
     new_nodes, new_inits = [], []
     rewrites: dict = {}
@@ -2347,10 +2392,13 @@ def insert_fp8_qdq(onnx_path, amax: dict, keep: dict, out_path=None,
     for index, node in enumerate(graph.node):
         if node.op_type not in GEMM_OPS:
             continue
-        weight_inputs = [i for i in node.input if i in weights]
+        # The operand that traces back to a weight, and the one that does not.
+        behind = {i: weight_behind(i) for i in node.input}
+        weight_inputs = [i for i, w in behind.items() if w is not None]
         if len(weight_inputs) != 1:
             continue
-        weight_name = weight_inputs[0]
+        weight_input = weight_inputs[0]
+        weight_name = behind[weight_input]
         module = module_of(weight_name)
         if matches_keep_list(module, exact, contains):
             kept.append(module)
@@ -2365,16 +2413,21 @@ def insert_fp8_qdq(onnx_path, amax: dict, keep: dict, out_path=None,
                                    f"{row.get('weight')}, input "
                                    f"{row.get('input')}"})
             continue
-        activation = next((i for i in node.input if i != weight_name), None)
+        activation = next((i for i in node.input if i != weight_input), None)
         if activation is None:
             skipped.append({"module": module, "why": "no activation input"})
             continue
         tag = f"fp8_{index}_{module.replace('.', '_')}"
+        # Q/DQ goes on the tensors that *enter* the GEMM, which for a
+        # transposed weight is the Transpose's output rather than the
+        # initializer. TensorRT folds the pair back through the Transpose into
+        # the weight when it builds, so the result is the same and the graph
+        # stays valid without reordering anything.
         rewrites[index] = {
             activation: quantise(activation,
                                  row["input"] / FP8_E4M3_MAX, tag + "_x"),
-            weight_name: quantise(weight_name,
-                                  row["weight"] / FP8_E4M3_MAX, tag + "_w"),
+            weight_input: quantise(weight_input,
+                                   row["weight"] / FP8_E4M3_MAX, tag + "_w"),
         }
         added.append(module)
 
