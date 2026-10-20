@@ -1542,6 +1542,24 @@ def check_onnx_ptq_route() -> dict:
     except Exception as exc:                            # noqa: BLE001 - reported
         out["mentions_fp8"] = f"{type(exc).__name__}: {exc}"[:200]
 
+    # Which execution providers exist, because the FP8 builds ask for
+    # calibration on "cuda:0" and `nvidia-modelopt[onnx]` pulls plain
+    # `onnxruntime`, which is CPU-only. A build that silently calibrates on CPU
+    # would still produce an engine; it would just take the better part of a day
+    # doing 8 forwards at 111,600 tokens on a host, with an idle H200 attached.
+    try:
+        import onnxruntime as ort
+
+        out["onnxruntime"] = {
+            "version": ort.__version__,
+            "providers": list(ort.get_available_providers()),
+            "has_cuda": "CUDAExecutionProvider" in ort.get_available_providers(),
+            "has_tensorrt": "TensorrtExecutionProvider"
+            in ort.get_available_providers(),
+        }
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["onnxruntime"] = f"{type(exc).__name__}: {exc}"[:200]
+
     print(f"\n[ptq] {json.dumps(out, indent=2)}", flush=True)
     return out
 
