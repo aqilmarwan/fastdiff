@@ -1345,7 +1345,7 @@ def export_hunyuan_reference(variant: str = PRIMARY, height: int = 720,
                              width: int = 1280, frames: int = 121,
                              force: bool = False,
                              precision: str = "bf16",
-                             optimize: bool | None = None) -> dict:
+                             optimize: bool = False) -> dict:
     """The high-precision ONNX for the Hunyuan transformer. CPU, deliberately.
 
     The brief notes that the dynamo exporter traces over FakeTensors, so this

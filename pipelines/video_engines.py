@@ -1160,6 +1160,11 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
     was meant to be. The FLUX bring-ups left orphan .onnx files whose profile
     nobody could reconstruct, twice.
 
+    `optimize=False` is the video default and callers should pass `False`
+    rather than `None`: `None` means "leave torch's default", so a wrapper
+    defaulting to `None` silently cancels this one - which it did once, and the
+    graph-side keep-list gate is what noticed.
+
     `dynamo` is left to torch's default for bf16, where it traces over
     FakeTensors and the export costs roughly the weights alone. FP8 must pin it
     False: dynamo raises ConversionError on ModelOpt's Q/DQ, and the legacy

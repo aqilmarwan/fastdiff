@@ -709,7 +709,7 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                          frames: int = 81, force: bool = False,
                          legacy: bool = False,
                          precision: str = "bf16",
-                         optimize: bool | None = None) -> dict:
+                         optimize: bool = False) -> dict:
     """The high-precision ONNX for one Wan expert. CPU, one expert per call.
 
     `precision` is bf16 or fp16, and it is not a preference - see
