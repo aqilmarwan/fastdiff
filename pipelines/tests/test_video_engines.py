@@ -888,42 +888,63 @@ def test_attention_matmuls_survive_the_transpose_an_unoptimised_export_adds():
           f"Cast, with 3 projections rejected")
 
 
-def test_fold_split_to_sequence_rewrites_only_what_it_understands():
-    """The one graph surgery, and the groups it declines to touch.
+def test_fold_split_to_sequence_takes_arity_from_the_split_not_the_readers():
+    """The bug TensorRT caught, and the rule that fixes it.
 
-    Two requirements collided: the keep-list needs parameter names, which the
-    exporter's optimiser destroys, and TensorRT cannot parse the
-    SplitToSequence/SequenceAt pair the exporter emits for torch.chunk when the
-    optimiser is off. Folding the pair back into a plain Split satisfies both,
-    and it must not touch anything else - a wrong fold here is a wrong clip.
+    The fold derived how many pieces a split has from how many SequenceAt nodes
+    read it. That is wrong whenever the graph consumes only some of them: a
+    `chunk(6)` over a 12288 axis with two readers became `Split(num_outputs=2)`,
+    cutting 6144-wide pieces instead of 2048-wide ones. Nothing upstream
+    complained; it surfaced as
+
+        node_mul_9061 (Mul): INVALID_NODE
+        broadcast dimensions must be conformable
+
+    at TensorRT parse time, hundreds of nodes later.
+
+    So the arity comes from the split specification. Explicit sizes give it
+    outright; a scalar chunk gives it with a static axis to divide; and with
+    neither, the fold declines rather than inventing one. Unread pieces get an
+    empty output name, which is how ONNX spells "not produced".
     """
     import numpy as np
     import onnx
     from onnx import TensorProto, helper, numpy_helper
 
-    inits = [
-        numpy_helper.from_array(np.array([2, 2], dtype=np.int64), "sizes"),
-        numpy_helper.from_array(np.array(0, dtype=np.int64), "i0"),
-        numpy_helper.from_array(np.array(1, dtype=np.int64), "i1"),
-        numpy_helper.from_array(np.array(1, dtype=np.int64), "j1"),
-    ]
+    def tensor(value, name):
+        return numpy_helper.from_array(np.array(value, dtype=np.int64), name)
+
+    inits = [tensor([2, 2], "sizes"), tensor(2, "chunk2"),
+             tensor(0, "i0"), tensor(1, "i1"), tensor(4, "i4"),
+             numpy_helper.from_array(
+                 np.zeros((1, 12), dtype=np.float32), "weight")]
     nodes = [
-        # A group that folds: explicit sizes, indices 0 and 1, both SequenceAt.
-        helper.make_node("SplitToSequence", ["x", "sizes"], ["seq"],
-                         name="/good", axis=1),
-        helper.make_node("SequenceAt", ["seq", "i0"], ["a"], name="/at0"),
-        helper.make_node("SequenceAt", ["seq", "i1"], ["b"], name="/at1"),
-        # A group that must be left alone: index 1 only, so 0..n-1 does not hold
-        # and folding would silently renumber the pieces.
-        helper.make_node("SplitToSequence", ["x", "sizes"], ["seq2"],
-                         name="/gappy", axis=1),
-        helper.make_node("SequenceAt", ["seq2", "j1"], ["c"], name="/at2"),
-        helper.make_node("Add", ["a", "b"], ["out"], name="/add"),
+        # Explicit sizes, both pieces read: folds to a 2-output Split.
+        helper.make_node("SplitToSequence", ["x", "sizes"], ["s1"],
+                         name="/both", axis=1),
+        helper.make_node("SequenceAt", ["s1", "i0"], ["a"], name="/at_a"),
+        helper.make_node("SequenceAt", ["s1", "i1"], ["b"], name="/at_b"),
+        # Explicit sizes, only the second piece read. Still arity 2 - the first
+        # output is simply not produced. Under the old rule this became a
+        # 1-output split, silently changing every piece's width.
+        helper.make_node("SplitToSequence", ["x", "sizes"], ["s2"],
+                         name="/partial", axis=1),
+        helper.make_node("SequenceAt", ["s2", "i1"], ["c"], name="/at_c"),
+        # A scalar chunk over a *static* axis: arity is extent / chunk = 6,
+        # and only one piece is read. This is the shape of the real bug.
+        helper.make_node("SplitToSequence", ["weight", "chunk2"], ["s3"],
+                         name="/scalar", axis=1),
+        helper.make_node("SequenceAt", ["s3", "i4"], ["d"], name="/at_d"),
+        # And one that must be declined: no split input at all, so nothing in
+        # the graph says how many pieces there are.
+        helper.make_node("SplitToSequence", ["x"], ["s4"], name="/nospec",
+                         axis=1),
+        helper.make_node("SequenceAt", ["s4", "i0"], ["e"], name="/at_e"),
     ]
     graph = helper.make_graph(
         nodes, "folds",
         [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 4])],
-        [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 2])],
+        [helper.make_tensor_value_info("a", TensorProto.FLOAT, [1, 2])],
         initializer=inits)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -932,20 +953,20 @@ def test_fold_split_to_sequence_rewrites_only_what_it_understands():
         report = fold_split_to_sequence(path)
         after = onnx.load(str(path), load_external_data=False).graph
 
-    assert report["folded"] == 1, report
-    assert report["sequence_at_removed"] == 2, report
+    assert report["folded"] == 3, report
     assert len(report["skipped"]) == 1, report["skipped"]
-    assert "0..n-1" in report["skipped"][0]["why"], report["skipped"]
-    # The folded group is now one Split with both outputs, in index order, and
-    # carrying the original sizes input rather than a guessed num_outputs.
-    split = [n for n in after.node if n.op_type == "Split"]
-    assert len(split) == 1, [n.op_type for n in after.node]
-    assert list(split[0].output) == ["a", "b"], list(split[0].output)
-    assert list(split[0].input) == ["x", "sizes"], list(split[0].input)
-    # And the group it declined is untouched, so nothing silently changed shape.
-    assert report["remaining_sequence_ops"] == {"SplitToSequence": 1,
-                                                "SequenceAt": 1}, report
-    print("[ok] one chunk group folded to Split, one declined and left intact")
+    assert "arity is unknowable" in report["skipped"][0]["why"], report["skipped"]
+
+    splits = {n.name: list(n.output) for n in after.node
+              if n.op_type == "Split"}
+    assert splits["/both_folded"] == ["a", "b"], splits
+    # The partially read one keeps arity 2, with the unread piece unnamed.
+    assert splits["/partial_folded"] == ["", "c"], splits
+    # And the scalar case computes 12 / 2 = 6 pieces from the static extent,
+    # placing the single reader at index 4 - not at index 0 of a 1-way split.
+    assert splits["/scalar_folded"] == ["", "", "", "", "d", ""], splits
+    print("[ok] arity comes from the split: 2, 2 with a gap, and 6 from a "
+          "static extent; an unspecified split is declined")
 
 
 def test_inline_constant_nodes_is_an_identity_tensorrt_needs():
@@ -1167,7 +1188,7 @@ if __name__ == "__main__":
     test_plan_size_gate_reproduces_both_measured_flux_plans()
     test_spec_gate_rejects_a_keep_list_that_names_a_container()
     test_attention_matmuls_survive_the_transpose_an_unoptimised_export_adds()
-    test_fold_split_to_sequence_rewrites_only_what_it_understands()
+    test_fold_split_to_sequence_takes_arity_from_the_split_not_the_readers()
     test_inline_constant_nodes_is_an_identity_tensorrt_needs()
     test_canonicalise_keeps_every_parameter_name()
     test_recover_weight_names_matches_by_content_and_reports_ambiguity()

@@ -1080,6 +1080,28 @@ def fold_split_to_sequence(onnx_path, out_path=None) -> dict:
                 return onnx.helper.get_attribute_value(attr)
         return default
 
+    def axis_extent(name: str, axis: int):
+        """The static size of `name`'s `axis`, or None if the graph does not say.
+
+        Checked against initializers and declared value_info, because a scalar
+        chunk size only yields an arity when there is a concrete extent to
+        divide. Guessing one would be guessing how many pieces the split has.
+        """
+        for init in graph.initializer:
+            if init.name == name:
+                dims = list(init.dims)
+                return dims[axis] if -len(dims) <= axis < len(dims) else None
+        for collection in (graph.value_info, graph.input, graph.output):
+            for value in collection:
+                if value.name != name:
+                    continue
+                dims = value.type.tensor_type.shape.dim
+                if not -len(dims) <= axis < len(dims):
+                    return None
+                dim = dims[axis]
+                return dim.dim_value if dim.HasField("dim_value") else None
+        return None
+
     folded, skipped, drop = 0, [], set()
     new_nodes: dict = {}
     for index, node in enumerate(graph.node):
@@ -1098,34 +1120,68 @@ def fold_split_to_sequence(onnx_path, out_path=None) -> dict:
             pieces.append((int(position), other, consumer.output[0]))
         if bad is None and not pieces:
             bad = "no SequenceAt consumers"
+        sizes = inline.get(node.input[1]) if len(node.input) > 1 else None
         if bad is None:
             # keepdims only matters when `split` is a scalar, and a scalar split
             # with keepdims=0 squeezes the axis - which Split does not do, so
             # that case needs an extra node and is left alone instead.
-            sizes = inline.get(node.input[1]) if len(node.input) > 1 else None
             scalar = sizes is not None and sizes.ndim == 0
             if scalar and attribute(node, "keepdims", 1) != 1:
                 bad = "scalar split with keepdims=0 would need a Squeeze"
+        # The arity comes from the split *specification*, never from how many
+        # SequenceAt nodes happen to read it. Deriving it from the consumers was
+        # a real bug and TensorRT is what caught it: a chunk(6) over a 12288
+        # axis whose graph consumes two of the six became Split(num_outputs=2),
+        # which cuts 6144-wide pieces instead of 2048-wide ones. Unsqueeze that
+        # against [1, tokens, 2048] and the result is
+        #
+        #   node_mul_9061 (Mul): INVALID_NODE
+        #   broadcast dimensions must be conformable
+        #
+        # at parse time, with nothing upstream complaining. Explicit sizes give
+        # the arity outright; a scalar chunk gives it only with a static axis to
+        # divide. Without either, the fold declines.
+        arity = None
+        if bad is None:
+            if sizes is not None and sizes.ndim == 1:
+                arity = int(sizes.shape[0])
+            elif sizes is not None and sizes.ndim == 0:
+                extent = axis_extent(node.input[0],
+                                     int(attribute(node, "axis", 0)))
+                chunk_size = int(sizes)
+                if extent is None or chunk_size <= 0:
+                    bad = ("scalar split over an axis whose extent is not "
+                           "statically known")
+                else:
+                    arity = -(-extent // chunk_size)
+            else:
+                bad = "no split input, so the arity is unknowable"
         if bad is None:
             positions = sorted(p for p, _, _ in pieces)
-            if positions != list(range(len(positions))):
-                bad = f"SequenceAt indices are {positions}, not 0..n-1"
+            if len(set(positions)) != len(positions):
+                bad = f"SequenceAt indices repeat: {positions}"
+            elif any(p < 0 or p >= arity for p in positions):
+                bad = (f"SequenceAt indices {positions} fall outside "
+                       f"0..{arity - 1}")
         if bad is not None:
             skipped.append({"node": node.name or f"#{index}", "why": bad})
             continue
 
-        outputs = [name for _, _, name in sorted(pieces)]
+        # One output per chunk, in order, with "" for the chunks nothing reads.
+        # ONNX treats an empty output name as "not produced", which is how a
+        # partially consumed split keeps its true arity.
+        consumed = {position: name for position, _, name in pieces}
+        outputs = [consumed.get(i, "") for i in range(arity)]
         axis = attribute(node, "axis", 0)
         split = onnx.helper.make_node(
             "Split", list(node.input[:1]), outputs,
             name=(node.name or f"split_{index}") + "_folded", axis=int(axis))
-        sizes = inline.get(node.input[1]) if len(node.input) > 1 else None
         if sizes is not None and sizes.ndim == 1:
             # Explicit sizes ride along as Split's second input, unchanged.
             split.input.append(node.input[1])
         else:
             split.attribute.append(
-                onnx.helper.make_attribute("num_outputs", len(outputs)))
+                onnx.helper.make_attribute("num_outputs", arity))
         new_nodes[index] = split
         drop.update(other for _, other, _ in pieces)
         folded += 1
