@@ -1,0 +1,7 @@
+# Delivering clips to the web app (video_delivery.py): C2PA content credentials,
+# the certificate tool, and the HTTP client for moderation, storage and the
+# callback. A video serving image installs this on top of requirements.txt, with
+# ffmpeg from the system.
+c2pa-python==0.38.0
+cryptography>=43
+httpx>=0.27

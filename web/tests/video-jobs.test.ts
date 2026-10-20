@@ -18,6 +18,7 @@ import { DELETE as deleteRoute, GET as getRoute } from "@/app/api/studio/videos/
 import { POST as createRoute } from "@/app/api/studio/videos/route";
 import { GET as listGenerationsRoute } from "@/app/api/v1/generations/route";
 import { auth } from "@/lib/auth";
+import { BRAND } from "@/lib/brand";
 import { db } from "@/lib/db";
 import { generations, moderationEvents } from "@/lib/db/schema";
 import { videoModeById } from "@/lib/pricing/video";
@@ -98,6 +99,8 @@ describe("a clip from a prompt", () => {
     const { data } = await json<{ data: { id: string } }>(await make({ prompt: "a storm [demo:fail]" }));
     const clip = await settled(user, data.id);
     expect(clip.status).toBe("failed");
+    // The backend said why ("The demo render was told to fail."); that is for the log, not the creator.
+    expect(clip.error).toBe("The clip could not be made.");
     expect(clip.video).toBeNull();
     expect(await balanceMicros(user.sessionActor)).toBe(before);
     expect(testStore.objects.has(clipKey(user.id, data.id))).toBe(false);
@@ -317,6 +320,8 @@ describe("a clip from an image", () => {
     const meta = await sharp(Buffer.from(await frame.arrayBuffer())).metadata();
     expect([meta.width, meta.height]).toEqual([720, 1280]);
     expect(recorded[0].task).toBe("i2v");
+    // What the GPU stamps on the file, chosen here (10.4).
+    expect(recorded[0].provenance).toEqual({ generator: BRAND.name, model: "Wan 2.2 A14B", mode: "Cinema", createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
     // The crop is on the clip, so "Make again" can ask for exactly the same frame.
     expect((await response.json()).data.crop).toEqual({ x: 0.2, y: 0, width: 0.5625, height: 1 });
   });

@@ -29,9 +29,14 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: inference/requirements.txt
+          cache-dependency-path: |
+            inference/requirements.txt
+            inference/requirements-video.txt
       - name: Install dependencies
-        run: pip install -r inference/requirements.txt pytest httpx   # httpx: FastAPI TestClient
+        run: pip install -r inference/requirements.txt -r inference/requirements-video.txt pytest httpx   # httpx: FastAPI TestClient
+      # Clip delivery (video_delivery.py) runs the real encoder and C2PA signer in its tests.
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Run tests (demo plane)
         run: pytest inference -q
         env:

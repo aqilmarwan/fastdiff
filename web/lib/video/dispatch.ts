@@ -14,6 +14,7 @@ import { after } from "next/server";
 import sharp from "sharp";
 
 import type { Logger } from "@/lib/api/logger";
+import { BRAND } from "@/lib/brand";
 import { uploads, type Generation } from "@/lib/db/schema";
 import { db } from "@/lib/db";
 import { videoModeById, type VideoMode } from "@/lib/pricing/video";
@@ -92,6 +93,7 @@ async function send(job: Generation, mode: VideoMode, origin: string, log: Logge
     startImageUrl: startImage?.url ?? null,
     outputs: { clip: clip.url, poster: poster.url },
     callbackUrl: `${origin}/api/internal/video-jobs/${job.id}`,
+    provenance: { generator: BRAND.name, model: mode.model, mode: mode.label, createdAt: job.createdAt.toISOString() },
   });
   await markVideoRunning(job.id, callId);
   log.info("clip dispatched", { generationId: job.id, mode: mode.id, callId });
