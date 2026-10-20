@@ -1150,15 +1150,23 @@ method.
 
 ### Built
 
-| artifact | |
-|---|---|
-| Wan high-noise fp16 plan | **28.61 GB**, 468 s, 64 GiB workspace |
-| Wan low-noise fp16 plan | **28.61 GB** |
+| plan | size | fp16 weights | ratio |
+|---|---|---|---|
+| HunyuanVideo 1.5 fp16 | **16.61 GB** | 16.6 GB | ~1.00 |
+| Wan high-noise fp16 | **28.61 GB** | 28.7 GB | ~1.00 |
+| Wan low-noise fp16 | **28.61 GB** | 28.7 GB | ~1.00 |
 
-Both from the **unoptimised** graphs, so every parameter name survives and the
-keep-list can still reach `proj_out`. A plan weighing ~1.0x its fp16 weights is
-what an unquantised engine should weigh, which is the first end-to-end sanity
-check this pipeline has passed.
+All three from the **unoptimised** graphs, so every parameter name survives and
+the keep-list still reaches `proj_out`. Three unquantised plans each weighing
+essentially their own weights is the cross-check that the whole
+export-canonicalise-build pipeline is sound, and it is the first end-to-end
+confirmation this phase has had.
+
+One workspace figure covers both models. Hunyuan's joint sequence is 112,112
+against Wan's 76,112, so its unfused score matrix would be 806 GB against
+Wan's 917 GB - different head counts, 16 at dim 2048 against 40 at 5120 - and
+64 GiB of workspace admits a fused tactic for both. Section 8.5 now has its
+denominators.
 
 ### Verified
 
