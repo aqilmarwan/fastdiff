@@ -854,6 +854,59 @@ waste at any memory cost, so both captures now pass `output_type="latent"`.
 Tiling is enabled as well, so that a pipeline which ignores `output_type` still
 decodes inside the card rather than taking the capture down with it.
 
+### What the text streams really contain, and what the engine must be sent
+
+`inspect_text_masks` read the pipeline's own `encode_prompt` on three ordinary
+prompts:
+
+| stream | positions | valid |
+|---|---|---|
+| Qwen2.5-VL (prompt) | 1000 | **20 / 17 / 19** |
+| ByT5 (quoted lettering) | 256 | **0 / 0 / 0** |
+| Wan umT5, for comparison | 512 | 15-16, and **1** for the uncond pass |
+
+Phase 2's "about 19 real tokens in a stream padded to 1,985" is confirmed
+exactly. The glyph stream is empty for every prompt this project has ever
+rendered, because none asked for legible text.
+
+Three things followed.
+
+**The profile ceiling was a guess under a real allocation.** It was 512; the
+encoder's own allocation is 1000. A profile ceiling below a length serving can
+really send does not fail at build time - it fails on the first call, with the
+output shape left at -1 and a negative allocation behind it. It is now 1000,
+and the glyph stream has its own ceiling of 256 rather than inheriting the
+first stream's. The text axis spans 0.89% of the attention cost over its whole
+range, so carrying the true ceiling costs nothing measurable; there was never a
+reason to carry a guess.
+
+**Wan's case is different and benign.** Its umT5 stream is a fixed 512 and its
+text rides in *unmasked* cross-attention, so diffusers attends all 512
+positions including the ~496 empty ones - and the static-512 graph reproduces
+that exactly. One hard architectural limit, not a profile choice.
+
+**And the equivalence gate had never run the shape that ships.** It defaulted
+the valid glyph count to the valid prompt count, so both the reference and the
+candidate saw a glyph stream full of real tokens, which no prompt produces. Run
+properly, at 20 valid prompt positions and an empty glyph stream:
+
+| case | one forward differs | exact-change control |
+|---|---|---|
+| **20 valid, empty glyph - what ships** | **1.357e-02** | 0.000e+00 |
+| 32 valid in both streams - the old default | 1.526e-02 | 0.000e+00 |
+
+The shipping case is marginally *closer* than the case the gate used to run,
+and both sit in the same regime: about 3x the worst component against a
+component gate that passes (token refiner 4.443e-03 under a bf16 epsilon of
+7.812e-03, ByT5 embedder exactly 0). So the graph handles an empty glyph stream
+correctly, and the contract holds for the shape serving will really send.
+
+The control being **exactly** 0.000e+00 in both is its own result, and a
+stronger one than it looks: padding the prompt stream to two different widths
+with the same tokens marked valid produces bit-identical output, so diffusers'
+masking is neutral to the bit and the remaining difference is amplification
+through 54 blocks rather than disagreement about the masked positions.
+
 ### Still to build
 
 Wan's two bf16 graphs are exported, 28.6 GB each, 6,110 nodes, 26 distinct ops,

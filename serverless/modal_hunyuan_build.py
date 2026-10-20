@@ -1922,12 +1922,23 @@ def verify_hunyuan_graph(variant: str = PRIMARY, height: int = 720,
         # The same keys the line below uses: `control` and `ratio_to_control`.
         # Spelling them `floor` and `ratio` here cost a whole H200 run, which
         # died on the print *after* both forwards had been computed.
+        #
+        # And no ratio when the control is zero. The first version printed
+        # "ratio 13573346659.54, tolerance 2.0" next to a result that is fine,
+        # which is the same defect as the six FAIL labels the line below exists
+        # to avoid: a number divided by an exact zero is not a measurement, and
+        # printing it as one invites someone to act on it.
+        control = empty["control"]["relative"]
         print(f"[eqv] {count:3d} frames, 20 valid mllm and an EMPTY glyph "
-              f"stream: one forward differs "
-              f"{empty['graph']['relative']:.3e}; the exact-change control is "
-              f"{empty['control']['relative']:.3e} "
-              f"(ratio {empty['ratio_to_control']:.2f}, tolerance "
-              f"{empty['tolerance']})", flush=True)
+              f"stream - the shape that ships: one forward differs "
+              f"{empty['graph']['relative']:.3e}"
+              + (f", against an exact-change control of {control:.3e} "
+                 f"(ratio {empty['ratio_to_control']:.2f}, tolerance "
+                 f"{empty['tolerance']})" if control > 0 else
+                 "; the exact-change control is exactly 0, so masked positions "
+                 "are neutral to the bit and there is no floor to normalise "
+                 "against - compare it to the component gate above"),
+              flush=True)
         # No PASS/FAIL here: a full forward is not the gate, and labelling it
         # one printed six FAILs beside a passing build, which is worse than
         # printing nothing.
