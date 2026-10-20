@@ -2987,3 +2987,267 @@ def check_shape_anchoring(variant: str = PRIMARY) -> dict:
 
     print(f"\n[shape] {json.dumps(out, indent=2)}", flush=True)
     return out
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
+def capture_hunyuan_amax(variant: str = PRIMARY,
+                         precision: str = "fp16", samples: int = 8,
+                         force: bool = False) -> dict:
+    """Per-module amax for Hunyuan, in PyTorch. The FP8 scales.
+
+    Replaces the calibration half of a route that cannot run here. ModelOpt's
+    ONNX path needs three forward passes through onnxruntime, which does not
+    fuse attention and therefore asked for 457 GB for a single MatMul at this
+    envelope. These are the same forwards in PyTorch, where attention fuses and
+    Phase 2 ran the entire pipeline in 77.9 GB.
+
+    The captured calibration is replayed rather than re-generated: it is
+    already on the volume, taken from a real trajectory with the unconditional
+    pass included, which is half of all forwards and the reason it was captured
+    rather than synthesised. Nothing about the scales needs the pipeline rerun.
+
+    `precision` selects which dtype the amax is measured in, and it should match
+    the graph the scales will be written into - fp16 by default, because that is
+    what the reference plan and the FP8 graph both are.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from model_probe import read_config
+    from video_engines import HUNYUAN_15_720P, capture_quant_amax
+
+    spec = HUNYUAN_15_720P
+    repo = T2V_VARIANTS[variant]
+    dtypes = {"bf16": torch.bfloat16, "fp16": torch.float16}
+    if precision not in dtypes:
+        raise ValueError(f"precision must be one of {sorted(dtypes)}")
+    subfolder = "transformer"
+
+    root = pathlib.Path("/onnx")
+    calib_dir = root / f"{spec.name}-calibration"
+    out = root / f"{spec.name}-amax-{precision}.json"
+    if out.exists() and not force:
+        print(f"[amax] already captured, reusing {out}", flush=True)
+        return {**json.loads(out.read_text()), "reused": True}
+
+    path = calib_dir / "samples.pt"
+    if not path.exists():
+        raise RuntimeError(
+            f"no calibration at {path}; run capture_hunyuan_calibration "
+            f"first. Calibrating on synthetic latents would miss the "
+            f"unconditional pass, which is half of all forwards.")
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors, written and read only by this repo inside one Modal volume, and every load passes weights_only=True
+    captured = torch.load(path, map_location="cpu", weights_only=True)
+
+    cfg = read_config(repo, f"{subfolder}/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    tf = cls.from_pretrained(repo, subfolder=subfolder,
+                             dtype=dtypes[precision]).to("cuda").eval()
+    print(f"[amax] {cfg['_class_name']} in {precision}, "
+          f"{sum(p.numel() for p in tf.parameters()) / 1e9:.2f}B params",
+          flush=True)
+
+    report = capture_quant_amax(tf, captured, spec, device="cuda",
+                               limit=samples)
+    report.update({"repo": repo, "variant": variant,
+                   "precision": precision, "calibration": str(path)})
+    out.write_text(json.dumps(report, indent=2) + "\n")
+    onnx_cache.commit()
+
+    rows = report["amax"]
+    worst = sorted(rows.items(), key=lambda kv: -kv[1]["input"])[:5]
+    print(f"[amax] {report['modules']} modules over {report['forwards']} "
+          f"forwards; widest input ranges:", flush=True)
+    for name, row in worst:
+        print(f"[amax]   {row['input']:12.2f}  weight {row['weight']:8.3f}  "
+              f"{name}", flush=True)
+    print(f"\n[amax] wrote {out}", flush=True)
+    if report["never_called"] or report["zero_input_amax"]:
+        print(f"[amax] no usable range for "
+              f"{len(report['never_called']) + len(report['zero_input_amax'])} "
+              f"modules; they will be left in high precision", flush=True)
+    return report
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=8.0, timeout=7200)
+def write_hunyuan_fp8(keep_list: str = "conservative",
+                      variant: str = PRIMARY,
+                      height: int = 720, width: int = 1280, frames: int = 121,
+                      precision: str = "fp16", force: bool = False) -> dict:
+    """Write one Hunyuan FP8 graph from PyTorch-captured scales. CPU.
+
+    Section 8.4's experiment lives here. Hunyuan is the only checkpoint in this
+    repo where the keep-list question has a consequential answer either way:
+    its modulation is per-block and 33% of the weight, so the conservative
+    build holds back 33.4% for a plan-size floor of 0.667, and the aggressive
+    one holds 0.59% for a floor of 0.503. Two builds, the same calibration, one
+    variable - which is what makes the comparison mean anything.
+
+    The second half of the route that replaces the blocked one. The reference
+    graph is copied, Q/DQ inserted around every quantisable GEMM the keep-list
+    does not hold, and the result read back - all on CPU, because inserting
+    nodes into a protobuf costs nothing and the weights are never touched.
+
+    No onnxruntime anywhere in it, which is the point: ModelOpt's path needed
+    three executions of this graph and onnxruntime cannot execute it at this
+    envelope.
+
+    The keep-list is priced twice, as it is on every other path here - once on
+    the graph and once on a meta-device model - and the build refuses if they
+    disagree, because a keep-list that did not survive the move would quantise
+    modulation while reporting that it did not.
+    """
+    import json
+    import pathlib
+    import shutil
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import (materialise_from_config, param_rows,
+                             quantised_param_share, read_config)
+    from video_engines import (HUNYUAN_15_720P, graph_keep_list,
+                               insert_fp8_qdq, inspect_fp8_graph,
+                               latent_shape, video_profiles)
+
+    spec = HUNYUAN_15_720P
+    if keep_list not in spec.keep_lists:
+        raise ValueError(f"keep_list must be one of {sorted(spec.keep_lists)}")
+    keep = spec.keep_lists[keep_list]
+    subfolder = "transformer"
+    shape = latent_shape(spec, height, width, frames)
+    root = pathlib.Path("/onnx")
+    stem = f"{spec.name}-{width}x{height}-{frames}f"
+    src_dir = root / f"{stem}-{precision}"
+    out = root / f"{stem}-fp8-{keep_list}"
+    amax_path = root / f"{spec.name}-amax-{precision}.json"
+
+    if (out / "transformer.onnx").exists() and not force:
+        print(f"[fp8] already written, reusing {out}", flush=True)
+        onnx_cache.commit()
+        return {"onnx_dir": str(out), "reused": True,
+                "keep_list": keep_list}
+    if not (src_dir / "transformer.onnx").exists():
+        raise RuntimeError(f"no {precision} graph at {src_dir}")
+    if not amax_path.exists():
+        raise RuntimeError(
+            f"no scales at {amax_path}; run capture_hunyuan_amax first. "
+            f"Writing Q/DQ without them would be writing scales of nothing.")
+    amax = json.loads(amax_path.read_text())
+
+    graph_report = graph_keep_list(src_dir / "transformer.onnx", keep)
+    cfg = read_config(T2V_VARIANTS[variant], f"{subfolder}/config.json")
+    torch_report = quantised_param_share(
+        param_rows(materialise_from_config(cfg)),
+        exact=keep.get("exact", ()), contains=keep.get("contains", ()))
+    torch_quantisable = (torch_report["quantised_params"]
+                         + torch_report["kept_by_keeplist_params"])
+    torch_kept_share = (torch_report["kept_by_keeplist_params"]
+                        / torch_quantisable)
+    drift = abs(torch_kept_share - graph_report["kept_weight_share"])
+    print(f"[fp8] keep-list '{keep_list}': graph "
+          f"{graph_report['kept_weight_share']:.4%} vs meta model "
+          f"{torch_kept_share:.4%}, drift {drift:.2e}; plan-size floor "
+          f"{graph_report['predicted_plan_ratio_floor']:.3f}", flush=True)
+    if drift > 0.01:
+        raise RuntimeError(
+            f"the keep-list did not survive the move to the graph: "
+            f"{torch_kept_share:.2%} on the model, "
+            f"{graph_report['kept_weight_share']:.2%} on the graph")
+    if graph_report["unmatched_patterns"]:
+        raise RuntimeError(
+            f"keep-list patterns resolve on the model but not on the graph: "
+            f"{graph_report['unmatched_patterns']}")
+
+    # Copy, then rewrite the copy's protobuf. The external data is hard-linked
+    # where the filesystem allows it, because 28.7 GB of weights are identical
+    # between the reference and the quantised graph - only the node list differs.
+    # Cleared first, because this directory may hold another tool's debris.
+    # The earlier ModelOpt attempts wrote their intermediates here -
+    # transformer_named, transformer_named_extended, transformer_reconciled -
+    # at 106.7 GiB each, four times the 26.7 GiB of fp16 weights because
+    # ModelOpt's preprocessing converts to fp32. 293 GiB of a volume, and a
+    # `bytes_on_disk` of 343 GB for a graph that is 26.7, which is the kind of
+    # number that gets reported as a finding.
+    out.mkdir(parents=True, exist_ok=True)
+    stale = [f for f in out.iterdir()
+             if f.is_file() and not f.name.startswith("transformer.onnx")]
+    for f in stale:
+        f.unlink()
+    for f in out.iterdir():
+        if f.is_file() and f.name.startswith("transformer_"):
+            f.unlink()
+    if stale:
+        print(f"[fp8] cleared {len(stale)} stale file(s) from {out.name}",
+              flush=True)
+
+    for item in sorted(src_dir.iterdir()):
+        if not item.is_file():
+            continue
+        target = out / item.name
+        if target.exists():
+            target.unlink()
+        try:
+            target.hardlink_to(item)
+        except OSError:
+            shutil.copy2(item, target)
+    print(f"[fp8] staged {src_dir.name} -> {out.name}", flush=True)
+
+    # The floor is how many GEMMs *should* be quantised - every weighted one
+    # the keep-list does not hold - not the number it holds. Wan has 407 weight
+    # initializers and a keep-list over 7 nodes, so anything far below 400
+    # means the insertion silently skipped most of the model.
+    expected = max(1, graph_report["weight_initializers"]
+                   - graph_report["node_count"])
+    written = insert_fp8_qdq(out / "transformer.onnx", amax, keep,
+                             min_expected=expected)
+    print(f"[fp8] expected at least {expected} quantised GEMMs "
+          f"({graph_report['weight_initializers']} weight initializers less "
+          f"{graph_report['node_count']} held by the keep-list)", flush=True)
+    checked = inspect_fp8_graph(out / "transformer.onnx",
+                               expected_inputs=spec.transformer_inputs,
+                               excluded=graph_report["nodes_to_exclude"])
+    profiles = {k: [list(s) for s in v]
+                for k, v in video_profiles(spec, shape).items()}
+    (out / "profiles.json").write_text(json.dumps(profiles, indent=2) + "\n")
+
+    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
+    result = {
+        "onnx_dir": str(out), "source": str(src_dir),
+        "keep_list": keep_list, "precision": "fp8",
+        "reference_precision": precision, "shape": shape,
+        "bytes_on_disk": size,
+        "inserted": {k: v for k, v in written.items() if k != "onnx"},
+        "graph_keep_list": {k: v for k, v in graph_report.items()
+                            if k != "nodes_to_exclude"},
+        "meta_model_kept_share": torch_kept_share,
+        "keep_list_drift": drift,
+        "scales_from": str(amax_path),
+        "verification": checked,
+    }
+    (out / "build.json").write_text(json.dumps(result, indent=2) + "\n")
+    onnx_cache.commit()
+    print(f"\n[fp8] {json.dumps(result, indent=2, default=str)}", flush=True)
+
+    if not checked["is_fp8"]:
+        raise RuntimeError(
+            f"zero-points are {checked['zero_point_dtypes']} rather than FP8")
+    if not checked["keep_list_honoured"]:
+        raise RuntimeError(
+            f"the keep-list was not honoured: "
+            f"{len(checked['keep_list_violations'])} kept nodes have a "
+            f"DequantizeLinear on their input")
+    print(f"[fp8] {written['quantised_gemms']} GEMMs quantised on both "
+          f"operands, {written['kept_by_keeplist']} held by the keep-list, "
+          f"{written['skipped_count']} skipped; "
+          f"{checked['quantize_linear']} QuantizeLinear, zero-points "
+          f"{checked['zero_point_dtypes']}", flush=True)
+    return result
