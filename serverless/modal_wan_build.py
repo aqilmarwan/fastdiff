@@ -2507,3 +2507,236 @@ def inspect_amax_guard() -> dict:
         else:
             print(f"[amax] {key}: {str(value)[:300]}", flush=True)
     return out
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
+def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
+                     precision: str = "fp16", samples: int = 8,
+                     force: bool = False) -> dict:
+    """Per-module amax for one Wan expert, in PyTorch. The FP8 scales.
+
+    Replaces the calibration half of a route that cannot run here. ModelOpt's
+    ONNX path needs three forward passes through onnxruntime, which does not
+    fuse attention and therefore asked for 457 GB for a single MatMul at this
+    envelope. These are the same forwards in PyTorch, where attention fuses and
+    Phase 2 ran the entire pipeline in 77.9 GB.
+
+    The captured calibration is replayed rather than re-generated: it is already
+    on the volume, already split by expert, and already checked so that every
+    sample falls on its own side of the integer boundary. Nothing about the
+    scales depends on re-running the pipeline.
+
+    `precision` selects which dtype the amax is measured in, and it should match
+    the graph the scales will be written into - fp16 by default, because that is
+    what the reference plan and the FP8 graph both are.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from model_probe import read_config
+    from video_engines import WAN22_A14B, capture_quant_amax
+
+    spec = WAN22_A14B
+    if expert not in spec.experts:
+        raise ValueError(f"expert must be one of {spec.experts}, got {expert!r}")
+    dtypes = {"bf16": torch.bfloat16, "fp16": torch.float16}
+    if precision not in dtypes:
+        raise ValueError(f"precision must be one of {sorted(dtypes)}")
+    subfolder = "transformer" if expert == "high_noise" else "transformer_2"
+
+    root = pathlib.Path("/onnx")
+    calib_dir = root / f"{spec.name}-calibration"
+    out = root / f"{spec.name}-amax-{precision}-{expert}.json"
+    if out.exists() and not force:
+        print(f"[amax] already captured, reusing {out}", flush=True)
+        return {**json.loads(out.read_text()), "reused": True}
+
+    path = calib_dir / f"samples-{expert}.pt"
+    if not path.exists():
+        raise RuntimeError(
+            f"no calibration for {expert} at {path}; run "
+            f"capture_wan_calibration first. The two experts see disjoint "
+            f"sigma ranges, so one calibrated on the other's steps collects "
+            f"ranges for forwards it never runs.")
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors, written and read only by this repo inside one Modal volume, and every load passes weights_only=True
+    captured = torch.load(path, map_location="cpu", weights_only=True)
+
+    cfg = read_config(repo, f"{subfolder}/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    tf = cls.from_pretrained(repo, subfolder=subfolder,
+                             dtype=dtypes[precision]).to("cuda").eval()
+    print(f"[amax] {cfg['_class_name']} {expert} in {precision}, "
+          f"{sum(p.numel() for p in tf.parameters()) / 1e9:.2f}B params",
+          flush=True)
+
+    report = capture_quant_amax(tf, captured, spec, device="cuda",
+                               limit=samples)
+    report.update({"repo": repo, "expert": expert, "precision": precision,
+                   "calibration": str(path)})
+    out.write_text(json.dumps(report, indent=2) + "\n")
+    onnx_cache.commit()
+
+    rows = report["amax"]
+    worst = sorted(rows.items(), key=lambda kv: -kv[1]["input"])[:5]
+    print(f"[amax] {report['modules']} modules over {report['forwards']} "
+          f"forwards; widest input ranges:", flush=True)
+    for name, row in worst:
+        print(f"[amax]   {row['input']:12.2f}  weight {row['weight']:8.3f}  "
+              f"{name}", flush=True)
+    print(f"\n[amax] wrote {out}", flush=True)
+    if report["never_called"] or report["zero_input_amax"]:
+        print(f"[amax] no usable range for "
+              f"{len(report['never_called']) + len(report['zero_input_amax'])} "
+              f"modules; they will be left in high precision", flush=True)
+    return report
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=8.0, timeout=7200)
+def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
+                  height: int = 720, width: int = 1280, frames: int = 81,
+                  precision: str = "fp16", force: bool = False) -> dict:
+    """Write the FP8 graph from PyTorch-captured scales. CPU, no ModelOpt.
+
+    The second half of the route that replaces the blocked one. The reference
+    graph is copied, Q/DQ inserted around every quantisable GEMM the keep-list
+    does not hold, and the result read back - all on CPU, because inserting
+    nodes into a protobuf costs nothing and the weights are never touched.
+
+    No onnxruntime anywhere in it, which is the point: ModelOpt's path needed
+    three executions of this graph and onnxruntime cannot execute it at this
+    envelope.
+
+    The keep-list is priced twice, as it is on every other path here - once on
+    the graph and once on a meta-device model - and the build refuses if they
+    disagree, because a keep-list that did not survive the move would quantise
+    modulation while reporting that it did not.
+    """
+    import json
+    import pathlib
+    import shutil
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import (materialise_from_config, param_rows,
+                             quantised_param_share, read_config)
+    from video_engines import (WAN22_A14B, graph_keep_list, insert_fp8_qdq,
+                               inspect_fp8_graph, latent_shape, video_profiles)
+
+    spec = WAN22_A14B
+    if expert not in spec.experts:
+        raise ValueError(f"expert must be one of {spec.experts}")
+    if keep_list not in spec.keep_lists:
+        raise ValueError(f"keep_list must be one of {sorted(spec.keep_lists)}")
+    keep = spec.keep_lists[keep_list]
+    subfolder = "transformer" if expert == "high_noise" else "transformer_2"
+    shape = latent_shape(spec, height, width, frames)
+    root = pathlib.Path("/onnx")
+    stem = f"{spec.name}-{width}x{height}-{frames}f"
+    src_dir = root / f"{stem}-{precision}-{expert}"
+    out = root / f"{stem}-fp8-{keep_list}-{expert}"
+    amax_path = root / f"{spec.name}-amax-{precision}-{expert}.json"
+
+    if (out / "transformer.onnx").exists() and not force:
+        print(f"[fp8] already written, reusing {out}", flush=True)
+        onnx_cache.commit()
+        return {"onnx_dir": str(out), "reused": True, "expert": expert}
+    if not (src_dir / "transformer.onnx").exists():
+        raise RuntimeError(f"no {precision} graph at {src_dir}")
+    if not amax_path.exists():
+        raise RuntimeError(
+            f"no scales at {amax_path}; run capture_wan_amax --expert "
+            f"{expert} first. Writing Q/DQ without them would be writing "
+            f"scales of nothing.")
+    amax = json.loads(amax_path.read_text())
+
+    graph_report = graph_keep_list(src_dir / "transformer.onnx", keep)
+    cfg = read_config("Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+                      f"{subfolder}/config.json")
+    torch_report = quantised_param_share(
+        param_rows(materialise_from_config(cfg)),
+        exact=keep.get("exact", ()), contains=keep.get("contains", ()))
+    torch_quantisable = (torch_report["quantised_params"]
+                         + torch_report["kept_by_keeplist_params"])
+    torch_kept_share = (torch_report["kept_by_keeplist_params"]
+                        / torch_quantisable)
+    drift = abs(torch_kept_share - graph_report["kept_weight_share"])
+    print(f"[fp8] keep-list '{keep_list}': graph "
+          f"{graph_report['kept_weight_share']:.4%} vs meta model "
+          f"{torch_kept_share:.4%}, drift {drift:.2e}; plan-size floor "
+          f"{graph_report['predicted_plan_ratio_floor']:.3f}", flush=True)
+    if drift > 0.01:
+        raise RuntimeError(
+            f"the keep-list did not survive the move to the graph: "
+            f"{torch_kept_share:.2%} on the model, "
+            f"{graph_report['kept_weight_share']:.2%} on the graph")
+    if graph_report["unmatched_patterns"]:
+        raise RuntimeError(
+            f"keep-list patterns resolve on the model but not on the graph: "
+            f"{graph_report['unmatched_patterns']}")
+
+    # Copy, then rewrite the copy's protobuf. The external data is hard-linked
+    # where the filesystem allows it, because 28.7 GB of weights are identical
+    # between the reference and the quantised graph - only the node list differs.
+    out.mkdir(parents=True, exist_ok=True)
+    for item in sorted(src_dir.iterdir()):
+        if not item.is_file():
+            continue
+        target = out / item.name
+        if target.exists():
+            target.unlink()
+        try:
+            target.hardlink_to(item)
+        except OSError:
+            shutil.copy2(item, target)
+    print(f"[fp8] staged {src_dir.name} -> {out.name}", flush=True)
+
+    written = insert_fp8_qdq(out / "transformer.onnx", amax, keep,
+                             min_expected=max(1, graph_report["node_count"]))
+    checked = inspect_fp8_graph(out / "transformer.onnx",
+                               expected_inputs=spec.transformer_inputs,
+                               excluded=graph_report["nodes_to_exclude"])
+    profiles = {k: [list(s) for s in v]
+                for k, v in video_profiles(spec, shape).items()}
+    (out / "profiles.json").write_text(json.dumps(profiles, indent=2) + "\n")
+
+    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
+    result = {
+        "onnx_dir": str(out), "source": str(src_dir), "expert": expert,
+        "keep_list": keep_list, "precision": "fp8",
+        "reference_precision": precision, "shape": shape,
+        "bytes_on_disk": size,
+        "inserted": {k: v for k, v in written.items() if k != "onnx"},
+        "graph_keep_list": {k: v for k, v in graph_report.items()
+                            if k != "nodes_to_exclude"},
+        "meta_model_kept_share": torch_kept_share,
+        "keep_list_drift": drift,
+        "scales_from": str(amax_path),
+        "verification": checked,
+    }
+    (out / "build.json").write_text(json.dumps(result, indent=2) + "\n")
+    onnx_cache.commit()
+    print(f"\n[fp8] {json.dumps(result, indent=2, default=str)}", flush=True)
+
+    if not checked["is_fp8"]:
+        raise RuntimeError(
+            f"zero-points are {checked['zero_point_dtypes']} rather than FP8")
+    if not checked["keep_list_honoured"]:
+        raise RuntimeError(
+            f"the keep-list was not honoured: "
+            f"{len(checked['keep_list_violations'])} kept nodes have a "
+            f"DequantizeLinear on their input")
+    print(f"[fp8] {written['quantised_gemms']} GEMMs quantised on both "
+          f"operands, {written['kept_by_keeplist']} held by the keep-list, "
+          f"{written['skipped_count']} skipped; "
+          f"{checked['quantize_linear']} QuantizeLinear, zero-points "
+          f"{checked['zero_point_dtypes']}", flush=True)
+    return result
