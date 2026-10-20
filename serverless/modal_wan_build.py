@@ -94,6 +94,10 @@ export_image = (
 )
 
 onnx_cache = modal.Volume.from_name("fastdiff-video-onnx", create_if_missing=True)
+# Separate from fastdiff-engines, which holds the image bundles. A video plan is
+# tens of GB on its own and the two have different lifetimes.
+engine_cache = modal.Volume.from_name("fastdiff-video-engines",
+                                      create_if_missing=True)
 
 # Modal's hard ceiling on container memory, in MiB: a request above this is
 # rejected at launch with "Function memory request out of bounds. Must be
@@ -1158,6 +1162,11 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
                         "boundary_timestep": calib_meta["boundary_timestep"]},
         "verification": checked,
     }
+    # Beside the artifact, not only in a log. The plan-size gate needs the
+    # quantised share to compute its floor, and a number that exists only in
+    # stdout is a number the next step has to be told rather than read.
+    (out / "build.json").write_text(
+        json.dumps(result, indent=2, default=str) + "\n")
     onnx_cache.commit()
     print(f"\n[fp8] {json.dumps(result, indent=2, default=str)}", flush=True)
     print(f"\n[fp8] {size / 1e9:.1f} GB against {src_size / 1e9:.1f} GB of "
@@ -2031,3 +2040,94 @@ def probe_name_survival(layers: int = 2, frames: int = 1, height: int = 128,
     print(f"\n[names] {json.dumps(results, indent=2)}\n\n[names] {verdict}",
           flush=True)
     return results
+
+
+@app.function(image=export_image, gpu="H200",
+              volumes={"/onnx": onnx_cache, "/engines": engine_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=28800)
+def build_wan_plan(precision: str = "fp16",
+                   expert: str = "high_noise",
+                   keep_list: str = "conservative",
+                   height: int = 720, width: int = 1280,
+                   frames: int = 81, reference: str = "fp16",
+                   force: bool = False) -> dict:
+    """Build one TensorRT plan, and price it against its reference. Section 8.5.
+
+    One expert per call, as everywhere else on this model.
+
+    `precision` selects which exported graph to build: `bf16` or `fp16` for a
+    reference graph, `fp8` for a quantised one, in which case `keep_list` picks
+    the build.
+
+    The plan-size ratio is measured here and nowhere else. On the ONNX route the
+    quantised *graph* is 1.095x **larger** than its reference, because the
+    weights stay fp16 and Q/DQ is added on top - compression happens inside the
+    TensorRT build. So a ratio taken from file sizes on the volume would not
+    merely be imprecise, it would have the sign wrong.
+
+    The reference is fp16 by default rather than bf16, because that is what the
+    comparison is actually between: ModelOpt's ONNX path leaves everything it
+    does not quantise in fp16, so an FP8 engine on this route has an fp16
+    reference whether anyone chose one or not. `reference="bf16"` is available
+    for continuity with the Phase 2 and Phase 3 measurements, which are bf16 -
+    but a bf16-to-FP8 ratio mixes two changes and only one of them is
+    quantisation.
+    """
+    import json
+    import pathlib
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from video_engines import WAN22_A14B, build_video_plan, plan_size_ratio
+
+    spec = WAN22_A14B
+    if expert not in spec.experts:
+        raise ValueError(f"expert must be one of {spec.experts}")
+    stem = f"{spec.name}-{width}x{height}-{frames}f"
+    root, out = pathlib.Path("/onnx"), pathlib.Path("/engines")
+
+    def directory(prec: str) -> pathlib.Path:
+        return root / (f"{stem}-fp8-{keep_list}-{expert}" if prec == "fp8"
+                       else f"{stem}-{prec}-{expert}")
+
+    onnx_dir = directory(precision)
+    if not (onnx_dir / "transformer.onnx").exists():
+        raise RuntimeError(f"no graph at {onnx_dir}")
+    plan = out / f"{onnx_dir.name}.plan"
+    if plan.exists() and not force:
+        print(f"[plan] already built, reusing {plan}", flush=True)
+        result = {"plan": str(plan), "bytes": plan.stat().st_size,
+                  "reused": True}
+    else:
+        result = build_video_plan(onnx_dir, plan, precision)
+        engine_cache.commit()
+    result["onnx_dir"] = str(onnx_dir)
+    print(f"[plan] {plan.name}: {result['bytes'] / 1e9:.2f} GB", flush=True)
+
+    # The gate, when there is something to compare against.
+    if precision == "fp8":
+        reference_plan = out / f"{stem}-{reference}-{expert}.plan"
+        record = onnx_dir / "build.json"
+        if not reference_plan.exists():
+            result["gate"] = (
+                f"no reference plan at {reference_plan.name}; build it with "
+                f"--precision {reference} before the ratio means anything")
+        elif not record.exists():
+            result["gate"] = (f"no build.json in {onnx_dir.name}, so the "
+                              f"quantised share is unknown and the floor "
+                              f"cannot be computed")
+        else:
+            share = json.loads(record.read_text())["graph_keep_list"][
+                "quantised_weight_share"]
+            gate = plan_size_ratio(result["bytes"],
+                                   reference_plan.stat().st_size, share)
+            gate["reference_precision"] = reference
+            gate["keep_list"] = keep_list
+            gate["expert"] = expert
+            result["gate"] = gate
+            print(f"\n[plan] ratio {gate['plan_size_ratio']:.4f} against a "
+                  f"floor of {gate['predicted_floor']:.4f} "
+                  f"(+{gate['above_floor']:.4f})\n[plan] {gate['verdict']}",
+                  flush=True)
+    print(f"\n[plan] {json.dumps(result, indent=2, default=str)}", flush=True)
+    return result
