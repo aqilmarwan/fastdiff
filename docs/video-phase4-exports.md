@@ -1146,6 +1146,82 @@ anything about FP8: these models may not be buildable as single TensorRT
 engines at 720p and five seconds, which reopens the envelope rather than the
 method.
 
+## The answer: FP8 pays on Wan, and the share predicted the plan
+
+| | |
+|---|---|
+| FP8 plan | **14,597,782,172 bytes (14.60 GB)** |
+| fp16 reference plan | 28,609,494,932 bytes (28.61 GB) |
+| **plan-size ratio** | **0.5102** |
+| predicted floor | 0.5081 |
+| **above the floor** | **+0.0021** |
+| quantised weight share | 98.37% |
+| build | 287 s, strongly typed, 64 GiB workspace |
+
+Phase 0 predicted "0.50 to 0.58 against a floor of 0.508, and that FP8 pays",
+from a meta-device model before a single byte was exported. The measured ratio
+is **0.5102** - inside the band, and **closer to its floor than FLUX.2 was**:
+
+| | floor | measured | above floor | FP8 was |
+|---|---|---|---|---|
+| FLUX.1 | 0.666 | 0.82 | +0.15 | slower |
+| FLUX.2 | 0.503 | 0.51 | +0.01 | **1.35x faster** |
+| **Wan 2.2 high-noise** | **0.508** | **0.5102** | **+0.002** | to be benchmarked |
+
+So the keep-list rule in `docs/fp8-when-it-pays.md` has now predicted the plan
+on a third architecture and in a second modality. The prediction was made on
+weights alone, before the export existed, and the plan came in 0.2% above the
+arithmetic floor. **The speed question is now a benchmark rather than an
+argument.**
+
+### What this engine does and does not quantise
+
+400 GEMMs on both operands, 7 held by the keep-list, none skipped for want of
+an activation range. 800 QuantizeLinear and 800 DequantizeLinear, 1,600
+zero-points, every one FLOAT8E4M3FN.
+
+**Attention is not quantised here.** These graphs decompose attention into
+MatMuls with no weight behind either operand, which this pass correctly leaves
+to TensorRT's own fMHA path. Phase 2 priced attention at 72% of Wan's FLOPs, so
+this is a *floor* on what FP8 is worth for this model rather than its ceiling -
+and a floor measured from a real plan, which is worth more than a projection
+from a share.
+
+### How the scales were obtained, after the obvious route closed
+
+ModelOpt's ONNX path cannot run these graphs. Three attempts, and the decisive
+one is that onnxruntime partitions the graph between execution providers and the
+partition cuts the attention pattern, so TensorRT cannot fuse what it is handed;
+no workspace setting repairs a bisected pattern. ModelOpt needs three executions
+of the full graph - two exclusion analyses and the calibration - and onnxruntime
+cannot deliver one.
+
+So the two halves were separated and each done where it is cheap:
+
+* **Scales in PyTorch.** `capture_quant_amax` replays the eight already-captured
+  calibration forwards and records per-module weight and input amax. Attention
+  fuses there - Phase 2 ran the entire pipeline in 77.9 GB, against 457 GB for a
+  single MatMul under onnxruntime. 407 modules, widest activation range 73.6 on
+  the cross-attention queries against weights near 0.1, a 700x spread between
+  the two operands of one GEMM and the reason each gets its own scale.
+* **Q/DQ in the graph.** `insert_fp8_qdq` wraps both operands of every
+  quantisable GEMM the keep-list does not hold, with scale `amax / 448` and raw
+  E4M3 zero-points. On CPU, with no onnxruntime anywhere in it.
+
+Three defects surfaced on the way, each caught by a gate that already existed:
+
+1. The insertion looked for weights among a GEMM's *direct* inputs and found 4
+   in a 407-weight graph, because `optimize=False` puts a Transpose between
+   every Linear's weight and its MatMul. The same bug, in the same graph shape,
+   as one already fixed in `attention_matmuls` - and the backward walk that
+   fixed it was sitting in the same file.
+2. `min_expected` was the number of nodes the keep-list *holds* (7) rather than
+   the number it does not (400). A floor of 7 would have passed a run that
+   quantised almost nothing.
+3. `DequantizeLinear` takes its output type from its scale, so fp32 scales
+   emitted fp32 into an fp16 graph and the first bias add failed at parse with
+   "SUM must have same input types. But they are of types Float and Half."
+
 ## Where Phase 4 stands
 
 ### Built
