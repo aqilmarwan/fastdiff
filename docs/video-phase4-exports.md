@@ -907,6 +907,69 @@ with the same tokens marked valid produces bit-identical output, so diffusers'
 masking is neutral to the bit and the remaining difference is amplification
 through 54 blocks rather than disagreement about the masked positions.
 
+## The bill for `optimize=False`, and why it is still the right trade
+
+Exporting without the dynamo optimiser is what lets the keep-list name the
+layers it protects - without it, `proj_out` comes back as `val_9711` and the
+output layer is quantised in silence. But the same flag turns off things
+TensorRT depends on, and the FP8 build found them one assertion at a time.
+
+| TensorRT refused | the real cause | the answer |
+|---|---|---|
+| `SequenceAt`, `SplitToSequence` (111 + 650 on Hunyuan) | `torch.chunk` lowering | fold the pair back into a plain `Split` |
+| `ReduceMean`: "Axis input must be an initializer!" | axes from a `Constant` node | lift every `Constant` into the initializer list |
+| the same assertion, again, after that | axes from `Reshape(initializer, initializer)` | evaluate the constant subgraph |
+
+The first two are identities. Lifting a `Constant` into the initializer list
+cannot change a number, because an initializer *is* a fixed tensor under a
+name, which is what makes it safe to do in place on a 28.7 GB graph for the
+cost of its 14 MB protobuf.
+
+**The third one is not**, and that was the point at which patching further
+would have been the wrong answer. `Reshape(const, const)` has to be *evaluated*,
+and writing an operator evaluator for whichever shape ops looked safe is a
+different class of change from moving tensors between lists.
+
+### The optimiser is two things behind one flag, and they separate
+
+    def optimize(self) -> None:
+        """... performing constant folding and eliminating redundancies ..."""
+        self.model = onnxscript_apis.optimize(self.model)
+
+Constant folding is the half TensorRT needs. Rewriting and fusion is the half
+that renames weights. And `onnxscript.optimizer` exposes
+**`fold_constants`** on its own, alongside the full `optimize`.
+
+Folding names only the constants it folds; it does not rewrite weights. So both
+requirements hold at once, with a maintained implementation doing the
+evaluation. Measured on Wan's fp16 graph:
+
+| | |
+|---|---|
+| sequence groups folded | 0 (already done) |
+| constants inlined after folding | **561** |
+| **named weight share** | **100.0% -> 100.0%** |
+
+The 561 are the Constant nodes `fold_constants` *creates* - it folds into
+Constant nodes rather than initializers, which is why onnxscript ships
+`LiftConstantsToInitializersPass` as a separate pass and why the sweep is still
+needed after it.
+
+`canonicalise_for_tensorrt` is the single entry point and measures the named
+weight share before and after every time, reporting a drop as a finding rather
+than a warning. If folding ever renames weights, `optimize=False` bought
+nothing, and that has to surface as a blocked build instead of as a quietly
+unprotected output layer.
+
+### And the discovery loop is no longer a build
+
+Each of those three refusals was one assertion inside a 30-minute FP8 build,
+with no way to know how many more were queued behind it. `check_trt_parse`
+parses and stops - no build, no tactic selection, no engine - on an L4, with
+errors deduplicated by operator so 650 identical `SequenceAt` lines cannot hide
+the second cause. The fixes were never the expensive part; finding out which
+one was needed next was.
+
 ### Still to build
 
 Wan's two bf16 graphs are exported, 28.6 GB each, 6,110 nodes, 26 distinct ops,
