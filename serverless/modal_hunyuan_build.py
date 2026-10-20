@@ -2105,8 +2105,12 @@ def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
     """
     import json
     import pathlib
+    import sys
 
     import onnx
+
+    sys.path.insert(0, "/root/pipelines")
+    from video_engines import attention_matmuls
 
     root = pathlib.Path("/onnx")
     if not onnx_dir:
@@ -2142,10 +2146,7 @@ def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
     # fp8 fMHA v2 pattern, which is a property of this file and not of the
     # config. Whether they actually got Q/DQ is then read off the built FP8
     # graph by video_engines.inspect_fp8_graph, on the same count.
-    initializers = {i.name for i in graph.initializer}
-    activation_matmuls = [
-        node.name for node in graph.node if node.op_type == "MatMul"
-        and not any(i in initializers for i in node.input)]
+    activation_matmuls = attention_matmuls(graph)
 
     # Initializers by element count, which is what a baked mask would show up as.
     sizes = []

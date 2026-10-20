@@ -861,6 +861,47 @@ def graph_weights(graph, max_hops: int = 4) -> dict:
     return weights
 
 
+def attention_matmuls(graph, max_hops: int = 4) -> list:
+    """The MatMul nodes that multiply two activations: attention.
+
+    The distinction that decides most of the FP8 case on video. Phase 2 priced
+    attention at 90% of Hunyuan's FLOPs and 72% of Wan's, and ModelOpt only
+    quantises attention MatMuls when the graph matches its fp8 fMHA v2 pattern -
+    so how many of these end up behind a DequantizeLinear is the measurement,
+    not the plan-size ratio.
+
+    "A projection consumes a weight, attention does not" is the right idea and
+    the naive version of it is wrong on exactly the graphs this project now
+    exports. With the exporter's optimiser off, a Linear's `[out, in]` weight
+    reaches its MatMul through a Transpose, so *neither* input is an initializer
+    and a direct test counts every projection as attention: 774 of them on the
+    Hunyuan graph instead of 112.
+
+    So the walk goes backward through PASSTHROUGH_OPS, mirroring graph_weights'
+    forward walk. A MatMul with no weight behind either input is attention. The
+    two graphs of the same model - optimised and not - agree on the count, which
+    is the check that this is measuring the model rather than the export.
+    """
+    producers: dict[str, object] = {}
+    for node in graph.node:
+        for out in node.output:
+            producers[out] = node
+    initializers = {i.name for i in graph.initializer}
+
+    def from_weight(name: str, hops: int = 0) -> bool:
+        if name in initializers:
+            return True
+        node = producers.get(name)
+        if node is None or hops >= max_hops:
+            return False
+        if node.op_type not in PASSTHROUGH_OPS:
+            return False
+        return any(from_weight(i, hops + 1) for i in node.input)
+
+    return [node.name for node in graph.node if node.op_type == "MatMul"
+            and not any(from_weight(i) for i in node.input)]
+
+
 def weight_name_origins(onnx_path, prefix: str = "m.") -> dict:
     """How much of a graph's weight still carries its parameter name.
 
@@ -1524,19 +1565,14 @@ def inspect_fp8_graph(path, expected_inputs=None, excluded=()) -> dict:
 
     produced_by = {out: node.op_type for node in graph.node for out in node.output}
 
-    # Did FP8 reach attention, or only the projections. ModelOpt excludes
-    # attention MatMuls unless the graph matches its fp8 fMHA v2 pattern, and
-    # Phase 2 priced attention at 90% of Hunyuan's FLOPs and 72% of Wan's - so
-    # this one ratio decides most of what FP8 can be worth on video. An
-    # attention MatMul is one that multiplies two activations; a projection
-    # consumes a weight. No naming convention needed.
-    initializers = {i.name for i in graph.initializer}
-    attention, attention_quantised = 0, 0
+    # Did FP8 reach attention, or only the projections - see attention_matmuls
+    # for why that question is the one section 8 turns on, and for why the naive
+    # version of the test is wrong on an unoptimised graph.
+    attention_names = set(attention_matmuls(graph))
+    attention, attention_quantised = len(attention_names), 0
     for node in graph.node:
-        if node.op_type != "MatMul" or any(i in initializers
-                                           for i in node.input):
+        if node.name not in attention_names:
             continue
-        attention += 1
         if any(produced_by.get(i) == "DequantizeLinear" for i in node.input):
             attention_quantised += 1
 

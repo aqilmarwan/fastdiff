@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
+    attention_matmuls,
     check_spec_against_model,
     HUNYUAN_15_720P,
     first_matching_overload,
@@ -813,6 +814,57 @@ def test_spec_gate_rejects_a_keep_list_that_names_a_container():
     print("[ok] a keep-list naming a container is rejected, with the child named")
 
 
+def test_attention_matmuls_survive_the_transpose_an_unoptimised_export_adds():
+    """Attention is a MatMul with no weight behind either input, at any depth.
+
+    The naive version - "no initializer among its inputs" - is right on an
+    optimised graph and wrong on the graphs this project now exports. With the
+    exporter's optimiser off, a Linear's [out, in] weight reaches its MatMul
+    through a Transpose, so neither input is an initializer and every projection
+    counts as attention: 774 of them on the Hunyuan graph instead of 112.
+
+    That number is not cosmetic. It is the denominator of the measurement that
+    decides most of section 8, since Phase 2 priced attention at 90% of
+    Hunyuan's FLOPs and ModelOpt only quantises attention MatMuls when the graph
+    matches its fp8 fMHA v2 pattern.
+    """
+    import onnx
+    from onnx import TensorProto, helper
+
+    inits = [helper.make_tensor("m.a.weight", TensorProto.FLOAT, [4, 4],
+                                [0.0] * 16),
+             helper.make_tensor("m.b.weight", TensorProto.FLOAT, [4, 4],
+                                [0.0] * 16)]
+    nodes = [
+        # A projection, weight straight in: the optimised shape.
+        helper.make_node("MatMul", ["x", "m.a.weight"], ["p"], name="/proj/a"),
+        # A projection behind a Transpose: the unoptimised shape.
+        helper.make_node("Transpose", ["m.b.weight"], ["wt"], name="/t"),
+        helper.make_node("MatMul", ["p", "wt"], ["q"], name="/proj/b"),
+        # And a Cast on top of that, because an export puts those in too.
+        helper.make_node("Cast", ["m.b.weight"], ["wc"], name="/c",
+                         to=TensorProto.FLOAT),
+        helper.make_node("MatMul", ["q", "wc"], ["r"], name="/proj/c"),
+        # Attention: both sides are activations.
+        helper.make_node("MatMul", ["p", "q"], ["s"], name="/attn/qk"),
+        helper.make_node("MatMul", ["s", "r"], ["out"], name="/attn/pv"),
+    ]
+    graph = helper.make_graph(
+        nodes, "attn",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 4])],
+        [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 4])],
+        initializer=inits)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "a.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+        loaded = onnx.load(str(path), load_external_data=False).graph
+
+    found = attention_matmuls(loaded)
+    assert sorted(found) == ["/attn/pv", "/attn/qk"], found
+    print(f"[ok] {len(found)} attention MatMuls found past a Transpose and a "
+          f"Cast, with 3 projections rejected")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -838,4 +890,5 @@ if __name__ == "__main__":
     test_calibration_arrays_pick_the_widest_trajectory_not_the_first()
     test_plan_size_gate_reproduces_both_measured_flux_plans()
     test_spec_gate_rejects_a_keep_list_that_names_a_container()
+    test_attention_matmuls_survive_the_transpose_an_unoptimised_export_adds()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
