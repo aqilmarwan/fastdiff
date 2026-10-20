@@ -1150,11 +1150,17 @@ method.
 
 ### Built
 
-| plan | size | fp16 weights | ratio |
+| plan | fp16 | bf16 | weights |
 |---|---|---|---|
-| HunyuanVideo 1.5 fp16 | **16.61 GB** | 16.6 GB | ~1.00 |
-| Wan high-noise fp16 | **28.61 GB** | 28.7 GB | ~1.00 |
-| Wan low-noise fp16 | **28.61 GB** | 28.7 GB | ~1.00 |
+| HunyuanVideo 1.5 | **16.61 GB** | **16.62 GB** | 16.6 GB |
+| Wan 2.2 high-noise | **28.61 GB** | **28.60 GB** | 28.7 GB |
+| Wan 2.2 low-noise | **28.61 GB** | **28.60 GB** | 28.7 GB |
+
+Six plans: both models, both precisions, both Wan experts. bf16 and fp16 agree
+to within 0.03%, which is what two two-byte formats should produce and is a
+useful consequence: **the plan-size ratio is insensitive to which reference it
+is taken against**, so only the *quality* comparison needs the fp16 baseline.
+Section 8.5's denominator does not depend on the dtype question at all.
 
 All three from the **unoptimised** graphs, so every parameter name survives and
 the keep-list still reaches `proj_out`. Three unquantised plans each weighing
