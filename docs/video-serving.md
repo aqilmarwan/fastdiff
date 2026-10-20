@@ -24,7 +24,7 @@ Body: a `VideoSubmission` (JSON, camelCase):
 | `jobId` | The web app's id for the clip. |
 | `variantId` | The engine to run, e.g. `wan22-a14b-t2v-lightning`. |
 | `task` | `t2v` or `i2v`. |
-| `prompt` | What ran: a camera preset's sentence already prepended. Up to 2,000 **characters** in all (the web app's limit); no token budget is promised anywhere. |
+| `prompt` | What ran: a camera preset's sentence already prepended. The web app caps it at 2,000 characters, a coarse bound only: it is not the engine's limit (below). |
 | `seed`, `steps` | As given. |
 | `width`, `height`, `frames`, `fps` | The mode's native size and length (e.g. 1280 x 720, 81 at 16). |
 | `startImageUrl` | `i2v` only: a signed GET of the start frame, already cropped and sized to `width` x `height`. |
@@ -35,14 +35,33 @@ Body: a `VideoSubmission` (JSON, camelCase):
 Return at once with `{ "callId": "<your id>" }` (2xx) and render on the GPU's
 own time (Modal: `spawn`). Never hold the request open for the render.
 
-A prompt longer than a text encoder takes must not be cut silently: the clip
-would be billed for words the model never read. List each encoder's real
-capacity in the catalog entry -- the positions that hold prompt text, not the
-padded length, which can be far larger (HunyuanVideo 1.5 pads Qwen2.5-VL to
-1,000 positions for 17-20 valid ones, and its ByT5 glyph stream to 256 with
-none valid when there is no lettering) -- so the web app can hold the character
-limit under it. Until then, a prompt that would be truncated fails at submit
-with a 4xx saying so.
+### Prompt length: refuse, never truncate
+
+The binding limit is the **engine's optimisation profile**: the build-time max on
+each dynamic text axis (valid text positions). A prompt over it cannot run, and
+a prompt cut to fit it would be billed for words the model never read. So:
+
+- **Count with the model's own tokenizer, at `/submit`, before spawning.**
+  Characters are no proxy: English runs about 4 characters a token, CJK about 1,
+  so 2,000 Chinese characters is roughly 4x over a 512-position profile.
+- **Each stream against its own max.** Streams budget different things: on
+  HunyuanVideo 1.5, Qwen2.5-VL's positions cover the whole prompt (1,000 padded,
+  17-20 valid in calibration), while ByT5's 256 cover only quoted text to be
+  rendered as lettering (none valid for a prompt without any).
+- **Over any max: refuse** with HTTP 422 and
+  `{ "error": { "code": "prompt_too_long", "message": "<stream>: <n> of <max>" } }`
+  (`video_delivery.refusal(...)`). The web app shows "The prompt is too long for
+  <mode>. Shorten it and try again." and refunds; the message is logged.
+- **If one slips through** (the encoder's mask shows truncation at render time),
+  fail instead of rendering: `courier.fail(submission, call_id, metrics, detail,
+  code=PROMPT_TOO_LONG)` calls back `failed` with `errorCode: "prompt_too_long"`,
+  which the web app words and refunds the same way.
+- **The catalog entry carries each stream's profile max**, labelled by what it
+  budgets (the whole prompt, or quoted lettering), so the web app can warn before
+  submit. The engine track sets these; 512 for the prompt stream is provisional.
+
+Any other failure code is treated as ours: the creator reads only that the clip
+could not be made.
 
 ### `GET /calls/{callId}`
 

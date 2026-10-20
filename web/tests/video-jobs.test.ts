@@ -25,7 +25,7 @@ import { videoModeById } from "@/lib/pricing/video";
 import { balanceMicros } from "@/lib/repo/credits";
 import { createGeneration, markSucceeded } from "@/lib/repo/generations";
 import { clipKey, posterKey } from "@/lib/storage";
-import type { VideoBackend, VideoSubmission } from "@/lib/video/backend";
+import { RemoteVideoBackend, VideoRefused, type VideoBackend, type VideoSubmission } from "@/lib/video/backend";
 import { DemoVideoBackend } from "@/lib/video/demo-backend";
 import { setVideoBackend } from "@/lib/video/service";
 import { SIGNATURE_HEADER, signCallback } from "@/lib/video/signature";
@@ -157,6 +157,16 @@ describe("the callback", () => {
     expect(await balanceMicros(user.sessionActor)).toBe(before + CINEMA.priceMicros);
   });
 
+  it("tells the creator a prompt was too long when the engine caught it, and refunds it", async () => {
+    const { user, id } = await queued("cb-too-long");
+    const before = await balanceMicros(user.sessionActor);
+    const body = JSON.stringify({ jobId: id, callId: "call-1", outcome: "failed", error: "612 valid text positions, profile max 512", errorCode: "prompt_too_long" });
+    expect((await post(id, body, signCallback(body))).status).toBe(200);
+    as(user.id);
+    expect((await json<{ error: string }>(await get(id))).error).toBe("The prompt is too long for Cinema. Shorten it and try again.");
+    expect(await balanceMicros(user.sessionActor)).toBe(before + CINEMA.priceMicros);
+  });
+
   it("settles once, however often it is replayed", async () => {
     const { user, id, submission } = await queued("cb-replay");
     for (const [url, type] of [[submission.outputs.clip, "video/mp4"], [submission.outputs.poster, "image/webp"]] as const) {
@@ -194,6 +204,44 @@ describe("a backend that refuses the job", () => {
     const clip = await json<{ error: string }>(await get(data.id));
     expect(clip.error).toBe("The clip could not be started.");
     expect(await balanceMicros(user.sessionActor)).toBe(before);
+  });
+});
+
+describe("a prompt the engine cannot take", () => {
+  it("is refused at submit, in words the creator can act on, and refunded", async () => {
+    const user = await makeUser("clip-too-long");
+    const before = await balanceMicros(user.sessionActor);
+    const gpu = vi.spyOn(globalThis, "fetch");
+    gpu.mockImplementation(async (input, init) => {
+      if (String(input) === "https://gpu.test/submit") {
+        return Response.json({ error: { code: "prompt_too_long", message: "612 valid text positions, profile max 512" } }, { status: 422 });
+      }
+      gpu.mockRestore();
+      return fetch(input, init);
+    });
+    // The real remote client's parsing, behind a demo-kind backend: provisional modes are only sold where
+    // nothing is spent ("never sells a provisional mode on a real engine"), and that guard is not what this tests.
+    const remote = new RemoteVideoBackend("https://gpu.test", "token");
+    setVideoBackend({ kind: "demo", submit: (submission) => remote.submit(submission), status: (callId) => remote.status(callId) });
+    as(user.id);
+    const { data } = await json<{ data: { id: string } }>(await make({ prompt: "一个很长的提示".repeat(200) }));
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(generations).where(eq(generations.id, data.id));
+      expect(row.status).toBe("failed");
+    });
+    gpu.mockRestore();
+    as(user.id);
+    expect((await json<{ error: string }>(await get(data.id))).error).toBe("The prompt is too long for Cinema. Shorten it and try again.");
+    expect(await balanceMicros(user.sessionActor)).toBe(before);
+  });
+
+  it("is only a refusal when the app says which: any other 422 is ours", async () => {
+    const backend = new RemoteVideoBackend("https://gpu.test", "token");
+    const reply = (body: unknown) => vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(body, { status: 422 }));
+    reply({ error: { code: "prompt_too_long", message: "too long" } });
+    await expect(backend.submit({} as VideoSubmission)).rejects.toBeInstanceOf(VideoRefused);
+    reply({ error: { code: "something_else", message: "?" } });
+    await expect(backend.submit({} as VideoSubmission)).rejects.not.toBeInstanceOf(VideoRefused);
   });
 });
 
