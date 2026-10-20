@@ -1701,11 +1701,25 @@ def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
           f"{graph_report['node_count']} nodes and "
           f"{graph_report['kept_weight_share']:.2%} of the weight, plan-size "
           f"floor {graph_report['predicted_plan_ratio_floor']:.3f}", flush=True)
+    # Blocking, not a warning. verify_export_spec has already checked every
+    # pattern against the quantisable modules of the real model, so by the time
+    # a build runs, a pattern that matches on the model and not on the graph is
+    # a *translation* failure - which is the whole risk of having moved FP8 onto
+    # the graph. It is also the failure with no symptom: the layer gets
+    # quantised, the plan builds, the clip renders, and the only trace is a
+    # quality result nobody can attribute.
+    #
+    # This is what the exporter's optimiser used to cause. It renamed the main
+    # data path, so `proj_out` resolved on the model and vanished on the graph.
+    # optimize=False fixed that; this makes sure nothing else reintroduces it.
     if graph_report["unmatched_patterns"]:
-        print(f"[fp8] patterns matching no 2-D weight: "
-              f"{graph_report['unmatched_patterns']} - expected for a pattern "
-              f"naming something with no weight matrix of its own, a finding "
-              f"for anything else", flush=True)
+        raise RuntimeError(
+            f"keep-list patterns resolve on the model but not on the graph: "
+            f"{graph_report['unmatched_patterns']}. Only "
+            f"{graph_report['named_weight_share']:.1%} of this graph's weight "
+            f"carries a parameter name, so the keep-list cannot reach the rest. "
+            f"Re-export with optimize=False, or run verify_export_spec if the "
+            f"patterns are wrong on the model too.")
 
     # And the same keep-list on a meta-device model, by Phase 0's own code. Two
     # representations of one decision; if they disagree the translation is wrong.
