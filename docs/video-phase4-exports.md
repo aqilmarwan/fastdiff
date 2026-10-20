@@ -1146,19 +1146,109 @@ anything about FP8: these models may not be buildable as single TensorRT
 engines at 720p and five seconds, which reopens the envelope rather than the
 method.
 
-### Still to build
+## Where Phase 4 stands
 
-Wan's two bf16 graphs are exported, 28.6 GB each, 6,110 nodes, 26 distinct ops,
-no mask-sized initializer and no boolean initializer, 160 activation MatMuls
-(40 blocks x 4: self-attention and cross-attention, two each). Both agree with
-their `dims.json`. They were exported before `optimize=False` became the
-default, so they are being re-made.
+### Built
 
-Then: the fp16 references, the calibration captures, and the three FP8 builds. GPU spend in Phase 4 so far is a handful of short H200 runs for the
-equivalence work and the dtype isolation, plus two L4 minutes for the FP8 route
-proof - well inside the estimate. Every spec check, both cost probes, the dynamo
-diagnosis and both bf16 exports run on CPU.
+| artifact | |
+|---|---|
+| Wan high-noise fp16 plan | **28.61 GB**, 468 s, 64 GiB workspace |
+| Wan low-noise fp16 plan | **28.61 GB** |
 
-The fp16 re-baseline is the one item that was not in the estimate, because the
-estimate assumed bf16 throughout. It is not optional and it is not cheap: it is
-a full reference clip per model on an H200.
+Both from the **unoptimised** graphs, so every parameter name survives and the
+keep-list can still reach `proj_out`. A plan weighing ~1.0x its fp16 weights is
+what an unquantised engine should weigh, which is the first end-to-end sanity
+check this pipeline has passed.
+
+### Verified
+
+* Six reference graphs - Hunyuan bf16/fp16, Wan bf16/fp16 per expert - all
+  canonical, 100% of weight carrying a parameter name.
+* Wan parses in TensorRT at both precisions: 21,246 layers fp16, 21,326 bf16.
+* Keep-lists resolving to Phase 0's predicted shares, Wan to three decimals
+  (1.6288% on the graph against 1.6288% on a meta model, drift 0.00e+00).
+* Both calibration captures, each Wan expert only on its own side of the
+  integer boundary.
+* The equivalence gate on the shape that ships, empty glyph stream included.
+
+### The bug the plan build found
+
+TensorRT refused Hunyuan's graph at parse with a single error:
+
+    node 11316, node_mul_9061, Mul (parseNode): INVALID_NODE
+    ITensor::getDimensions: broadcast dimensions must be conformable
+
+`fold_split_to_sequence` derived a split's arity from how many `SequenceAt`
+nodes read it. Where a graph consumes only some pieces - and Hunyuan's does -
+a `chunk(6)` over a 12288 axis became `Split(num_outputs=2)`, cutting
+6144-wide pieces instead of 2048-wide. Nothing upstream objected; it surfaced
+hundreds of nodes later.
+
+Arity now comes from the split specification: explicit sizes give it outright, a
+scalar chunk gives it with a static extent, and with neither the fold declines.
+Unread pieces take an empty output name, which is how ONNX spells "not
+produced", so a partially consumed split keeps its real arity - a case the old
+rule could not express and silently corrupted.
+
+Two things to carry from how it was found. Wan parsed and that was generalised
+to both models without checking Hunyuan, which is the same unqualified
+generalisation as the CPU-only dynamo verdict. And the fold writes **in place**
+- chosen so repairing a 16.6 GB graph costs a 14 MB write - which means a
+destructive pass with a bug in it leaves no recoverable artifact. Hunyuan had to
+be re-exported, not repaired.
+
+### The ONNX FP8 route is closed at this envelope
+
+Three attempts, three distinct causes eliminated:
+
+| attempt | outcome |
+|---|---|
+| `calibration_eps=cuda:0` | 457 GB for one MatMul; ORT does not fuse attention |
+| `eps=trt`, 8 GiB workspace | same allocation, same failure |
+| `eps=trt`, **64 GiB** workspace | `ONNXTRT_Broadcast` subgraph, no implementation |
+
+The last is decisive and different in kind. A **direct** TensorRT build of the
+whole graph succeeds - that is the 28.61 GB plan - while ORT's provider fails on
+a subgraph *it* partitioned, with a broadcast node it inserted at the boundary.
+ORT splits the graph between execution providers and the split cuts the
+attention pattern apart, so TensorRT cannot fuse what it is handed. No workspace
+setting repairs a bisected pattern.
+
+And ModelOpt needs that inference: two exclusion analyses plus calibration, all
+on the full graph. `disable_mha_qdq` skips one; the other is unconditional.
+
+### Two routes remain, both needing a decision
+
+1. **Scales from PyTorch, Q/DQ inserted here.** Calibrate with hooks in
+   PyTorch, where attention fuses and Phase 2 already ran the whole pipeline in
+   77.9 GB, then insert QuantizeLinear/DequantizeLinear into the graph using the
+   weight names `optimize=False` preserves. No third-party inference anywhere,
+   and it reuses four graph passes that already exist and are tested.
+2. **The torch route's missing lowering** - one `custom_translation_table` entry
+   for `tensorrt.quantize_op`, which also unlocks `export_fp8_mha` and therefore
+   attention in FP8.
+
+Both are new infrastructure and outside what Phase 4 was green-lit for.
+
+### Still owed regardless
+
+The fp16 re-baseline, which the estimate did not include because it assumed
+bf16 throughout. It is a full reference clip per model on an H200, and until it
+exists every FP8 comparison is cross-dtype.
+
+### An accounting of what this phase got wrong
+
+Worth keeping, because the pattern is more useful than the individual errors.
+
+* **An unmeasured constant beat three theories.** 8 GiB of TensorRT workspace,
+  set for SDXL and never revisited, produced "Could not find any
+  implementation" - a message naming neither workspace nor attention. It was
+  blamed on quantisation, then on TensorRT's fusion capability, then on
+  `optimize=False`. The reference plan built the moment the workspace reached
+  64 GiB.
+* **Two verdicts were reported without their scope.** "dynamo cannot trace a
+  quantised model" was true only on CPU. "The graphs parse" was checked on Wan
+  and asserted of both.
+* **A proof sized to be free could not discover a cost.** The two-layer CPU
+  proof validated the ONNX route's mechanism and said nothing about its
+  feasibility at the envelope, which was the harder question.
