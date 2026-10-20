@@ -1504,6 +1504,7 @@ def capture_hunyuan_calibration(variant: str = PRIMARY, prompts: int = 2,
     # first few - the first calls are all high-noise.
     samples = thin_calibration(store, keep=keep * prompts)
     path = out / "samples.pt"
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors, written and read only by this repo inside one Modal volume, and every load passes weights_only=True
     torch.save(samples, path)
     timesteps = [float(s["timestep"].flatten()[0]) for s in samples]
     meta = {
