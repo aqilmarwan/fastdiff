@@ -704,7 +704,8 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                          height: int = 720, width: int = 1280,
                          frames: int = 81, force: bool = False,
                          legacy: bool = False,
-                         precision: str = "bf16") -> dict:
+                         precision: str = "bf16",
+                         optimize: bool | None = None) -> dict:
     """The high-precision ONNX for one Wan expert. CPU, one expert per call.
 
     `precision` is bf16 or fp16, and it is not a preference - see
@@ -786,7 +787,8 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
     # reference. `legacy=True` is kept for comparison at small shapes.
     result = export_video_transformer(tf, out, spec, height, width, frames,
                                       precision=precision,
-                                      dynamo=False if legacy else True)
+                                      dynamo=False if legacy else True,
+                                      optimize=optimize)
     result["expert"] = expert
     result["subfolder"] = subfolder
     result["params"] = n
@@ -915,8 +917,12 @@ def capture_wan_calibration(repo: str = WAN_CANDIDATES[0], prompts: int = 2,
     for i in range(prompts):
         prompt = CALIBRATION_PROMPTS[i % len(CALIBRATION_PROMPTS)]
         print(f"[cal] prompt {i}: {prompt[:60]}", flush=True)
+        # output_type="latent": this capture wants transformer inputs, and the
+        # VAE decode is waste that took the Hunyuan capture down with a 179 GiB
+        # allocation after every forward had already been recorded. Tiling is
+        # on as well, in case a pipeline ignores output_type.
         pipe(prompt=prompt, height=height, width=width, num_frames=frames,
-             num_inference_steps=steps,
+             num_inference_steps=steps, output_type="latent",
              generator=torch.Generator("cuda").manual_seed(seed + i))
     calls = [h.stop() for h in handles]
     elapsed = time.time() - started
@@ -1877,5 +1883,135 @@ def diagnose_wan_dynamo(layers: int = 2, frames: int = 1, height: int = 128,
         verdict = (f"the patch fixes it; the trigger is {trigger}")
     results["verdict"] = verdict
     print(f"\n[diag] {json.dumps(results, indent=2)}\n\n[diag] {verdict}",
+          flush=True)
+    return results
+
+
+@app.function(image=export_image, timeout=3600, memory=32_000, cpu=8.0)
+def probe_name_survival(layers: int = 2, frames: int = 1, height: int = 128,
+                        width: int = 128) -> dict:
+    """Does the exporter's optimiser cost us the keep-list? Tiny, on CPU.
+
+    The keep-list anchors on parameter names, and on the real exports most of
+    them are gone. Measured on the two 720p graphs:
+
+        Hunyuan   118 named initializers, 2.76B params   33.4% of weight
+        Wan         4 named initializers, 0.19B params    1.3% of weight
+
+    and the pattern is not random. The names that survived are exactly the
+    modulation and conditioning MLPs; everything on the main data path came back
+    as `val_9711`. That is survivable for the modulation, which is what the
+    keep-list mostly wants - and not survivable for `proj_out`, which is the
+    output layer and precisely the kind of layer a keep-list exists to protect.
+
+    The suspect is `torch.onnx.export`'s own `optimize`, which renames every
+    tensor it rewrites and whose default changed between torch releases. If
+    turning it off keeps the names, the fix is a re-export; if it does not, the
+    keep-list needs a different anchor and that is a larger decision.
+
+    Two layers at 128x128 on CPU, because name survival is a property of the
+    exporter rather than of the model's size.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from video_engines import (WAN22_A14B, export_video_transformer,
+                               latent_shape, weight_name_origins)
+
+    spec = WAN22_A14B
+    narrow = type(spec)(**{**spec.__dict__, "name": "wan-tiny",
+                           "text_len": 16, "text_len_max": 16})
+    shape = latent_shape(narrow, height, width, frames)
+    cls = diffusers.WanTransformer3DModel
+    keeps = tuple(getattr(cls, "_keep_in_fp32_modules", None) or ())
+
+    def build():
+        model = cls(
+            patch_size=(1, 2, 2), num_attention_heads=4, attention_head_dim=32,
+            in_channels=narrow.latent_channels,
+            out_channels=narrow.latent_channels,
+            text_dim=narrow.text_dim, freq_dim=128, ffn_dim=256,
+            num_layers=layers, qk_norm="rms_norm_across_heads",
+            cross_attn_norm=True,
+        ).to(torch.bfloat16).eval()
+        # Mirrors from_pretrained, which is what the real export traces - and
+        # what makes the type-promotion patch necessary at all.
+        for name, module in model.named_modules():
+            if any(k in name.split(".") for k in keeps):
+                module.to(torch.float32)
+        for name, param in model.named_parameters():
+            if (any(k in name.split(".") for k in keeps)
+                    and param.dtype is not torch.float32):
+                param.data = param.data.float()
+        return model
+
+    results: dict = {"torch": torch.__version__, "layers": layers,
+                     "tokens": shape["tokens"]}
+    for label, optimize in (("default", None), ("optimize_off", False),
+                            ("optimize_on", True)):
+        out = pathlib.Path("/tmp") / f"names-{label}"
+        row: dict = {"optimize": optimize}
+        try:
+            export_video_transformer(build(), out, narrow, height, width,
+                                     frames, precision="bf16", dynamo=True,
+                                     optimize=optimize)
+            origins = weight_name_origins(out / "transformer.onnx")
+            row.update({
+                "exported": True,
+                "weight_initializers": origins["weight_initializers"],
+                "named_weight_share": round(origins["named_weight_share"], 4),
+                "named_weight_params": origins["named_weight_params"],
+                "total_weight_params": origins["total_weight_params"],
+                "protectable_modules": list(origins["protectable_modules"]),
+                "by_origin": {k: {"initializers": v["initializers"],
+                                  "params": v["params"]}
+                              for k, v in origins["by_origin"].items()},
+            })
+        except Exception as exc:                        # noqa: BLE001 - reported
+            cause = exc
+            while getattr(cause, "__cause__", None) is not None:
+                cause = cause.__cause__
+            row.update({"exported": False,
+                        "root_cause": f"{type(cause).__name__}: {cause}"[:400]})
+        results[label] = row
+        print(f"[names] {label:13s} optimize={optimize!s:5s} "
+              + (f"{row['named_weight_share']:.1%} of weight named "
+                 f"({row['weight_initializers']} weight initializers)"
+                 if row["exported"] else f"FAILED {row['root_cause'][:120]}"),
+              flush=True)
+        if row.get("exported"):
+            print(f"[names]   protectable: {row['protectable_modules']}",
+                  flush=True)
+        for f in out.glob("*"):
+            f.unlink()
+
+    off = results["optimize_off"]
+    on = results["optimize_on"]
+    if off.get("exported") and on.get("exported"):
+        gain = off["named_weight_share"] - on["named_weight_share"]
+        results["optimize_costs_names"] = round(gain, 4)
+        if off["named_weight_share"] > 0.99:
+            verdict = ("the optimiser is the cause: with it off every weight "
+                       "keeps its parameter name, so the fix is a re-export "
+                       "with optimize=False")
+        elif gain > 0.05:
+            verdict = (f"the optimiser costs {gain:.1%} of nameable weight, but "
+                       f"turning it off still leaves "
+                       f"{1 - off['named_weight_share']:.1%} renamed - the "
+                       f"keep-list needs a different anchor as well")
+        else:
+            verdict = ("the optimiser is NOT the cause: names are lost either "
+                       "way, so the keep-list needs a different anchor")
+    else:
+        verdict = (f"inconclusive: optimize_off={off.get('root_cause')}, "
+                   f"optimize_on={on.get('root_cause')}")
+    results["verdict"] = verdict
+    print(f"\n[names] {json.dumps(results, indent=2)}\n\n[names] {verdict}",
           flush=True)
     return results

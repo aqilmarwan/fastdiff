@@ -25,11 +25,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
+    check_spec_against_model,
     HUNYUAN_15_720P,
     first_matching_overload,
     graph_keep_list,
     inspect_fp8_graph,
     onnx_calibration_arrays,
+    plan_size_ratio,
     WAN22_A14B,
     attention_cost_ratio,
     latent_shape,
@@ -684,6 +686,11 @@ def test_graph_keep_list_counts_only_what_a_gemm_consumes():
     denominator and so understate the keep-list's share - which matters because
     both FP8 builds refuse to run when the graph share and the meta-model share
     disagree, and the meta-model counts Linear and Conv weights only.
+
+    The other half has to hold at the same time: a weight reached through a
+    Transpose still counts. An unoptimised export puts one between every Linear
+    weight and its MatMul, and a detector that missed those found 4 weights in a
+    graph that has dozens and then reported a share over the four.
     """
     import onnx
     from onnx import TensorProto, helper
@@ -695,11 +702,18 @@ def test_graph_keep_list_counts_only_what_a_gemm_consumes():
         return helper.make_tensor(name, TensorProto.FLOAT, dims, [0.0] * count)
 
     inits = [tensor("m.proj_out.weight", [10, 10]),              # 100, a weight
+             # [out, in] behind a Transpose, which is what an *unoptimised*
+             # export looks like: still that MatMul's weight.
+             tensor("m.ffn.weight", [40, 10]),                   # 400, a weight
              tensor("m.blocks.0.scale_shift_table", [1, 6, 10]), # 60,  an Add
              tensor("m.rope.freqs", [20, 4])]                    # 80,  unused
     nodes = [helper.make_node("MatMul", ["x", "m.proj_out.weight"], ["p"],
                               name="/m/proj_out/MatMul"),
-             helper.make_node("Add", ["p", "m.blocks.0.scale_shift_table"],
+             helper.make_node("Transpose", ["m.ffn.weight"], ["wt"],
+                              name="/m/ffn/Transpose"),
+             helper.make_node("MatMul", ["p", "wt"], ["f"],
+                              name="/m/ffn/MatMul"),
+             helper.make_node("Add", ["f", "m.blocks.0.scale_shift_table"],
                               ["out"], name="/m/blocks/0/Add")]
     graph = helper.make_graph(
         nodes, "wanish",
@@ -711,11 +725,92 @@ def test_graph_keep_list_counts_only_what_a_gemm_consumes():
         onnx.save_model(helper.make_model(graph), str(path))
         report = graph_keep_list(path, {"exact": ("proj_out",), "contains": ()})
 
-    assert report["weight_initializers"] == 1, report["weight_initializers"]
-    assert report["total_weight_params"] == 100, report
+    assert report["weight_initializers"] == 2, report["weight_initializers"]
+    assert report["total_weight_params"] == 500, report
     assert report["kept_weight_params"] == 100, report
-    assert report["quantised_weight_params"] == 0, report
-    print("[ok] a modulation table and a rope buffer are not weights")
+    assert report["quantised_weight_params"] == 400, report
+    print("[ok] a weight behind a Transpose counts; a modulation table and a "
+          "rope buffer do not")
+
+
+def test_plan_size_gate_reproduces_both_measured_flux_plans():
+    """Section 8.5's gate, calibrated on the only two outcomes ever measured.
+
+    | | floor | measured ratio | above floor | FP8 was |
+    |---|---|---|---|---|
+    | FLUX.1 | 0.666 | 0.82 | +0.15 | slower |
+    | FLUX.2 | 0.503 | 0.51 | +0.01 | 1.35x faster |
+
+    Those two distances are the scale. A gate whose thresholds did not separate
+    them would be a gate that could not have told the two cases apart at the
+    time, which is the only test of it available before Phase 4's own plans
+    exist.
+    """
+    flux1 = plan_size_ratio(82, 100, 0.668)
+    flux2 = plan_size_ratio(51, 100, 0.994)
+    assert abs(flux1["predicted_floor"] - 0.666) < 1e-3, flux1
+    assert abs(flux2["predicted_floor"] - 0.503) < 1e-3, flux2
+    # The one that was slower reads as the one that was slower.
+    assert "slower" in flux1["verdict"], flux1["verdict"]
+    assert "1.35x" in flux2["verdict"], flux2["verdict"]
+    assert flux1["above_floor"] > flux2["above_floor"]
+
+    # Beyond both, the method is in question rather than the model, and that is
+    # the brief's own number: 0.75 against a floor of 0.508.
+    wan_falsified = plan_size_ratio(76, 100, 0.984)
+    assert "falsifies" in wan_falsified["verdict"], wan_falsified
+    # And a plan that did not shrink at all is its own finding, not a band.
+    assert "not a quantised build" in plan_size_ratio(100, 100, 0.5)["verdict"]
+    print(f"[ok] plan-size gate: FLUX.1 +{flux1['above_floor']:.3f} reads "
+          f"slower, FLUX.2 +{flux2['above_floor']:.3f} reads paid")
+
+
+def test_spec_gate_rejects_a_keep_list_that_names_a_container():
+    """The check that passed a keep-list protecting nothing, for three phases.
+
+    `x_embedder` is an nn.Module holding a Conv3d called `proj`. It owns no
+    weight, nothing iterates it, no initializer carries its name, and FP8
+    quantises the layer underneath while every count says the pattern matched.
+    The old check compared patterns against `model.named_modules()`, which
+    includes containers, so it agreed. It has to compare against the modules
+    that actually have weights, and say which child was meant.
+    """
+    import torch
+
+    class Container(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.proj = torch.nn.Conv3d(4, 8, 1)
+
+    class Toy(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.x_embedder = Container()
+            self.proj_out = torch.nn.Linear(8, 4)
+            self.time_proj = torch.nn.Module()      # no weight anywhere
+
+        def forward(self, hidden_states, timestep, encoder_hidden_states):
+            return hidden_states
+
+    spec = type(WAN22_A14B)(**{
+        **WAN22_A14B.__dict__, "name": "toy", "experts": (),
+        "keep_lists": {"as_written": {"exact": ("x_embedder", "proj_out"),
+                                      "contains": ("time_proj",)},
+                       "fixed": {"exact": ("x_embedder.proj", "proj_out"),
+                                 "contains": ()}}})
+    report = check_spec_against_model(spec, Toy())
+    bad = report["unmatched_keep_patterns"]
+
+    assert "fixed" not in bad, bad
+    assert bad["as_written"]["exact"] == ["x_embedder"], bad
+    assert bad["as_written"]["contains"] == ["time_proj"], bad
+    # And it says what to write instead, because "matched nothing" and "named a
+    # container" have different fixes and only one of them is a typo.
+    assert bad["as_written"]["candidates"]["x_embedder"] == ["x_embedder.proj"]
+    assert "x_embedder" in bad["as_written"]["named_a_container"], bad
+    # time_proj owns no weight at any depth, so there is no child to suggest.
+    assert bad["as_written"]["candidates"].get("time_proj") == [], bad
+    print("[ok] a keep-list naming a container is rejected, with the child named")
 
 
 if __name__ == "__main__":
@@ -741,4 +836,6 @@ if __name__ == "__main__":
     test_graph_keep_list_counts_only_what_a_gemm_consumes()
     test_fp8_graph_inspection_is_the_acceptance_gate()
     test_calibration_arrays_pick_the_widest_trajectory_not_the_first()
+    test_plan_size_gate_reproduces_both_measured_flux_plans()
+    test_spec_gate_rejects_a_keep_list_that_names_a_container()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")

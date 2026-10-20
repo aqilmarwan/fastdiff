@@ -1340,7 +1340,8 @@ def verify_export_spec(variant: str = PRIMARY, height: int = 720,
 def export_hunyuan_reference(variant: str = PRIMARY, height: int = 720,
                              width: int = 1280, frames: int = 121,
                              force: bool = False,
-                             precision: str = "bf16") -> dict:
+                             precision: str = "bf16",
+                             optimize: bool | None = None) -> dict:
     """The high-precision ONNX for the Hunyuan transformer. CPU, deliberately.
 
     The brief notes that the dynamo exporter traces over FakeTensors, so this
@@ -1403,7 +1404,7 @@ def export_hunyuan_reference(variant: str = PRIMARY, height: int = 720,
           f"{precision}", flush=True)
 
     result = export_video_transformer(tf, out, spec, height, width, frames,
-                                      precision=precision)
+                                      precision=precision, optimize=optimize)
     result["profiles"] = {k: [list(s) for s in v]
                           for k, v in video_profiles(spec, shape).items()}
     result["params"] = n
@@ -1468,6 +1469,8 @@ def capture_hunyuan_calibration(variant: str = PRIMARY, prompts: int = 2,
 
     pipe = diffusers.DiffusionPipeline.from_pretrained(
         repo, dtype=torch.bfloat16).to("cuda")
+    if hasattr(pipe.vae, "enable_tiling"):
+        pipe.vae.enable_tiling()
     if trim:
         _drop_trivial_attention_mask(trim=True)
         print("[cal] text trim on: calibrating the graph the engine will be",
@@ -1479,8 +1482,16 @@ def capture_hunyuan_calibration(variant: str = PRIMARY, prompts: int = 2,
     for i in range(prompts):
         prompt = CALIBRATION_PROMPTS[i % len(CALIBRATION_PROMPTS)]
         print(f"[cal] prompt {i}: {prompt[:60]}", flush=True)
+        # output_type="latent" because this capture wants transformer inputs
+        # and the VAE decode is pure waste here - and not merely expensive
+        # waste: without tiling the 121-frame decode asked for 179.46 GiB on a
+        # 139.79 GiB card and took the whole capture down after every forward
+        # had already been recorded. Tiling is enabled as well, so that a
+        # pipeline which ignores output_type still decodes within the card
+        # rather than OOMing; Phase 2 measured tiling taking the 121-frame
+        # decode from 145.7 GB to 44.6 GB.
         pipe(prompt=prompt, height=height, width=width, num_frames=frames,
-             num_inference_steps=steps,
+             num_inference_steps=steps, output_type="latent",
              generator=torch.Generator("cuda").manual_seed(seed + i))
     calls = handle.stop()
     elapsed = time.time() - started
@@ -2192,3 +2203,74 @@ def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
                               "initializer big enough to be a mask"),
           flush=True)
     return report
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=32_000, timeout=1800)
+def inspect_keep_list(onnx_dir: str, spec_name: str = "",
+                      keep_list: str = "conservative") -> dict:
+    """Resolve a keep-list against an exported graph, before paying to build.
+
+    Generic over both models because the volume is shared and the question is
+    the same: can this keep-list actually reach the layers it names.
+
+    It exists because the answer turned out to be model-dependent. Hunyuan's
+    graph keeps every parameter name - its largest initializer is
+    `m.transformer_blocks.9.norm1.linear.weight` - while Wan's largest weights
+    come back as `val_9711` and `val_9709`, because the dynamo exporter's
+    optimiser renames the tensors it rewrites. A keep-list anchored on parameter
+    names is worth exactly the share of weight whose names survived, and that
+    share is a property of the file rather than of the architecture, so it is
+    read here rather than predicted.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import onnx
+
+    sys.path.insert(0, "/root/pipelines")
+    from video_engines import (GEMM_OPS, HUNYUAN_15_720P, WAN22_A14B,
+                               graph_keep_list, weight_name_origins)
+
+    directory = pathlib.Path(onnx_dir)
+    path = directory / "transformer.onnx"
+    specs = {s.name: s for s in (HUNYUAN_15_720P, WAN22_A14B)}
+    if not spec_name:
+        spec_name = next((n for n in specs if directory.name.startswith(n)), "")
+    if spec_name not in specs:
+        raise ValueError(f"spec must be one of {sorted(specs)}, got "
+                         f"{spec_name!r} (from directory {directory.name})")
+    spec = specs[spec_name]
+    keep = spec.keep_lists[keep_list]
+
+    graph = onnx.load(str(path), load_external_data=False).graph
+    origins = weight_name_origins(path)
+
+    # And the node names, since they are the other possible anchor: if the
+    # weights lost their names but the nodes kept module paths, a keep-list
+    # could be expressed over nodes instead. (They did not: the names come back
+    # as `node_linear_3` and `node_MatMul_187`, with no module path at all.)
+    gemm_nodes = [n.name for n in graph.node if n.op_type in GEMM_OPS]
+    named_nodes = [n for n in gemm_nodes if "/" in n or "." in n]
+
+    report = graph_keep_list(path, keep)
+    out = {
+        "dir": str(directory), "spec": spec_name, "keep_list": keep_list,
+        "weight_by_name_origin": origins["by_origin"],
+        "protectable_modules": origins["protectable_modules"],
+        "gemm_nodes": len(gemm_nodes),
+        "gemm_nodes_with_a_path_in_the_name": len(named_nodes),
+        "gemm_node_samples": gemm_nodes[:6],
+        "resolved": {k: v for k, v in report.items()
+                     if k != "nodes_to_exclude"},
+    }
+    print(f"\n[keep] {json.dumps(out, indent=2)}", flush=True)
+    share = report["named_weight_share"]
+    print(f"\n[keep] {100 * share:.1f}% of quantisable weight carries a "
+          f"parameter name; the keep-list reaches "
+          f"{report['kept_weight_share']:.2%} of it across "
+          f"{report['node_count']} nodes"
+          + (f"; patterns matching nothing: {report['unmatched_patterns']}"
+             if report["unmatched_patterns"] else ""), flush=True)
+    return out

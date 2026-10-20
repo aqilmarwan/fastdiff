@@ -264,15 +264,25 @@ HUNYUAN_15_720P = VideoSpec(
     # final AdaLN, the timestep embedder - is held back in both, because
     # releasing it as well would confound the experiment with FLUX.1's known
     # failure mode and the result would answer neither question.
+    # The quantisable modules, not the containers that hold them. The first
+    # version of this list said `x_embedder` and `context_embedder`, which are
+    # nn.Modules owning no weight - the layers are `x_embedder.proj`, a Conv3d,
+    # and `context_embedder.proj_in`. It passed three phases of checking because
+    # the spec gate compared the patterns against *every* module name instead of
+    # against the quantisable ones, so a container matched and protected
+    # nothing, while the `contains` patterns matched enough modulation that no
+    # count looked wrong. `time_proj` is gone for a related reason and has no
+    # fix: on this model it is the sinusoidal embedding and owns no weight at
+    # all, so there was never anything there to hold in high precision.
     keep_lists={
         "conservative": {
-            "exact": ("x_embedder", "context_embedder", "proj_out"),
+            "exact": ("x_embedder.proj", "context_embedder.proj_in", "proj_out"),
             "contains": ("norm1.linear", "norm1_context.linear",
-                         "norm_out.linear", "time_text_embed", "time_proj"),
+                         "norm_out.linear", "time_text_embed"),
         },
         "aggressive": {
-            "exact": ("x_embedder", "context_embedder", "proj_out"),
-            "contains": ("norm_out.linear", "time_text_embed", "time_proj"),
+            "exact": ("x_embedder.proj", "context_embedder.proj_in", "proj_out"),
+            "contains": ("norm_out.linear", "time_text_embed"),
         },
     },
 )
@@ -340,14 +350,39 @@ def check_spec_against_model(spec: VideoSpec, model,
     missing_required = [n for n in required if n not in declared]
     omitted = [n for n in accepted if n not in declared]
 
-    module_names = [n for n, _ in model.named_modules()]
+    # Against the *quantisable* modules, not against every module. This check
+    # used to compare patterns with `model.named_modules()`, which includes
+    # containers - and that is how `x_embedder` passed it for three phases while
+    # protecting nothing at all. The real module with a weight is
+    # `x_embedder.proj`, a Conv3d; `x_embedder` is the nn.Module holding it. A
+    # keep-list entry naming a container is not a keep-list entry: nothing
+    # iterates it, no initializer carries its name, and FP8 quantises the layer
+    # underneath while every count says the pattern matched.
+    import torch.nn as nn
+
+    quantisable_types = (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d)
+    all_names = [n for n, _ in model.named_modules()]
+    module_names = [n for n, m in model.named_modules()
+                    if isinstance(m, quantisable_types)]
     unmatched: dict = {}
     for label, keep in (spec.keep_lists or {}).items():
         miss_exact = [k for k in keep.get("exact", ()) if k not in module_names]
         miss_contains = [k for k in keep.get("contains", ())
                          if not any(k in n for n in module_names)]
         if miss_exact or miss_contains:
-            unmatched[label] = {"exact": miss_exact, "contains": miss_contains}
+            row: dict = {"exact": miss_exact, "contains": miss_contains}
+            # The distinction worth printing, because the two have different
+            # fixes: a pattern that names nothing is a typo, and a pattern that
+            # names a container needs the quantisable child's name instead.
+            row["named_a_container"] = sorted(
+                {k for k in miss_exact + miss_contains
+                 if any(k == n or k in n for n in all_names)})
+            row["candidates"] = {
+                k: sorted(n for n in module_names if k in n)[:6]
+                for k in miss_exact + miss_contains
+                if any(k in n for n in module_names) or
+                any(k in n for n in all_names)}
+            unmatched[label] = row
 
     report = {
         "spec": spec.name,
@@ -760,6 +795,124 @@ def joint_text_keep(spec: VideoSpec, text_len: int | None = None) -> int:
     return (text_len or spec.text_len) + (spec.text_2_len or 0)
 
 
+GEMM_OPS = ("MatMul", "Gemm", "Conv", "ConvTranspose", "ConvInteger",
+            "MatMulInteger", "QLinearMatMul", "QLinearConv", "Einsum")
+
+
+# Ops that change a tensor's layout or precision and nothing else. A weight
+# that reaches a GEMM through these is still that GEMM's weight.
+PASSTHROUGH_OPS = ("Transpose", "Reshape", "Cast", "Identity", "Squeeze",
+                   "Unsqueeze", "Flatten")
+
+
+def graph_weights(graph, max_hops: int = 4) -> dict:
+    """The initializers in a graph that are weights FP8 would shrink.
+
+    Both halves of the definition matter and the second is not optional. Two
+    dimensions or more rules out biases and norm scales, which ride along in
+    high precision either way. It does not rule out things shaped like a weight
+    that are not one: Wan carries its per-block modulation as a 3-D
+    `scale_shift_table` parameter feeding an Add, and a rope frequency table is
+    a 2-D buffer feeding nothing resembling a GEMM. Both are initializers.
+
+    So the test is what *consumes* it - but not only what consumes it directly.
+    torch stores a Linear's weight as [out, in] and a MatMul wants [in, out], so
+    an unoptimised graph puts a Transpose in between and the exporter's
+    optimiser is what folds it away. A detector that only looked at direct
+    consumers therefore found 27 weights in an optimised tiny graph and **4** in
+    the unoptimised one, and then reported that 100% of the weight kept its
+    name - which was true of the four it could see and meaningless as a share.
+    That is the same shape of mistake as a gate comparing a graph against
+    itself: a green result that proves nothing is worse than a red one.
+
+    So the walk follows PASSTHROUGH_OPS forward, up to `max_hops`, and a weight
+    is anything that reaches a GEMM that way.
+    """
+    producers: dict[str, object] = {}
+    consumers: dict[str, list] = {}
+    for node in graph.node:
+        for out in node.output:
+            producers[out] = node
+        for inp in node.input:
+            consumers.setdefault(inp, []).append(node)
+
+    def reaches_gemm(name: str) -> bool:
+        seen, frontier = {name}, [(name, 0)]
+        while frontier:
+            tensor, hops = frontier.pop()
+            for node in consumers.get(tensor, ()):
+                if node.op_type in GEMM_OPS:
+                    return True
+                if node.op_type in PASSTHROUGH_OPS and hops < max_hops:
+                    for out in node.output:
+                        if out not in seen:
+                            seen.add(out)
+                            frontier.append((out, hops + 1))
+        return False
+
+    weights: dict[str, int] = {}
+    for init in graph.initializer:
+        if len(init.dims) < 2 or not reaches_gemm(init.name):
+            continue
+        count = 1
+        for d in init.dims:
+            count *= d
+        weights[init.name] = count
+    return weights
+
+
+def weight_name_origins(onnx_path, prefix: str = "m.") -> dict:
+    """How much of a graph's weight still carries its parameter name.
+
+    A keep-list cannot protect a layer it cannot name, and whether it can is a
+    property of the *file* rather than of the architecture. Measured, because
+    the two models disagree sharply: Hunyuan's graph keeps 118 parameter-named
+    weight initializers holding 2.76B params against 662 renamed ones holding
+    5.52B, and Wan's keeps **four**, holding 185M against 14.10B renamed. The
+    dynamo exporter's optimiser renames every tensor it rewrites, and what it
+    chooses to rewrite is not something a config predicts.
+    """
+    import onnx
+
+    graph = onnx.load(str(onnx_path), load_external_data=False).graph
+    weights = graph_weights(graph)
+    buckets: dict[str, dict] = {}
+    for name, count in weights.items():
+        key = ("parameter name" if prefix and name.startswith(prefix)
+               else "exporter rewrite (val_*)" if name.startswith("val_")
+               else "other")
+        row = buckets.setdefault(key, {"initializers": 0, "params": 0,
+                                       "sample": []})
+        row["initializers"] += 1
+        row["params"] += count
+        if len(row["sample"]) < 3:
+            row["sample"].append(name)
+    total = sum(c for c in weights.values())
+    named = buckets.get("parameter name", {}).get("params", 0)
+    # Every protectable module, collapsed over block indices. The full list and
+    # not a sample, because this *is* the set a keep-list can reach: a pattern
+    # naming anything outside it protects nothing, whatever the model says.
+    from model_probe import collapse_indices
+
+    protectable: dict[str, int] = {}
+    for name, count in weights.items():
+        if not (prefix and name.startswith(prefix)):
+            continue
+        module = name[len(prefix):]
+        for suffix in (".weight", ".bias"):
+            if module.endswith(suffix):
+                module = module[: -len(suffix)]
+        key = collapse_indices(module)
+        protectable[key] = protectable.get(key, 0) + count
+    return {"onnx": str(onnx_path), "total_weight_params": total,
+            "weight_initializers": len(weights),
+            "named_weight_params": named,
+            "named_weight_share": (named / total) if total else 0.0,
+            "protectable_modules": dict(sorted(protectable.items(),
+                                               key=lambda kv: -kv[1])),
+            "by_origin": buckets}
+
+
 def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
                     min_expected: int = 1) -> dict:
     """Resolve a module-name keep-list against an ONNX graph, and price it.
@@ -809,32 +962,7 @@ def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
                 return name[: -len(suffix)]
         return name
 
-    # "Quantisable", on the graph, needs both halves of the definition and the
-    # second one is not optional. Two dimensions or more rules out biases and
-    # norm scales, which ride along in high precision either way. But it does not
-    # rule out things that are shaped like a weight and are not one: Wan carries
-    # its per-block modulation as a 3-D `scale_shift_table` parameter that feeds
-    # an Add, and a rope frequency table is a 2-D buffer that feeds nothing like
-    # a GEMM. Both are initializers. Neither is something FP8 shrinks.
-    #
-    # So the test is what *consumes* it. An initializer that a MatMul, Gemm or
-    # Conv reads is a weight; one that an Add or a Mul reads is a constant. That
-    # is also what makes this share comparable to the torch-side one, which
-    # counts Linear and Conv weights and nothing else - and the FP8 builds refuse
-    # to run when the two disagree, so a looser definition here would show up as
-    # a blocked build rather than as a wrong number.
-    gemm_ops = {"MatMul", "Gemm", "Conv", "ConvTranspose", "ConvInteger",
-                "MatMulInteger", "QLinearMatMul", "QLinearConv", "Einsum"}
-    consumed_by_gemm = {i for node in graph.node if node.op_type in gemm_ops
-                        for i in node.input}
-    weights: dict[str, int] = {}
-    for init in graph.initializer:
-        if len(init.dims) < 2 or init.name not in consumed_by_gemm:
-            continue
-        count = 1
-        for d in init.dims:
-            count *= d
-        weights[init.name] = count
+    weights = graph_weights(graph)
 
     kept_params = quantised_params = 0
     kept_modules: dict[str, int] = {}
@@ -885,6 +1013,16 @@ def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
         [p for p in exact if p not in modules]
         + [p for p in contains if not any(p in m for m in modules)])
 
+    # Where the weight actually lives, by whether its name survived the export.
+    # Not a diagnostic afterthought: the Wan graph's largest weights come back as
+    # `val_9711` rather than `m.blocks.0.ffn.net.0.proj.weight`, because the
+    # dynamo exporter's optimiser renames the tensors it rewrites, while
+    # Hunyuan's kept every parameter name. A keep-list anchored on parameter
+    # names is only as good as the share of weight whose names survived, so that
+    # share is reported rather than assumed - a keep-list cannot protect a layer
+    # it cannot name.
+    named_params = sum(c for n, c in weights.items()
+                       if prefix and n.startswith(prefix))
     kept_share = kept_params / total
     report = {
         "onnx": str(onnx_path),
@@ -901,12 +1039,20 @@ def graph_keep_list(onnx_path, keep: dict, prefix: str = "m.",
         "kept_modules": dict(sorted(kept_modules.items(),
                                     key=lambda kv: -kv[1])),
         "unmatched_patterns": unmatched,
+        "named_weight_params": named_params,
+        "named_weight_share": named_params / total,
     }
     log.info("%s: keep-list holds %.2f%% of %s weight params across %d nodes, "
              "plan-size ratio floor %.3f%s",
              Path(onnx_path).parent.name, 100 * kept_share, f"{total:,}",
              len(nodes), report["predicted_plan_ratio_floor"],
              f", UNMATCHED {unmatched}" if unmatched else "")
+    if named_params < total:
+        log.warning("%s: only %.1f%% of weight carries a parameter name "
+                    "(%s of %s params) - the rest was renamed by the exporter "
+                    "and a keep-list cannot reach it",
+                    Path(onnx_path).parent.name, 100 * named_params / total,
+                    f"{named_params:,}", f"{total:,}")
     if kept_share > 0.20:
         # Warn, never raise: Hunyuan's conservative build holds 33% on purpose,
         # because that 33% is per-block modulation. The number being deliberate
@@ -1005,7 +1151,8 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
                              dynamo: bool | None = None,
                              fold: bool = False,
                              static_text: bool | None = None,
-                             trim: bool = True) -> dict:
+                             trim: bool = True,
+                             optimize: bool | None = False) -> dict:
     """Trace one video transformer to ONNX at one envelope point.
 
     Order matters and is the brief's: dims.json is written **first**, so an
@@ -1098,6 +1245,32 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
         **dynamic,
         opset_version=opset,
         **({} if dynamo is None else {"dynamo": dynamo}),
+        # Off, deliberately, and this is a decision rather than a default.
+        #
+        # The dynamo exporter's own optimiser renames every tensor it rewrites,
+        # and the keep-list anchors on parameter names. Measured on the 720p
+        # graphs exported with it on:
+        #
+        #     Hunyuan   118 named weight initializers,  33.4% of weight
+        #     Wan         4 named weight initializers,   1.3% of weight
+        #
+        # and the names that survived were exactly the modulation and
+        # conditioning MLPs - the main data path came back as `val_9711`. For
+        # Hunyuan that happens to cover most of what the keep-list wants, and it
+        # still loses `proj_out`, which is the output layer and precisely the
+        # kind a keep-list exists to protect. For Wan it loses everything.
+        #
+        # With it off, a two-layer probe keeps **100%** of weight named, over the
+        # same 27 weight initializers - including proj_out, every attention
+        # projection and the FFN. Node names are no alternative: they come back
+        # as `node_linear_3` and `node_MatMul_187`, with no module path at all.
+        #
+        # What is given up is exporter-side graph tidying, which TensorRT redoes
+        # during the build anyway. What is bought is a keep-list that can name
+        # the layers it protects. The reference graphs are exported the same way
+        # on purpose, so the FP8 engine and the engine it is compared against
+        # differ in precision and in nothing else.
+        **({} if optimize is None else {"optimize": optimize}),
         # Folding materialises a second copy of every weight, which OOMed the
         # 2.6B SDXL export on a 44 GB card. TensorRT folds during the build.
         do_constant_folding=fold,
@@ -1109,7 +1282,104 @@ def export_video_transformer(transformer, onnx_dir: Path, spec: VideoSpec,
             "inputs": list(names), "precision": precision,
             "text_axis": "static" if static_text else "dynamic",
             "exporter": "dynamo" if using_dynamo else "legacy",
+            "optimize": optimize,
             "type_promotion_patched": promotion_patched}
+
+
+def build_video_plan(onnx_dir, plan_path, precision: str,
+                     profiles: dict | None = None) -> dict:
+    """Build one TensorRT plan from an exported video graph, and price it.
+
+    `profiles` defaults to the `profiles.json` the export wrote next to the
+    graph, which is deliberate: `build_engines`' own helper treats every dynamic
+    dimension as a CFG batch and clamps it to 1..2, and a video engine built
+    that way accepts a toy latent, fails `set_input_shape` for a real one, leaves
+    the output shape at -1, and dies allocating a negative tensor on the first
+    generation. That exact failure is recorded in
+    `flux_engines.vae_profiles`' docstring, and the file beside the graph exists
+    so it cannot happen twice.
+    """
+    import time
+
+    from build_engines import _build_engine
+
+    onnx_dir, plan_path = Path(onnx_dir), Path(plan_path)
+    if profiles is None:
+        profiles = json.loads((onnx_dir / "profiles.json").read_text())
+    shaped = {name: tuple(tuple(s) for s in corners)
+              for name, corners in profiles.items()}
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    _build_engine(onnx_dir / "transformer.onnx", plan_path, precision,
+                  profiles=shaped)
+    elapsed = time.time() - started
+    size = plan_path.stat().st_size
+    log.info("built %s: %.2f GB in %.0f s", plan_path.name, size / 1e9, elapsed)
+    return {"plan": str(plan_path), "precision": precision,
+            "bytes": size, "seconds": round(elapsed, 1),
+            "profiles": {k: [list(s) for s in v] for k, v in shaped.items()}}
+
+
+def plan_size_ratio(fp8_bytes: int, reference_bytes: int,
+                    quantised_share: float) -> dict:
+    """Section 8.5's gate: the measured ratio against the floor the share implies.
+
+    The floor is arithmetic - two bytes per parameter become one for the
+    quantised fraction - and a real plan always sits above it, because it also
+    carries scales, fused constants and whatever TensorRT decided to keep in
+    high precision. So the question is never whether the ratio equals the floor;
+    it is how far above it the plan landed.
+
+    The band comes from the two plans this repo has actually measured rather
+    than from a round number:
+
+    | | floor | measured | above floor |
+    |---|---|---|---|
+    | FLUX.1 | 0.666 | 0.82 | +0.15 |
+    | FLUX.2 | 0.503 | 0.51 | +0.01 |
+
+    **FP8 was slower on the first and 1.35x faster on the second**, so those two
+    distances are not arbitrary points on a scale - they are the only two
+    outcomes this repo has measured, one on each side of the question. +0.01 is
+    where FP8 paid; +0.15 is where it did not. A new plan can be placed against
+    them directly.
+
+    Beyond both, the method itself is in question rather than the model. A plan
+    more than 0.25 above its floor is outside everything observed, and that is
+    the number the brief already chose for Wan when it said a ratio above 0.75
+    against a floor of 0.508 would falsify the share-based method outright -
+    a statement about the method, which is why section 8.5 says to stop and
+    report rather than benchmark it.
+    """
+    from model_probe import predicted_plan_ratio
+
+    if reference_bytes <= 0:
+        raise ValueError(f"reference plan is {reference_bytes} bytes")
+    ratio = fp8_bytes / reference_bytes
+    floor = predicted_plan_ratio(quantised_share)
+    above = ratio - floor
+    if above > 0.25:
+        verdict = ("falsifies the share-based method: this plan is further "
+                   "above its floor than either measured FLUX plan, so the "
+                   "share does not predict the plan here and section 8.5 says "
+                   "to stop and report rather than benchmark")
+    elif ratio >= 1.0:
+        verdict = ("the FP8 plan is no smaller than the reference, so whatever "
+                   "TensorRT did it was not a quantised build")
+    elif above > 0.15:
+        verdict = ("as far above its floor as FLUX.1, which is the one case "
+                   "this repo measured where FP8 came out slower - so treat a "
+                   "speed-up as unproven until it is benchmarked")
+    else:
+        verdict = ("as close to its floor as FLUX.2, which is the case where "
+                   "FP8 paid 1.35x - so the share predicted the plan and the "
+                   "speed question is a benchmark rather than an argument")
+    return {"fp8_bytes": fp8_bytes, "reference_bytes": reference_bytes,
+            "plan_size_ratio": round(ratio, 4),
+            "predicted_floor": round(floor, 4),
+            "above_floor": round(above, 4),
+            "quantised_share": quantised_share,
+            "verdict": verdict}
 
 
 def onnx_calibration_arrays(samples: list, spec: VideoSpec,
