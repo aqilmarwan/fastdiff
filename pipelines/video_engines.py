@@ -2054,7 +2054,8 @@ def inspect_fp8_graph(path, expected_inputs=None, excluded=()) -> dict:
     return report
 
 
-def video_profiles(spec: VideoSpec, shape: dict) -> dict:
+def video_profiles(spec: VideoSpec, shape: dict,
+                   static_text: bool | None = None) -> dict:
     """(min, opt, max) per input for the TensorRT build.
 
     Explicit rather than inferred. build_engines' helper treats every dynamic dim
@@ -2064,7 +2065,23 @@ def video_profiles(spec: VideoSpec, shape: dict) -> dict:
     exact failure is recorded in flux_engines.vae_profiles' docstring.
     """
     latent = tuple(shape["latent"])
+    # The same rule the export uses, for the same reason: a profile that
+    # disagrees with how the graph was traced is rejected at build time.
+    #
+    #   Input tensor encoder_hidden_states has static dimensions that don't
+    #   match kMIN dimensions in profile index 0. Input dimensions are
+    #   [1,512,4096] but profile dimensions are [1,1,4096].
+    #
+    # Wan traces its text axis static - it has no mask to avoid, so there is
+    # nothing a dynamic axis would buy - and then this function offered it a
+    # 1..512 range anyway. TensorRT will not reconcile the two, and it says so
+    # before it selects a single tactic, which is why that failure looked like
+    # something far worse than it was.
+    if static_text is None:
+        static_text = not spec.neutralised_inputs
     lo, opt, hi = 1, spec.text_len, (spec.text_len_max or spec.text_len)
+    if static_text:
+        lo = hi = opt = spec.text_len
     profiles = {"hidden_states": (latent,) * 3,
                 "timestep": ((1,),) * 3}
     for name in spec.transformer_inputs:
@@ -2075,8 +2092,9 @@ def video_profiles(spec: VideoSpec, shape: dict) -> dict:
             second = spec.text_2_len or spec.text_len
             ceiling = (spec.text_2_len_max or spec.text_2_len
                        or spec.text_len_max or spec.text_len)
-            profiles[name] = tuple((1, n, width)
-                                   for n in (lo, second, ceiling))
+            corners = ((second, second, second) if static_text
+                       else (lo, second, ceiling))
+            profiles[name] = tuple((1, n, width) for n in corners)
         elif name == "image_embeds":
             # Pinned, and pinned at zeros by the graph: this input selects the
             # task, and a T2V engine has exactly one task.

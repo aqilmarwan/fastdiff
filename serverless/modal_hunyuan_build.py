@@ -2396,7 +2396,8 @@ def build_hunyuan_plan(precision: str = "fp16",
     import sys
 
     sys.path.insert(0, "/root/pipelines")
-    from video_engines import HUNYUAN_15_720P, build_video_plan, plan_size_ratio
+    from video_engines import (HUNYUAN_15_720P, build_video_plan, latent_shape,
+                               plan_size_ratio, video_profiles)
 
     spec = HUNYUAN_15_720P
     stem = f"{spec.name}-{width}x{height}-{frames}f"
@@ -2415,7 +2416,24 @@ def build_hunyuan_plan(precision: str = "fp16",
         result = {"plan": str(plan), "bytes": plan.stat().st_size,
                   "reused": True}
     else:
-        result = build_video_plan(onnx_dir, plan, precision)
+        # Computed from the spec, not read from the profiles.json beside the
+        # graph. That file is written at export time and a stale one is the
+        # exact failure this build already hit once: Wan traces its text axis
+        # static and an older profiles.json offered a 1..512 range, which
+        # TensorRT rejects outright -
+        #
+        #   Input tensor encoder_hidden_states has static dimensions that don't
+        #   match kMIN dimensions in profile index 0.
+        #
+        # One source of truth, and the file beside the plan is rewritten from
+        # it so the artifact records what it was actually built with.
+        shape = latent_shape(spec, height, width, frames)
+        profiles = video_profiles(spec, shape)
+        result = build_video_plan(onnx_dir, plan, precision, profiles=profiles)
+        (onnx_dir / "profiles.json").write_text(
+            json.dumps({k: [list(s) for s in v]
+                        for k, v in profiles.items()}, indent=2) + "\n")
+        onnx_cache.commit()
         engine_cache.commit()
     result["onnx_dir"] = str(onnx_dir)
     print(f"[plan] {plan.name}: {result['bytes'] / 1e9:.2f} GB", flush=True)

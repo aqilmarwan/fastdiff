@@ -272,12 +272,31 @@ def test_profiles_pin_the_latent_and_open_only_the_text():
         lo, opt, hi = prof["hidden_states"]
         assert lo == opt == hi == tuple(shape["latent"]), \
             f"FAIL: {spec.name} latent axis is not pinned: {prof['hidden_states']}"
+        # The text axis must agree with how the graph was *traced*, which is
+        # what the export decides from `neutralised_inputs`. Offering a dynamic
+        # range for a statically traced input is not a loose profile - TensorRT
+        # rejects the build outright, before it selects a single tactic:
+        #
+        #   Input tensor encoder_hidden_states has static dimensions that don't
+        #   match kMIN dimensions in profile index 0. Input dimensions are
+        #   [1,512,4096] but profile dimensions are [1,1,4096].
+        #
+        # which is exactly how Wan's first reference build died.
         lo, opt, hi = prof["encoder_hidden_states"]
-        assert lo[1] < opt[1] <= hi[1], \
-            f"FAIL: {spec.name} text axis must be min<opt<=max, got {lo[1]},{opt[1]},{hi[1]}"
+        static_text = not spec.neutralised_inputs
+        if static_text:
+            assert lo == opt == hi, \
+                f"FAIL: {spec.name} traces its text axis static, so the " \
+                f"profile must pin it, got {lo[1]},{opt[1]},{hi[1]}"
+            assert opt[1] == spec.text_len, \
+                f"FAIL: {spec.name} pinned at {opt[1]}, traced at {spec.text_len}"
+        else:
+            assert lo[1] < opt[1] <= hi[1], \
+                f"FAIL: {spec.name} text axis must be min<opt<=max, got " \
+                f"{lo[1]},{opt[1]},{hi[1]}"
         assert lo[2] == opt[2] == hi[2] == spec.text_dim
         print(f"[vid]   OK {spec.name}: latent pinned at {opt[0]}x..., text "
-              f"{prof['encoder_hidden_states'][0][1]}..{hi[1]}")
+              f"{'pinned at ' + str(opt[1]) if static_text else str(lo[1]) + '..' + str(hi[1])}")
 
 
 def test_dynamic_text_axis_is_built_for_both_exporters():
