@@ -72,9 +72,14 @@ export_image = (
         "onnx-graphsurgeon>=0.5",
         "safetensors>=0.4",
         "huggingface_hub>=0.26",
-        # Not [torch]: modelopt 0.47 dropped that extra, so asking for it only
-        # prints a warning and resolves to the same wheel. torch is pinned above.
-        "nvidia-modelopt>=0.46",
+        # [onnx], not [torch]: modelopt 0.47 dropped the torch extra, so asking
+        # for it only prints a warning, while the onnx extra is real and pulls
+        # onnxruntime - which modelopt.onnx.quantization needs and which is the
+        # only remaining route to an FP8 video engine. The torch-side route is
+        # measured and blocked: the legacy exporter carries Q/DQ correctly but
+        # needs ~1,674 GB at the locked envelope against Modal's 344 GB ceiling,
+        # and the dynamo exporter cannot trace a quantised model at all.
+        "nvidia-modelopt[onnx]>=0.46",
         "pulp",
         "ftfy",
         extra_index_url="https://download.pytorch.org/whl/cu128",
@@ -1176,4 +1181,234 @@ def probe_legacy_export_cost(repo: str = WAN_CANDIDATES[0],
             weights_gb + (last["peak_rss_gb"] - weights_gb)
             * envelope / last["tokens"], 1)
     print(f"\n[cost] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+@app.function(image=export_image, timeout=5400, memory=64_000, cpu=8.0)
+def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
+                      width: int = 128) -> dict:
+    """Does the dynamo exporter still mangle ModelOpt's Q/DQ? Retest on torch 2.9.
+
+    This is the test the brief asks for by name - "the FP8 path needs to be able
+    to pin the legacy exporter **until that is retested**" - and the cost probe
+    just turned it from housekeeping into the critical path.
+
+    The legacy exporter cannot reach the locked envelope. Measured, on the
+    largest container Modal offers:
+
+        3,600 tokens  ->  153.2 GB peak,  193 s
+        7,200 tokens  ->  216.1 GB peak,  284 s
+       14,400 tokens  ->  342.1 GB peak,  728 s   <- Modal's ceiling is 344 GB
+
+    which is 19% of the envelope's 75,600 tokens, and projects to **1,674 GB**.
+    Time is fine and roughly linear; memory is 5x over. So if FP8 must use the
+    legacy exporter, FP8 video engines at 720p/5s cannot be built this way at
+    all - and whether it must is exactly this question.
+
+    Deliberately tiny: two layers at 128x128, which is seconds rather than
+    hours. The question is whether Q/DQ *survives the exporter*, and that is a
+    property of the exporter rather than of the model's size - so paying for
+    size here would buy nothing.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import onnx
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+    import modelopt.torch.quantization as mtq
+
+    from flux_engines import patch_norms_for_export, prepare_fp8_export
+    from video_engines import WAN22_A14B, latent_shape, video_dummies
+
+    spec = WAN22_A14B
+    # A real WanTransformer3DModel, just shallow and narrow: the same classes and
+    # the same ModelOpt interaction, at a size that fits in seconds.
+    model = diffusers.WanTransformer3DModel(
+        patch_size=(1, 2, 2), num_attention_heads=4, attention_head_dim=32,
+        in_channels=spec.latent_channels, out_channels=spec.latent_channels,
+        text_dim=spec.text_dim, freq_dim=128, ffn_dim=256, num_layers=layers,
+        qk_norm="rms_norm_across_heads", cross_attn_norm=True,
+    ).to(torch.bfloat16).eval()
+    narrow = type(spec)(**{**spec.__dict__, "name": "wan-tiny",
+                           "text_len": 16, "text_len_max": 16})
+    shape = latent_shape(narrow, height, width, frames)
+    dummies = video_dummies(narrow, shape, device="cpu", dtype=torch.bfloat16)
+    args = tuple(dummies[n] for n in narrow.transformer_inputs)
+    print(f"[qdq] tiny WanTransformer3DModel, {layers} layers, "
+          f"{shape['tokens']} tokens, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M params",
+          flush=True)
+
+    def forward_loop(m):
+        with torch.no_grad():
+            for _ in range(2):
+                m(**dummies, return_dict=False)
+
+    mtq.quantize(model, mtq.FP8_DEFAULT_CFG, forward_loop)
+    rescaled = prepare_fp8_export(model)
+    # Must happen before either export: F.rms_norm has no ONNX lowering, and
+    # without this the legacy arm dies with "Exporting the operator
+    # 'aten::rms_norm' to ONNX opset version 20 is not supported" - which is not
+    # the question being asked, and the first version of this test reported a
+    # verdict on Q/DQ that it had never actually reached.
+    norms = patch_norms_for_export(model)
+    print(f"[qdq] quantised, rescaled {rescaled} quantizers, decomposed "
+          f"{norms} RMSNorms", flush=True)
+
+    class _Wrap(torch.nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, *a):
+            out = self.m(**dict(zip(narrow.transformer_inputs, a)),
+                         return_dict=False)
+            return out[0] if isinstance(out, (tuple, list)) else out
+
+    results: dict = {"rescaled": rescaled, "norms_patched": norms,
+                     "tokens": shape["tokens"],
+                     "torch": torch.__version__, "onnx": onnx.__version__,
+                     "modelopt": getattr(
+                         __import__("modelopt"), "__version__", "unknown")}
+    for label, dynamo in (("legacy", False), ("dynamo", True)):
+        path = pathlib.Path("/tmp") / f"qdq-{label}.onnx"
+        try:
+            torch.onnx.export(_Wrap(model), args, str(path),
+                              input_names=list(narrow.transformer_inputs),
+                              output_names=["noise_pred"], opset_version=20,
+                              dynamo=dynamo, do_constant_folding=False)
+            graph = onnx.load(str(path), load_external_data=False).graph
+            ops: dict = {}
+            for node in graph.node:
+                ops[node.op_type] = ops.get(node.op_type, 0) + 1
+            results[label] = {
+                "exported": True,
+                "quantize_linear": ops.get("QuantizeLinear", 0),
+                "dequantize_linear": ops.get("DequantizeLinear", 0),
+                "nodes": len(graph.node),
+                "bytes": path.stat().st_size,
+            }
+        except Exception as exc:                        # noqa: BLE001 - reported
+            # The full chain, not the first 400 characters: torch's ONNX
+            # errors put the actual cause at the *end*, after several
+            # paragraphs of advice, so a truncated message reliably hides it.
+            cause = exc
+            while getattr(cause, "__cause__", None) is not None:
+                cause = cause.__cause__
+            results[label] = {
+                "exported": False,
+                "error": f"{type(exc).__name__}: {exc}"[:200],
+                "root_cause": f"{type(cause).__name__}: {cause}"[:600]}
+        row = results[label]
+        print(f"[qdq] {label:6s}: " + (
+            f"{row['quantize_linear']} QuantizeLinear, "
+            f"{row['dequantize_linear']} DequantizeLinear, "
+            f"{row['nodes']} nodes" if row["exported"]
+            else f"FAILED {row['root_cause']}"), flush=True)
+
+    legacy, dyn = results.get("legacy", {}), results.get("dynamo", {})
+    results["dynamo_preserves_qdq"] = bool(
+        dyn.get("exported") and dyn.get("quantize_linear", 0) > 0
+        and dyn.get("quantize_linear", 0) >= legacy.get("quantize_linear", 0))
+    print(f"\n[qdq] {json.dumps(results, indent=2)}", flush=True)
+    # Stated carefully, because the first run of this test answered a question
+    # it had not reached. "dynamo loses Q/DQ" and "dynamo cannot trace this
+    # model" are different findings with different fixes, and only the first one
+    # pins FP8 to the legacy exporter.
+    if results["dynamo_preserves_qdq"]:
+        verdict = ("dynamo preserves ModelOpt's Q/DQ on this stack, so the FP8 "
+                   "path is not tied to the legacy exporter and the envelope is "
+                   "reachable")
+    elif dyn.get("exported") and dyn.get("quantize_linear", 0) == 0:
+        verdict = ("dynamo exported but carried NO Q/DQ - the 2024 finding still "
+                   "holds, FP8 stays pinned to the legacy exporter, and the cost "
+                   "probe says that cannot reach the envelope")
+    elif not dyn.get("exported"):
+        verdict = (f"dynamo did not export at all, which is not the same finding: "
+                   f"{dyn.get('root_cause')}")
+    else:
+        verdict = f"inconclusive: legacy={legacy}, dynamo={dyn}"
+    results["verdict"] = verdict
+    print(f"\n[qdq] {verdict}", flush=True)
+    return results
+
+
+@app.function(image=export_image, timeout=1800, memory=32_000)
+def check_onnx_ptq_route() -> dict:
+    """Is there an ONNX-side FP8 route, now that the torch-side one is blocked?
+
+    Both halves of the torch-side route are measured and both fail at the locked
+    envelope:
+
+      * the **legacy** exporter carries ModelOpt's Q/DQ correctly (50
+        QuantizeLinear on a tiny model) but retains activations, and the cost
+        probe puts the envelope at ~1,674 GB against Modal's 344 GB ceiling
+      * the **dynamo** exporter is cheap but cannot trace a ModelOpt-quantised
+        model at all: `GuardOnDataDependentSymNode: Eq(u0, 1)`
+
+    So the question becomes whether FP8 can be applied to the **graph** instead
+    of to the torch model. That would change the memory profile completely,
+    because quantising an ONNX file is proportional to its weights and not to
+    its activations - and Hunyuan's bf16 ONNX already exists, at 16.59 GB.
+
+    This only reports what the installed stack offers. Choosing the route is a
+    decision for the brief's owner, not for this function.
+    """
+    import importlib
+    import inspect
+    import json
+
+    out: dict = {}
+    for name in ("modelopt.onnx.quantization", "modelopt.onnx",
+                 "onnxruntime.quantization"):
+        try:
+            module = importlib.import_module(name)
+        except Exception as exc:                        # noqa: BLE001 - reported
+            out[name] = {"available": False,
+                         "error": f"{type(exc).__name__}: {exc}"[:200]}
+            continue
+        entry = {"available": True,
+                 "version": getattr(module, "__version__", "n/a"),
+                 "callables": sorted(
+                     n for n, o in vars(module).items()
+                     if callable(o) and not n.startswith("_"))[:25]}
+        fn = getattr(module, "quantize", None)
+        if fn is not None:
+            try:
+                entry["quantize_signature"] = str(inspect.signature(fn))[:600]
+            except (TypeError, ValueError):
+                pass
+        out[name] = entry
+
+    # Does the ONNX path support FP8, or only INT8? `quantize_mode` is a free
+    # string defaulting to "int8", so the answer is in the body rather than the
+    # signature - and this is the question the whole route turns on.
+    try:
+        from modelopt.onnx.quantization import quantize as onnx_quantize
+
+        sig = inspect.signature(onnx_quantize)
+        out["quantize_mode_param"] = str(
+            sig.parameters.get("quantize_mode", "absent"))
+        body = inspect.getsource(onnx_quantize)
+        out["mentions_fp8"] = "fp8" in body.lower()
+        out["mode_handling"] = [
+            line.strip() for line in body.splitlines()
+            if "quantize_mode" in line and "=" not in line.split("quantize_mode")[0]
+        ][:12]
+        doc = (onnx_quantize.__doc__ or "")
+        out["doc_quantize_mode"] = next(
+            (doc[i:i + 400] for i in [doc.lower().find("quantize_mode")]
+             if i >= 0), "not documented")
+        # And whichever module implements the mode dispatch.
+        import modelopt.onnx.quantization as q
+
+        out["quantization_submodules"] = sorted(
+            n for n in dir(q) if not n.startswith("_"))[:30]
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["mentions_fp8"] = f"{type(exc).__name__}: {exc}"[:200]
+
+    print(f"\n[ptq] {json.dumps(out, indent=2)}", flush=True)
     return out

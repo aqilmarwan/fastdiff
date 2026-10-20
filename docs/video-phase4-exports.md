@@ -435,8 +435,99 @@ The export cost 16.59 GB and no GPU, which settles the brief's claim about the
 dynamo exporter: it traces over FakeTensors, so a bf16 export costs its weights
 and nothing else.
 
+## The route in section 8 does not reach the envelope, and here is the measurement
+
+Wan's bf16 export then ran for over an hour on CPU with no output at all. The
+cause is structural rather than a bug, and it invalidates part of the brief.
+
+Section 8's FP8 recipe is the FLUX.2 one: calibrate with ModelOpt on GPU, pin
+`dynamo=False`, trace on CPU. The reason for pinning the legacy exporter is
+recorded in `build_engines.py` from 2024 - "the dynamo exporter mangles Q/DQ" -
+with the note that it "needs to be retested". Both halves of that recipe are now
+measured, and both fail at the locked envelope.
+
+### The legacy exporter: correct, and 5x over the memory ceiling
+
+It retains every activation, because it runs a real forward. Measured on the
+largest container Modal offers, exporting Wan's 14.29B transformer at three
+sequence lengths:
+
+| frames | tokens | seconds | peak RSS | onnx |
+|---|---|---|---|---|
+| 1 | 3,600 | 193 | 153.2 GB | 31.6 GB |
+| 5 | 7,200 | 284 | 216.1 GB | 34.6 GB |
+| 13 | 14,400 | 728 | **342.1 GB** | 40.5 GB |
+
+At 14,400 tokens - **19% of the envelope's 75,600** - peak RSS is 342.1 GB
+against **Modal's hard ceiling of 344,064 MiB**. Time is not the problem: the
+scaling factor is 0.94, so it is roughly linear in tokens and the full envelope
+projects to about 64 minutes. Memory is, and it projects to **1,674 GB** - five
+times the largest container that exists here.
+
+Three functions in this repo were also asking for *more* than that ceiling,
+including two FLUX.2 ones that predate this work and would fail at launch today.
+`MAX_MEMORY_MIB` is now a named constant, because the limit is a property of the
+platform and belongs somewhere other than inline in a decorator.
+
+### The dynamo exporter: cheap, and cannot trace a quantised model at all
+
+The retest the brief asks for, on torch 2.9.1 / ModelOpt 0.47.0, against a
+two-layer Wan quantised with `FP8_DEFAULT_CFG`:
+
+| exporter | result |
+|---|---|
+| legacy | **50 QuantizeLinear, 50 DequantizeLinear**, 2,102 nodes |
+| dynamo | `GuardOnDataDependentSymNode: Could not guard on data-dependent expression Eq(u0, 1)` |
+
+So the 2024 finding has changed shape. The legacy exporter carries ModelOpt's
+Q/DQ **correctly** - that half is fine. What fails is dynamo, and it fails
+*tracing* rather than mangling: it never gets as far as emitting Q/DQ. The
+unquantised model traces past that same step, so the data-dependent expression
+comes from ModelOpt's own quantizers.
+
+Different mechanism, same consequence: **FP8 is pinned to the legacy exporter,
+and the legacy exporter cannot reach the envelope.**
+
+> A correction. The first run of this retest reported "dynamo still does not
+> carry ModelOpt's Q/DQ", and it had not tested that. Both arms had died
+> earlier - the legacy one on `aten::rms_norm`, because the test called
+> `torch.onnx.export` directly and skipped `patch_norms_for_export`. The test
+> now patches the norms and prints the **root cause** rather than the first 200
+> characters, since torch's ONNX errors put the actual cause after several
+> paragraphs of advice. "dynamo loses Q/DQ" and "dynamo cannot trace this" are
+> different findings with different fixes, and only the first would have been
+> about Q/DQ at all.
+
+### The route that does work: quantise the graph, not the model
+
+ModelOpt has an ONNX-side PTQ path, and it is in the installed stack once the
+`[onnx]` extra is asked for rather than the `[torch]` one that modelopt 0.47
+dropped:
+
+    modelopt.onnx.quantization.quantize(
+        onnx_path, quantize_mode='int8' | 'int4' | 'fp8',
+        calibration_data=<numpy array or dict of arrays>, ...)
+
+**`'fp8'` is one of the documented modes.** That changes the memory profile
+completely, because quantising an ONNX file costs its *weights* rather than its
+activations - and the bf16 ONNX already exists, verified, at 16.59 GB. It also
+takes calibration as numpy arrays, which is exactly the shape of what
+`capture_hunyuan_calibration` and `capture_wan_calibration` already record.
+
+Two things to check before committing to it, neither of them guessed:
+
+- The mode dispatch has a head-size condition on the FP8 path (`if head_size >
+  256 or head_size <= 8`). Both models are 128, so both should be inside it -
+  but "should be" is how this phase got five failed exports, so it gets read.
+- The keep-list has to be expressed as ONNX **node** names rather than torch
+  module names. That is a translation, and `quantised_param_share` cannot score
+  it the way it scores a module-name list, so the parameter-share guard needs an
+  equivalent on the graph side or Phase 4's acceptance gate loses its signal.
+
 ### Still to build
 
-Wan's two bf16 plans, then the three FP8 builds. GPU spend in Phase 4 so far is
-a handful of short H200 runs for the equivalence work and the dtype isolation,
-well inside the estimate; every spec check and both bf16 exports run on CPU.
+Wan's two bf16 plans - which now go through dynamo, since nothing about the bf16
+path needs the legacy exporter - and then the three FP8 builds through the ONNX
+route. GPU spend in Phase 4 so far is a handful of short H200 runs for the
+equivalence work and the dtype isolation, well inside the estimate; every spec
+check, both cost probes and the bf16 export itself run on CPU.

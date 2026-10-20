@@ -68,9 +68,14 @@ export_image = (
         "onnx-graphsurgeon>=0.5",
         "safetensors>=0.4",
         "huggingface_hub>=0.26",
-        # Not [torch]: modelopt 0.47 dropped that extra, so asking for it only
-        # prints a warning and resolves to the same wheel. torch is pinned above.
-        "nvidia-modelopt>=0.46",
+        # [onnx], not [torch]: modelopt 0.47 dropped the torch extra, so asking
+        # for it only prints a warning, while the onnx extra is real and pulls
+        # onnxruntime - which modelopt.onnx.quantization needs and which is the
+        # only remaining route to an FP8 video engine. The torch-side route is
+        # measured and blocked: the legacy exporter carries Q/DQ correctly but
+        # needs ~1,674 GB at the locked envelope against Modal's 344 GB ceiling,
+        # and the dynamo exporter cannot trace a quantised model at all.
+        "nvidia-modelopt[onnx]>=0.46",
         "pulp",
         "ftfy",
         extra_index_url="https://download.pytorch.org/whl/cu128",
