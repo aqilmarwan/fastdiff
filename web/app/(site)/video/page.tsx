@@ -91,6 +91,9 @@ function Clip({ item, sizes, className = "" }: { item: MediaItem; sizes: string;
 
 const kicker = "mb-4 text-xs font-medium uppercase tracking-[0.14em] text-faint";
 
+/** A preset's name mid-sentence: "Use push in", but "Use FPV fly-through" -- an acronym keeps its capitals. */
+const inSentence = (name: string) => name.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase());
+
 export default function VideoPage() {
   // The page goes up with the rollout, never before it: no clip sold that a creator cannot make.
   if (videoRollout() === "off") notFound();
@@ -159,7 +162,7 @@ export default function VideoPage() {
                   <p className="mt-1 text-sm text-muted">{preset.line}</p>
                   <p className="mt-3 flex-1 text-xs leading-relaxed text-faint">&ldquo;{preset.template}&rdquo;</p>
                   <LinkButton href={`/studio?${new URLSearchParams({ tab: "video", preset: preset.id })}`} variant="secondary" size="sm" className="mt-4 self-start">
-                    Use {preset.name.toLowerCase()}
+                    Use {inSentence(preset.name)}
                   </LinkButton>
                 </div>
               </li>
