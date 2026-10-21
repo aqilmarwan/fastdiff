@@ -2385,7 +2385,9 @@ def build_hunyuan_plan(precision: str = "fp16",
                        keep_list: str = "conservative",
                        height: int = 720, width: int = 1280,
                        frames: int = 121, reference: str = "fp16",
-                       force: bool = False) -> dict:
+                       force: bool = False,
+                       workspace_gib: int = 64,
+                       pin_text: bool = False) -> dict:
     """Build one TensorRT plan, and price it against its reference. Section 8.5.
 
     `precision` selects which exported graph to build: `bf16` or `fp16` for a
@@ -2443,8 +2445,27 @@ def build_hunyuan_plan(precision: str = "fp16",
         # One source of truth, and the file beside the plan is rewritten from
         # it so the artifact records what it was actually built with.
         shape = latent_shape(spec, height, width, frames)
-        profiles = video_profiles(spec, shape)
-        result = build_video_plan(onnx_dir, plan, precision, profiles=profiles)
+        # `pin_text` pins the text axes to a single length instead of offering
+        # a range. Under test because both FP8 builds fail on the same node
+        # while the fp16 reference builds:
+        #
+        #   Failed to find fallback kernel. tactics.size() 24
+        #   ForeignNode[val_175 + ONNXTRT_ShapeShuffle_96...node_view_616 ...]
+        #
+        # identically for a keep-list holding 118 modules and one holding 10,
+        # which rules out the number of precision boundaries. What Hunyuan has
+        # and Wan does not is a *dynamic* text axis - Wan's umT5 is a static
+        # 512 and its FP8 plans build - so the question is whether Q/DQ inside
+        # a shape-shuffling subgraph with a dynamic dimension is the thing
+        # Myelin has no kernel for.
+        profiles = video_profiles(spec, shape, static_text=pin_text or None)
+        # Exposed, because 64 GiB is a measured default and not a law.
+        # TensorRT drops any tactic whose scratch exceeds it and then reports
+        # "Could not find any implementation", naming neither workspace nor the
+        # kernel it wanted - so when a build fails that way, this is the first
+        # thing to move.
+        result = build_video_plan(onnx_dir, plan, precision, profiles=profiles,
+                                  workspace_gib=workspace_gib)
         (onnx_dir / "profiles.json").write_text(
             json.dumps({k: [list(s) for s in v]
                         for k, v in profiles.items()}, indent=2) + "\n")

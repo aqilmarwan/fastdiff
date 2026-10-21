@@ -2187,27 +2187,52 @@ def plan_size_ratio(fp8_bytes: int, reference_bytes: int,
     ratio = fp8_bytes / reference_bytes
     floor = predicted_plan_ratio(quantised_share)
     above = ratio - floor
+    # Two separate questions, and conflating them was a real defect. How far
+    # above the floor a plan lands says whether the *share predicted the plan*.
+    # How low the floor is says whether *FP8 has anything to win*. Hunyuan's
+    # conservative build landed 0.0009 above a floor of 0.667 - the tightest
+    # prediction of the four - and 0.667 is FLUX.1's floor, where FP8 came out
+    # slower. Reporting that as "as close to its floor as FLUX.2, where FP8
+    # paid 1.35x" was true of the prediction and badly misleading about the
+    # engine.
     if above > 0.25:
-        verdict = ("falsifies the share-based method: this plan is further "
-                   "above its floor than either measured FLUX plan, so the "
-                   "share does not predict the plan here and section 8.5 says "
-                   "to stop and report rather than benchmark")
+        predicted = ("falsifies the share-based method: further above its floor "
+                     "than either measured FLUX plan, so the share does not "
+                     "predict the plan here and section 8.5 says to stop and "
+                     "report rather than benchmark")
     elif ratio >= 1.0:
-        verdict = ("the FP8 plan is no smaller than the reference, so whatever "
-                   "TensorRT did it was not a quantised build")
+        predicted = ("the FP8 plan is no smaller than the reference, so "
+                     "whatever TensorRT did it was not a quantised build")
     elif above > 0.15:
-        verdict = ("as far above its floor as FLUX.1, which is the one case "
-                   "this repo measured where FP8 came out slower - so treat a "
-                   "speed-up as unproven until it is benchmarked")
+        predicted = ("as far above its floor as FLUX.1 (+0.15), so the share "
+                     "over-predicted the compression")
     else:
-        verdict = ("as close to its floor as FLUX.2, which is the case where "
-                   "FP8 paid 1.35x - so the share predicted the plan and the "
-                   "speed question is a benchmark rather than an argument")
+        predicted = (f"the share predicted the plan, {above:+.4f} from the "
+                     f"arithmetic floor")
+
+    # And what the floor itself permits, which is set by the keep-list and not
+    # by the build. FLUX.1 at a floor of 0.666 was slower; FLUX.2 at 0.503 was
+    # 1.35x faster. The floor is the ceiling on what FP8 can return.
+    if floor > 0.60:
+        worth = (f"but a floor of {floor:.3f} leaves FP8 at most "
+                 f"{100 * (1 - floor):.0f}% of the weight to remove - FLUX.1's "
+                 f"floor was 0.666 and FP8 came out *slower* there, so this "
+                 f"keep-list is the expensive one")
+    elif floor > 0.55:
+        worth = (f"and a floor of {floor:.3f} is between the two measured "
+                 f"cases, so the speed result is genuinely open")
+    else:
+        worth = (f"and a floor of {floor:.3f} is FLUX.2 territory, where FP8 "
+                 f"paid 1.35x - the speed question is a benchmark rather than "
+                 f"an argument")
+    verdict = f"{predicted}; {worth}"
     return {"fp8_bytes": fp8_bytes, "reference_bytes": reference_bytes,
             "plan_size_ratio": round(ratio, 4),
             "predicted_floor": round(floor, 4),
             "above_floor": round(above, 4),
             "quantised_share": quantised_share,
+            "share_predicted_the_plan": above <= 0.15 and ratio < 1.0,
+            "floor_leaves_room": floor <= 0.55,
             "verdict": verdict}
 
 

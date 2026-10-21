@@ -2240,7 +2240,8 @@ def build_wan_plan(precision: str = "fp16",
                    keep_list: str = "conservative",
                    height: int = 720, width: int = 1280,
                    frames: int = 81, reference: str = "fp16",
-                   force: bool = False) -> dict:
+                   force: bool = False,
+                   workspace_gib: int = 64) -> dict:
     """Build one TensorRT plan, and price it against its reference. Section 8.5.
 
     One expert per call, as everywhere else on this model.
@@ -2303,7 +2304,13 @@ def build_wan_plan(precision: str = "fp16",
         # it so the artifact records what it was actually built with.
         shape = latent_shape(spec, height, width, frames)
         profiles = video_profiles(spec, shape)
-        result = build_video_plan(onnx_dir, plan, precision, profiles=profiles)
+        # Exposed, because 64 GiB is a measured default and not a law.
+        # TensorRT drops any tactic whose scratch exceeds it and then reports
+        # "Could not find any implementation", naming neither workspace nor the
+        # kernel it wanted - so when a build fails that way, this is the first
+        # thing to move.
+        result = build_video_plan(onnx_dir, plan, precision, profiles=profiles,
+                                  workspace_gib=workspace_gib)
         (onnx_dir / "profiles.json").write_text(
             json.dumps({k: [list(s) for s in v]
                         for k, v in profiles.items()}, indent=2) + "\n")

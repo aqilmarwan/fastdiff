@@ -1146,7 +1146,82 @@ anything about FP8: these models may not be buildable as single TensorRT
 engines at 720p and five seconds, which reopens the envelope rather than the
 method.
 
-## The answer: FP8 pays on Wan, and the share predicted the plan
+## The answer: four engines, four predictions, all within 0.34% of their floors
+
+| engine | kept share | floor | **measured ratio** | above floor | plan |
+|---|---|---|---|---|---|
+| Wan 2.2 high-noise | 1.63% | 0.5081 | **0.5102** | +0.0021 | 14.60 GB |
+| Wan 2.2 low-noise | 1.63% | 0.5081 | **0.5102** | +0.0021 | 14.60 GB |
+| Hunyuan aggressive | 0.59% | 0.5030 | **0.5064** | +0.0034 | 8.41 GB |
+| Hunyuan conservative | **33.4%** | **0.6670** | **0.6680** | **+0.0009** | 11.09 GB |
+
+Every floor was computed in Phase 0 from a meta-device model, before a byte was
+exported, from weight counts alone. Every plan landed within **0.34%** of it,
+across **two architectures** and a **56-fold range of kept weight**. Wan's two
+experts agree to four decimal places, which is the internal check that the
+pipeline is deterministic - they are architecturally identical.
+
+So `docs/fp8-when-it-pays.md` is a decision tool, not a retrospective
+observation. Whether FP8 is worth attempting on a new architecture can be
+answered by counting weights on a meta device, before any export exists.
+
+### Two questions, and conflating them was a defect
+
+Hunyuan's conservative build gave the **tightest prediction of the four**,
++0.0009, and it is the one engine where FP8 is least likely to pay. Those facts
+are not in tension, and the verdict function was reporting them as one:
+
+* **How far above the floor** a plan lands says whether the share predicted the
+  plan.
+* **How low the floor is** says whether FP8 has anything left to win, and that
+  is set by the keep-list rather than by the build.
+
+A floor of 0.667 leaves FP8 at most 33% of the weight to remove. FLUX.1's floor
+was 0.666 and FP8 came out *slower* there. The first version of this verdict
+said Hunyuan conservative was "as close to its floor as FLUX.2, where FP8 paid
+1.35x" - true of the prediction, badly misleading about the engine. The report
+now carries `share_predicted_the_plan` and `floor_leaves_room` separately.
+
+### What that means for the two models
+
+**Wan: FP8 pays, at either expert.** 1.63% kept, floor 0.508, measured 0.5102 -
+FLUX.2 territory, where FP8 returned 1.35x. The remaining question is a
+benchmark.
+
+**Hunyuan: only if its modulation can be quantised.** Its per-block modulation
+is 33% of the weight, so protecting it puts the floor at 0.667 and leaves FP8
+a third of the model to work on - the FLUX.1 position, which was slower. The
+aggressive build at 0.5064 is the only viable FP8 Hunyuan, and it is viable
+*only if* the temporal quality harness accepts quantised modulation. That is
+now a quality question with a measured engine behind it rather than a
+speculation.
+
+That is a sharper answer to the brief's "does FP8 pay on video, and where" than
+a single number: **it pays on Wan either way, and on Hunyuan only by giving up
+the protection FLUX.1 taught us to keep.**
+
+### Q/DQ and a dynamic text axis cannot be built together
+
+Both Hunyuan FP8 plans first failed, identically, on the same node:
+
+    Failed to find fallback kernel. tactics.size() 24
+    ForeignNode[val_175 + ONNXTRT_ShapeShuffle_96...node_view_616 + ...]
+
+Identical for a keep-list holding 118 modules and one holding 10, which rules
+out the number of fp16/FP8 boundaries. Hunyuan's fp16 reference builds. Wan's
+FP8 plans build. The one structural difference is the **dynamic text axis** -
+Wan's umT5 is a static 512 - and the failing node is a shape-shuffle subgraph
+full of views, which is exactly where a dynamic dimension lives. Pinning the
+text profile builds immediately, at 64 GiB and at 100 GiB alike, so it is not
+workspace.
+
+**This has a cost and is not a free fix.** Hunyuan's dynamic text axis exists so
+that padding is unnecessary and no attention mask is needed, which is what
+bought Phase 3's 2.00x. An FP8 Hunyuan engine must either pad the text back,
+surrendering part of that, or build one plan per text length. Nobody should
+promise an FP8 Hunyuan engine without knowing the dynamic axis is unavailable.
+
+## How it was measured: FP8 pays on Wan, and the share predicted the plan
 
 | | |
 |---|---|
