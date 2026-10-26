@@ -3121,6 +3121,7 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
                              seed: int = 20261019, runs: int = 1,
                              run_offset: int = 0,
                              gif: bool = True, fp32_vae: bool = True,
+                             tile_vae: bool = True,
                              guidance: float | None = None,
                              guidance_2: float | None = None) -> dict:
     """Render a clip with the two Wan experts replaced by their TensorRT plans.
@@ -3260,9 +3261,20 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
     print(f"[wtrt] loaded in {load_seconds:.0f}s, "
           f"{peak_vram_gb():.1f} GB peak so far", flush=True)
 
+    # Matched to the reference render, not chosen for this one. The floor and
+    # the candidate have to differ in the transformer and in nothing else, so
+    # every VAE setting here is whatever the reference used - Phase 3's existing
+    # 720p floor was rendered with tiling on, and `fp32_vae` follows diffusers'
+    # guidance for Wan. A tiled decode and an untiled one are different
+    # functions; either is fine, but they must be the same on both sides.
+    if tile_vae and hasattr(pipe.vae, "enable_tiling"):
+        pipe.vae.enable_tiling()
+    out_vae = {"fp32_vae": fp32_vae, "vae_tiling": tile_vae}
+
     boundary = pipe.config.get("boundary_ratio")
     print(f"[wtrt] boundary_ratio {boundary}: the high-noise plan runs while "
-          f"t >= {boundary} * num_train_timesteps", flush=True)
+          f"t >= {boundary} * num_train_timesteps; vae fp32 {fp32_vae}, "
+          f"tiling {tile_vae}", flush=True)
 
     out: dict = {
         "repo": repo, "prompt": prompt, "prompt_index": prompt_index,
@@ -3272,7 +3284,7 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
         "plan_high_bytes": loaded["high"][0].stat().st_size,
         "plan_low_bytes": loaded["low"][0].stat().st_size,
         "precision": loaded["high"][1].get("precision"),
-        "fp32_vae": fp32_vae, "load_seconds": round(load_seconds, 1),
+        "load_seconds": round(load_seconds, 1), **out_vae,
     }
 
     call_kwargs = {}
