@@ -3101,15 +3101,24 @@ def _decode_wan_latents(pipe, latents):
     import torch
 
     vae = pipe.vae
-    latents = latents.to(vae.device, dtype=vae.dtype)
-    z_dim = vae.config.z_dim
-    mean = (torch.tensor(vae.config.latents_mean)
-            .view(1, z_dim, 1, 1, 1).to(latents.device, latents.dtype))
-    std = (1.0 / torch.tensor(vae.config.latents_std)
-           .view(1, z_dim, 1, 1, 1).to(latents.device, latents.dtype))
-    latents = latents / std + mean
-    video = vae.decode(latents, return_dict=False)[0]
-    return pipe.video_processor.postprocess_video(video, output_type="np")
+    # `no_grad` is not a precaution, it is the difference between 3.9 GiB and
+    # 137 GiB. The pipeline's decode inherits it from `@torch.no_grad()` on
+    # `__call__`; lifting the decode out of the pipeline lost it, so the VAE
+    # retained an autograd graph over 21 latent frames and every tile. That
+    # cost five failed runs and five wrong explanations - dtype and tiling both
+    # looked irrelevant precisely because graph retention dominated them, and
+    # the isolated probe only disagreed with the render because the probe
+    # happened to use no_grad.
+    with torch.no_grad():
+        latents = latents.to(vae.device, dtype=vae.dtype)
+        z_dim = vae.config.z_dim
+        mean = (torch.tensor(vae.config.latents_mean)
+                .view(1, z_dim, 1, 1, 1).to(latents.device, latents.dtype))
+        std = (1.0 / torch.tensor(vae.config.latents_std)
+               .view(1, z_dim, 1, 1, 1).to(latents.device, latents.dtype))
+        latents = latents / std + mean
+        video = vae.decode(latents, return_dict=False)[0]
+        return pipe.video_processor.postprocess_video(video, output_type="np")
 
 @app.function(image=engine_render_image, secrets=[HF_SECRET], gpu="H200",
               volumes={"/cache/hf": hf_cache, "/clips": clips,
@@ -3402,3 +3411,102 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
 
     print("[wtrt] " + json.dumps(out, indent=2), flush=True)
     return out
+
+
+@app.function(image=render_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache}, memory=MAX_MEMORY_MIB,
+              timeout=3600)
+def probe_wan_vae_decode_memory(repo: str = WAN_CANDIDATES[0],
+                                frame_counts: str = "49,81",
+                                dtypes: str = "float16,float32",
+                                tilings: str = "off,on") -> dict:
+    """What Wan's VAE decode actually costs, isolated from everything else.
+
+    Five runs of the gate render failed in this decode, and five explanations
+    were proposed and refuted: the plans were too big, the engines leaked,
+    tiling was missing, fp32 was the cause, the dtype was the cause. All five
+    were guesses made around a measurement instead of one.
+
+    This is the measurement. No engines, no transformer, no denoising - a
+    random latent of exactly the shape the plan emits, decoded in a fresh
+    container, with peak memory reported per (frames, dtype, tiling). Phase 2
+    decoded 81 frames inside a 77.9 GB total peak, so roughly 20 GB was
+    available to it; the gate render sees 137 GB with 138 free. One of those
+    two is not what it appears, and this says which.
+
+    49 as well as 81 because Phase 3's floor is at 49 and worked, so the frame
+    count is the one axis known to separate a success from a failure.
+    """
+    import gc
+    import json
+
+    import torch
+
+    from diffusers import AutoencoderKLWan
+
+    spec_down_t, spec_down_s = 4, 8
+    z_dim = None
+    rows: dict = {}
+
+    for dtype_name in [d.strip() for d in dtypes.split(",") if d.strip()]:
+        dtype = getattr(torch, dtype_name)
+        vae = AutoencoderKLWan.from_pretrained(repo, subfolder="vae",
+                                               torch_dtype=dtype).to("cuda")
+        vae.eval()
+        z_dim = vae.config.z_dim
+        for tiling in [t.strip() for t in tilings.split(",") if t.strip()]:
+            if tiling == "on":
+                vae.enable_tiling()
+            else:
+                if hasattr(vae, "disable_tiling"):
+                    vae.disable_tiling()
+                else:
+                    vae.use_tiling = False
+            for frames_s in [f.strip() for f in frame_counts.split(",")
+                             if f.strip()]:
+                frames = int(frames_s)
+                latent_f = (frames - 1) // spec_down_t + 1
+                latent = torch.randn(1, z_dim, latent_f, 720 // spec_down_s,
+                                     1280 // spec_down_s,
+                                     device="cuda", dtype=dtype)
+                key = f"{frames}f-{dtype_name}-tiling_{tiling}"
+                gc.collect()
+                torch.cuda.empty_cache()
+                torch.cuda.reset_peak_memory_stats()
+                before = torch.cuda.memory_allocated() / (1 << 30)
+                try:
+                    with torch.no_grad():
+                        out = vae.decode(latent, return_dict=False)[0]
+                    peak = torch.cuda.max_memory_allocated() / (1 << 30)
+                    rows[key] = {
+                        "ok": True,
+                        "latent": list(latent.shape),
+                        "out": list(out.shape),
+                        "resident_before_gib": round(before, 2),
+                        "peak_gib": round(peak, 1),
+                        "decode_gib": round(peak - before, 1),
+                        "tiled_path": bool(getattr(vae, "use_tiling", False)),
+                    }
+                    del out
+                except torch.OutOfMemoryError as exc:
+                    rows[key] = {
+                        "ok": False,
+                        "latent": list(latent.shape),
+                        "peak_gib": round(
+                            torch.cuda.max_memory_allocated() / (1 << 30), 1),
+                        "error": str(exc).split("\n")[0][:200],
+                    }
+                del latent
+                gc.collect()
+                torch.cuda.empty_cache()
+                row = rows[key]
+                mark = "OK " if row["ok"] else "OOM"
+                print(f"[vmem] {mark} {key}: peak {row['peak_gib']} GiB"
+                      + (f", decode {row['decode_gib']} GiB"
+                         if row["ok"] else f" ({row['error']})"), flush=True)
+        del vae
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    print("[vmem] " + json.dumps(rows, indent=2), flush=True)
+    return {"repo": repo, "z_dim": z_dim, "rows": rows}

@@ -1826,46 +1826,67 @@ FP8 kernels are different kernels and may well ask for a different workspace.
 `render_wan_through_plans` prints the shared scratch it allocated, so the FP8
 gate render measures it as a side effect.
 
-### Measured: the engine side is fine, and the fp32 VAE decode is the whole problem
+### The gate render's memory, and a lesson about where to look
 
-It took five runs and four wrong explanations to get this ledger, so it is
-written out in full. Every number is measured on one H200 (139.79 GiB) at the
-81-frame envelope:
+Six runs and five wrong explanations, so the whole thing is written out. Every
+number measured on one H200 (139.79 GiB) at the 81-frame envelope.
+
+**The engine side, which is healthy:**
 
 | step | measured |
 |---|---|
 | denoise, both plans resident, shared scratch | **82.0 GB peak**, 58 GB spare |
 | `close()` both engines | **releases 116.6 GiB**, 125.7 free |
 | text encoder moved off the card | **+12.5 GiB**, 138.2 free |
-| fp32 tiled decode of 81 frames | **consumes 138.1 GiB, OOM** |
 
-**The engine side is healthy.** Two plans plus one shared activation buffer peak
-at 82 GB, and closing them returns essentially all of it. The release is
-measured rather than assumed, and `free_engines` reports it, which is what
-finally ended the guessing.
+**The VAE decode, isolated in a fresh container with a synthetic latent of the
+shape the plan emits** (`probe_wan_vae_decode_memory`):
 
-**The fp32 VAE decode is the sole remaining consumer, and it is anomalous.**
-Tiling is available, is applied, and the traceback lands inside `tiled_decode`,
-so tiling is *not* the missing piece - an earlier version of this section
-claimed it was, on a run where tiling was already on, and that claim was wrong.
-The threshold logic confirms it should engage: `_decode` takes the tiled path
-when `width > tile_sample_min_width // spatial_compression_ratio`, and a 90x160
-latent clears it.
+| frames | dtype | tiling off | tiling on |
+|---|---|---|---|
+| 49 | fp16 | 9.9 GiB | 1.2 GiB |
+| 49 | fp32 | 18.5 GiB | 2.4 GiB |
+| 81 | fp16 | 10.1 GiB | 1.9 GiB |
+| 81 | fp32 | **18.9 GiB** | **3.9 GiB** |
 
-What makes it anomalous is the comparison with Phase 2, which rendered the same
-81 frames at a **77.9 GB** peak. Subtracting 57.2 GB of weights and ~12.5 GB of
-text encoder leaves roughly **8 GB** for that decode. Doubling the dtype should
-cost ~16 GB; fp32 is measured at 138, about **9x** what the dtype change
-explains. So fp32 is not merely heavier here, something about it is pathological,
-and Phase 2's figure is only consistent with a decode in the model's own dtype.
+All eight fit easily. The decode costs at most 18.9 GiB, tiling saves about 5x,
+and the frame count barely matters - 49 to 81 adds 0.2 GiB untiled. This also
+retires the apparent conflict with Phase 2: its ~20 GB of headroom is exactly
+an untiled fp32 decode, so Phase 2 was never anomalous.
 
-**Four explanations tried and discarded along the way**, recorded because the
-pattern is the point: that the plans were too large (they are not, 82 GB peak);
-that the engines were leaking (they are not, 116.6 GiB comes back); that tiling
-was missing (it was already on); and that the decode was inherently too big (it
-is ~8 GB in bf16). Each was proposed before the measurement that refuted it,
-twice while that measurement was already running. The rule this should have
-followed: **when a cheap measurement is in flight, wait for it.**
+**The cause was a missing `torch.no_grad()`.** `WanPipeline.__call__` carries
+`@torch.no_grad()`, so the pipeline's own decode inherits it. Lifting the decode
+out of the pipeline - which the engines' residency forces - silently dropped it,
+and the VAE then retained an autograd graph across 21 latent frames and every
+tile: **3.9 GiB became 137 GiB**.
+
+That also explains the two measurements that made no sense at the time. fp32
+versus fp16 and tiled versus untiled both looked irrelevant, all landing near
+137 GB, because graph retention dominated both axes. Two real effects were
+invisible underneath a bug.
+
+**Five explanations, each refuted by the next measurement:**
+
+1. the plans are too large - no, 82 GB peak with 58 GB spare
+2. the engines leak - no, `close()` returns 116.6 GiB
+3. tiling is missing - it was already on, and the traceback is inside
+   `tiled_decode`
+4. fp32 is pathological - no, fp32 tiled is 3.9 GiB
+5. the dtype is the variable - no, fp16 failed identically
+
+Two of those were asserted in a commit message or this document *before* the
+measurement that refuted them, and twice while that measurement was already
+running. The isolating probe settled it in one run and should have been built
+after the second failure, not the sixth. The tell was available throughout:
+every explanation was local and plausible, and none of them distinguished this
+render from a known-good baseline. **When nothing separates your case from one
+that works, stop theorising and build the comparison.**
+
+A smaller one from the same stretch: the monitor watching that probe sat silent
+for its full 30 minutes on a run that had already succeeded, because the filter
+stripped only `m`-terminated ANSI codes and Modal's `\x1b[2K` survived to
+prefix every line, so `^\[vmem\]` never matched. Silence from a monitor is not
+evidence of silence from the job.
 
 ### Still owed regardless
 
