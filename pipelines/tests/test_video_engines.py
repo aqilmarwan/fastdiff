@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
+    demote_fp32_in_graph,
     insert_fp8_qdq,
     recover_weight_names,
     canonicalise_for_tensorrt,
@@ -1276,6 +1277,74 @@ def test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list():
           f"at amax/448, keep-list held {report['kept_by_keeplist']}")
 
 
+def test_demote_fp32_retypes_declarations_and_leaves_stash_type_alone():
+    """The experiment the benchmark pointed at, and its deliberate exclusions.
+
+    An FP8 build must be strongly typed, so it gets exactly the precisions the
+    graph declares - and these graphs declare fp32 wherever the model writes
+    `.float()`. The FP8 plan came out 46% fp32 against the fp16 plan's 4.6%,
+    measured 1.008x on Wan and 0.939x on Hunyuan.
+
+    What this retypes and what it must not:
+
+      * Cast-to-FLOAT becomes Cast-to-FLOAT16.
+      * Inline FLOAT initializers are converted; external ones are reported,
+        not converted, because the weights live in a multi-gigabyte sidecar and
+        are already fp16 - a FLOAT one there is a finding.
+      * `stash_type` is left alone. It selects an accumulation precision, fp16
+        accumulation in a normaliser is what silently degrades output, and it
+        is not an fp32 *tensor* in the plan regardless.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    inits = [numpy_helper.from_array(
+                 np.ones((2, 2), dtype=np.float32), "m.w"),
+             numpy_helper.from_array(
+                 np.array([1, 2], dtype=np.int64), "shape")]
+    nodes = [
+        helper.make_node("Cast", ["x"], ["xf"], name="/up",
+                         to=TensorProto.FLOAT),
+        helper.make_node("LayerNormalization", ["xf"], ["n"], name="/ln",
+                         stash_type=1, axis=-1),
+        helper.make_node("Cast", ["n"], ["back"], name="/down",
+                         to=TensorProto.FLOAT16),
+        helper.make_node("Reshape", ["back", "shape"], ["out"], name="/r"),
+    ]
+    graph = helper.make_graph(
+        nodes, "g",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT16, [2, 2])],
+        [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 4])],
+        initializer=inits)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "d.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+        report = demote_fp32_in_graph(path)
+        after = onnx.load(str(path), load_external_data=False).graph
+
+    assert report["casts_retyped"] == 1, report
+    assert report["inline_initializers_demoted"] == 1, report
+    assert report["declarations_retyped"] == 1, report
+    assert report["external_fp32_count"] == 0, report
+
+    casts = {n.name: next(a.i for a in n.attribute if a.name == "to")
+             for n in after.node if n.op_type == "Cast"}
+    assert casts["/up"] == TensorProto.FLOAT16, casts
+    assert casts["/down"] == TensorProto.FLOAT16, casts
+    types = {i.name: i.data_type for i in after.initializer}
+    assert types["m.w"] == TensorProto.FLOAT16, types
+    # The int64 shape tensor is untouched - demoting it would be nonsense.
+    assert types["shape"] == TensorProto.INT64, types
+    assert after.output[0].type.tensor_type.elem_type == TensorProto.FLOAT16
+    # And the accumulation type survives.
+    stash = next(a.i for n in after.node if n.op_type == "LayerNormalization"
+                 for a in n.attribute if a.name == "stash_type")
+    assert stash == 1, f"stash_type was changed to {stash}"
+    print("[ok] fp32 declarations demoted; int64 and stash_type untouched")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -1307,4 +1376,5 @@ if __name__ == "__main__":
     test_canonicalise_keeps_every_parameter_name()
     test_recover_weight_names_matches_by_content_and_reports_ambiguity()
     test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list()
+    test_demote_fp32_retypes_declarations_and_leaves_stash_type_alone()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")

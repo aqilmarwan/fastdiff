@@ -3103,7 +3103,8 @@ def capture_hunyuan_amax(variant: str = PRIMARY,
 def write_hunyuan_fp8(keep_list: str = "conservative",
                       variant: str = PRIMARY,
                       height: int = 720, width: int = 1280, frames: int = 121,
-                      precision: str = "fp16", force: bool = False) -> dict:
+                      precision: str = "fp16", force: bool = False,
+                      demote_fp32: bool = True) -> dict:
     """Write one Hunyuan FP8 graph from PyTorch-captured scales. CPU.
 
     Section 8.4's experiment lives here. Hunyuan is the only checkpoint in this
@@ -3135,7 +3136,8 @@ def write_hunyuan_fp8(keep_list: str = "conservative",
     sys.path.insert(0, "/root/pipelines")
     from model_probe import (materialise_from_config, param_rows,
                              quantised_param_share, read_config)
-    from video_engines import (HUNYUAN_15_720P, graph_keep_list,
+    from video_engines import (HUNYUAN_15_720P, demote_fp32_in_graph,
+                               graph_keep_list,
                                insert_fp8_qdq, inspect_fp8_graph,
                                latent_shape, video_profiles)
 
@@ -3228,6 +3230,23 @@ def write_hunyuan_fp8(keep_list: str = "conservative",
     # means the insertion silently skipped most of the model.
     expected = max(1, graph_report["weight_initializers"]
                    - graph_report["node_count"])
+    # Before the Q/DQ. An FP8 build is strongly typed, so it gets exactly the
+    # precisions the graph declares, and these graphs declare fp32 wherever the
+    # model writes .float(). Measured on the first FP8 plans: the fp16 plan is
+    # 92% Half and 4.6% Float, the FP8 plan 39% Half and 46% Float - 1.008x on
+    # Wan, 0.939x on Hunyuan. The weakly-typed fp16 reference already demotes
+    # those regions, so declaring fp16 here brings the FP8 build to parity with
+    # the engine it is measured against rather than below it.
+    demoted = (demote_fp32_in_graph(out / "transformer.onnx")
+               if demote_fp32 else {"casts_retyped": 0})
+    if demote_fp32:
+        print(f"[fp8] demoted fp32 -> fp16: "
+              f"{demoted['casts_retyped']} Cast nodes, "
+              f"{demoted['inline_initializers_demoted']} inline initializers, "
+              f"{demoted['declarations_retyped']} declarations"
+              + (f"; {demoted['external_fp32_count']} external fp32 left alone"
+                 if demoted.get("external_fp32_count") else ""), flush=True)
+
     written = insert_fp8_qdq(out / "transformer.onnx", amax, keep,
                              min_expected=expected)
     print(f"[fp8] expected at least {expected} quantised GEMMs "
@@ -3247,6 +3266,7 @@ def write_hunyuan_fp8(keep_list: str = "conservative",
         "reference_precision": precision, "shape": shape,
         "bytes_on_disk": size,
         "inserted": {k: v for k, v in written.items() if k != "onnx"},
+        "fp32_demotion": {k: v for k, v in demoted.items() if k != "onnx"},
         "graph_keep_list": {k: v for k, v in graph_report.items()
                             if k != "nodes_to_exclude"},
         "meta_model_kept_share": torch_kept_share,

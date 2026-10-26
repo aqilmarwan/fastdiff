@@ -2343,6 +2343,104 @@ def onnx_calibration_arrays(samples: list, spec: VideoSpec,
     return arrays, meta
 
 
+def demote_fp32_in_graph(onnx_path, out_path=None) -> dict:
+    """Retype the graph's fp32 declarations to fp16, so a strongly-typed build
+    has fp16 to honour.
+
+    The measured reason this exists. TensorRT has no weakly-typed FP8 path, so
+    an FP8 build is `strongly_typed`, and a strongly-typed network gets exactly
+    the precisions the graph declares. These graphs declare fp32 wherever the
+    *model* writes `.float()` - Wan's `FP32LayerNorm`, its `scale_shift_table`,
+    everything in diffusers' `_keep_in_fp32_modules` - so the FP8 plan came out
+    **46% fp32** against the fp16 plan's 4.6%, and no amount of FP8 on the
+    projections pays for that:
+
+        fp16 plan   5,059 Half (92%)    254 Float (4.6%)      0 FP8
+        fp8  plan   2,394 Half (39%)  2,829 Float (46%)     723 FP8
+
+    measured 1.008x on Wan and 0.939x on Hunyuan.
+
+    **This does not make the FP8 engine less precise than its own baseline.**
+    The weakly-typed fp16 build already demotes those regions - that is what
+    92% Half means - and that engine is the reference every speedup is measured
+    against. Declaring fp16 explicitly brings the FP8 build to parity with the
+    comparison rather than below it. What it does give up is diffusers' own
+    judgement that those modules want fp32, which is a quality question for the
+    temporal harness and is the same question the fp16 reference already owes.
+
+    Three things are retyped, and nothing else:
+
+      * `Cast` nodes targeting FLOAT become FLOAT16.
+      * *Inline* FLOAT initializers become FLOAT16. External ones are skipped
+        and reported: the weights live in a 28.7 GB sidecar and are already
+        fp16, so a FLOAT one there would be a finding rather than a conversion.
+      * FLOAT declarations on graph inputs, outputs and value_info.
+
+    `stash_type` on LayerNormalization is deliberately left alone. It selects an
+    *accumulation* precision rather than a tensor dtype, fp16 accumulation in a
+    normaliser is exactly the kind of thing that silently degrades, and it does
+    not show up as an fp32 tensor in the plan anyway.
+    """
+    import numpy as np
+    import onnx
+    from onnx import numpy_helper
+
+    FLOAT = onnx.TensorProto.FLOAT
+    FLOAT16 = onnx.TensorProto.FLOAT16
+
+    onnx_path = Path(onnx_path)
+    model = onnx.load(str(onnx_path), load_external_data=False)
+    graph = model.graph
+
+    casts = 0
+    for node in graph.node:
+        if node.op_type != "Cast":
+            continue
+        for attr in node.attribute:
+            if attr.name == "to" and attr.i == FLOAT:
+                attr.i = FLOAT16
+                casts += 1
+
+    inline, external = 0, []
+    for init in graph.initializer:
+        if init.data_type != FLOAT:
+            continue
+        if init.data_location == onnx.TensorProto.EXTERNAL:
+            external.append(init.name)
+            continue
+        values = numpy_helper.to_array(init).astype(np.float16)
+        demoted = numpy_helper.from_array(values, init.name)
+        init.CopyFrom(demoted)
+        inline += 1
+
+    declared = 0
+    for collection in (graph.input, graph.output, graph.value_info):
+        for value in collection:
+            tensor_type = value.type.tensor_type
+            if tensor_type.elem_type == FLOAT:
+                tensor_type.elem_type = FLOAT16
+                declared += 1
+
+    out_path = Path(out_path) if out_path else onnx_path
+    onnx.save(model, str(out_path))
+    report = {
+        "onnx": str(out_path),
+        "casts_retyped": casts,
+        "inline_initializers_demoted": inline,
+        "declarations_retyped": declared,
+        "external_fp32_initializers": external[:10],
+        "external_fp32_count": len(external),
+    }
+    log.info("demoted fp32 to fp16: %d Cast nodes, %d inline initializers, "
+             "%d declarations%s", casts, inline, declared,
+             f", {len(external)} external left alone" if external else "")
+    if external:
+        log.warning("%d external initializers are fp32 and were not converted "
+                    "- the weights should already be fp16, so this is a "
+                    "finding: %s", len(external), external[:4])
+    return report
+
+
 def insert_fp8_qdq(onnx_path, amax: dict, keep: dict, out_path=None,
                    prefix: str = "m.", min_expected: int = 1) -> dict:
     """Put FP8 Q/DQ around every quantisable GEMM the keep-list does not hold.

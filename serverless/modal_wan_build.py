@@ -2610,7 +2610,8 @@ def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
               memory=MAX_MEMORY_MIB, cpu=8.0, timeout=7200)
 def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
                   height: int = 720, width: int = 1280, frames: int = 81,
-                  precision: str = "fp16", force: bool = False) -> dict:
+                  precision: str = "fp16", force: bool = False,
+                  demote_fp32: bool = True) -> dict:
     """Write the FP8 graph from PyTorch-captured scales. CPU, no ModelOpt.
 
     The second half of the route that replaces the blocked one. The reference
@@ -2635,7 +2636,8 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
     sys.path.insert(0, "/root/pipelines")
     from model_probe import (materialise_from_config, param_rows,
                              quantised_param_share, read_config)
-    from video_engines import (WAN22_A14B, graph_keep_list, insert_fp8_qdq,
+    from video_engines import (WAN22_A14B, demote_fp32_in_graph,
+                               graph_keep_list, insert_fp8_qdq,
                                inspect_fp8_graph, latent_shape, video_profiles)
 
     spec = WAN22_A14B
@@ -2730,6 +2732,27 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
     # means the insertion silently skipped most of the model.
     expected = max(1, graph_report["weight_initializers"]
                    - graph_report["node_count"])
+    # Before the Q/DQ, not after. An FP8 build is strongly typed, so it gets
+    # exactly the precisions the graph declares - and these graphs declare fp32
+    # wherever the model writes .float(). Measured on the first FP8 plans:
+    #
+    #     fp16 plan   5,059 Half (92%)    254 Float (4.6%)      0 FP8
+    #     fp8  plan   2,394 Half (39%)  2,829 Float (46%)     723 FP8
+    #
+    # 1.008x on Wan and 0.939x on Hunyuan. The weakly-typed fp16 reference
+    # already demotes those regions - that is what 92% Half means - so
+    # declaring fp16 here brings the FP8 build to parity with the engine it is
+    # measured against rather than below it.
+    demoted = (demote_fp32_in_graph(out / "transformer.onnx")
+               if demote_fp32 else {"casts_retyped": 0})
+    if demote_fp32:
+        print(f"[fp8] demoted fp32 -> fp16: "
+              f"{demoted['casts_retyped']} Cast nodes, "
+              f"{demoted['inline_initializers_demoted']} inline initializers, "
+              f"{demoted['declarations_retyped']} declarations"
+              + (f"; {demoted['external_fp32_count']} external fp32 left alone"
+                 if demoted.get("external_fp32_count") else ""), flush=True)
+
     written = insert_fp8_qdq(out / "transformer.onnx", amax, keep,
                              min_expected=expected)
     print(f"[fp8] expected at least {expected} quantised GEMMs "
@@ -2749,6 +2772,7 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
         "reference_precision": precision, "shape": shape,
         "bytes_on_disk": size,
         "inserted": {k: v for k, v in written.items() if k != "onnx"},
+        "fp32_demotion": {k: v for k, v in demoted.items() if k != "onnx"},
         "graph_keep_list": {k: v for k, v in graph_report.items()
                             if k != "nodes_to_exclude"},
         "meta_model_kept_share": torch_kept_share,
