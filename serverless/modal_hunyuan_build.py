@@ -3292,3 +3292,119 @@ def write_hunyuan_fp8(keep_list: str = "conservative",
           f"{checked['quantize_linear']} QuantizeLinear, zero-points "
           f"{checked['zero_point_dtypes']}", flush=True)
     return result
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_transformer_call_site(which: str = "both") -> dict:
+    """Which keyword arguments each pipeline actually hands its transformer.
+
+    CPU only, no weights, no checkpoint - this reads the installed diffusers
+    source. It exists because `EngineTransformer` refuses any argument it does
+    not recognise, and that refusal is only correct if the recognised set is the
+    real one. The alternative was a hand-written list of what the pipelines
+    "probably" pass, which is the exact species of guess that has cost this
+    project an expensive failure in every phase so far: a wrong entry here means
+    either a spurious refusal at render time, or worse, an argument silently
+    accepted into `_IGNORED_KWARGS` that the reference forward honours and the
+    engine cannot see.
+
+    Returns the keyword names per pipeline so the shim's sets can be checked
+    against them by a test rather than by reading this output once.
+    """
+    import ast
+    import importlib
+    import inspect
+
+    wanted = {
+        "hunyuan": ("diffusers", "HunyuanVideo15Pipeline"),
+        "wan": ("diffusers", "WanPipeline"),
+    }
+    if which != "both":
+        wanted = {k: v for k, v in wanted.items() if k == which}
+
+    report: dict = {}
+    for label, (module_name, class_name) in wanted.items():
+        try:
+            module = importlib.import_module(module_name)
+            cls = getattr(module, class_name)
+        except (ImportError, AttributeError) as exc:
+            report[label] = {"error": f"{class_name} unavailable: {exc}"}
+            print(f"[call] {label}: {class_name} unavailable: {exc}", flush=True)
+            continue
+
+        source = inspect.getsource(cls.__call__)
+        tree = ast.parse(inspect.cleandoc(source))
+
+        # Every call whose callee mentions the transformer, by attribute name.
+        # Matching on the name rather than on a resolved object because this is
+        # static analysis of someone else's source, and the denoising loop may
+        # bind it to a local (`transformer = self.transformer`) first.
+        calls: list[dict] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            target = node.func
+            name = ""
+            if isinstance(target, ast.Attribute):
+                name = target.attr
+            elif isinstance(target, ast.Name):
+                name = target.id
+            if "transformer" not in name:
+                continue
+            # `**conditions` is an ast.keyword with arg=None. Excluding it
+            # would report an incomplete keyword list as if it were complete,
+            # which is worse than reporting nothing: the shim's refusal set
+            # would be built from a subset and reject real arguments at render
+            # time. Flagged explicitly so a caller knows static analysis could
+            # not finish the job here.
+            starred = [k for k in node.keywords if k.arg is None]
+            calls.append({
+                "callee": name,
+                "keywords": sorted(k.arg for k in node.keywords if k.arg),
+                "star_kwargs": [ast.unparse(k.value) for k in starred],
+                "positional": len(node.args),
+                "positional_src": [ast.unparse(a) for a in node.args],
+                "line": node.lineno,
+            })
+
+        keywords = sorted({k for c in calls for k in c["keywords"]})
+        unpacked = sorted({u for c in calls for u in c["star_kwargs"]})
+        # Where the name heuristic finds nothing, or finds a call that unpacks a
+        # dict, the keyword list is not an answer. Hand back the source so it can
+        # be read rather than inferred - the whole point of this function is to
+        # stop inferring.
+        needs_source = not calls or bool(unpacked)
+        report[label] = {
+            "pipeline": class_name,
+            "calls": calls,
+            "keywords": keywords,
+            "unpacked_dicts": unpacked,
+            "complete": not needs_source,
+            "any_positional": any(c["positional"] for c in calls),
+        }
+        if needs_source:
+            report[label]["source"] = source
+        print(f"[call] {label} ({class_name}): {len(calls)} transformer call(s)",
+              flush=True)
+        for c in calls:
+            print(f"[call]   line {c['line']}: {c['callee']}("
+                  f"{c['positional']} positional, "
+                  f"{', '.join(c['keywords'])})", flush=True)
+        for c in calls:
+            if c["positional_src"]:
+                print(f"[call]   NOTE line {c['line']} passes "
+                      f"{c['positional_src']} positionally; EngineTransformer "
+                      f"refuses positional calls on purpose, so the gate must "
+                      f"rebind them to keywords", flush=True)
+        if unpacked:
+            print(f"[call]   INCOMPLETE: keywords arrive via {unpacked}; "
+                  f"the keyword list above is a subset. Source returned.",
+                  flush=True)
+        if not calls:
+            print("[call]   INCOMPLETE: no call matched the name heuristic - "
+                  "the transformer is bound to a local this scan does not "
+                  "recognise. Source returned.", flush=True)
+
+    import json
+    print("[call] " + json.dumps(report, indent=2), flush=True)
+    return report

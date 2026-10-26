@@ -1629,6 +1629,87 @@ on the full graph. `disable_mha_qdq` skips one; the other is unconditional.
    the time goes. It is new infrastructure and outside what Phase 4 was
    green-lit for.
 
+### Rendering through a plan: the shim, and what reading the call site changed
+
+`benchmark_video_plans` feeds an engine random tensors, which answers "how fast"
+and deliberately not "is it the same clip". Closing the second question needs
+the engine standing where the diffusers transformer stands, inside the real
+pipeline, so the VAE, the scheduler and the text encoders are the ones the
+reference used and precision is the only variable.
+
+`EngineTransformer` is that stand-in. It refuses far more than it coerces,
+because every input it could mishandle produces a video rather than an
+exception: a dropped mask makes the engine attend to padding, a wrong envelope
+broadcasts, a positional call feeds the right name the wrong tensor.
+
+**The interface was read, not assumed.** The first draft carried a hand-written
+list of "what the pipelines probably pass", which is the species of guess that
+has cost this project an expensive failure in every phase. CPU-only, no weights:
+`inspect_transformer_call_site` parses the installed diffusers source and
+reports the actual call. Two things it found that the guess had wrong:
+
+| | guessed | measured |
+|---|---|---|
+| Hunyuan's conditioning | passed by keyword | arrives via `**cond_kwargs`, built from `guider_inputs` |
+| `cache_context` | not modelled | **required** - both loops wrap the call in it |
+| Wan's call site | `self.transformer(...)` | `current_model(...)`, rebound per step |
+
+The exact calls, from diffusers' source:
+
+    # WanPipeline, per step, after selecting the expert by timestep
+    current_model = self.transformer if t >= boundary_timestep else self.transformer_2
+    with current_model.cache_context("cond", step_index=i, sigma=..., num_inference_steps=...):
+        noise_pred = current_model(hidden_states=..., timestep=...,
+                                   encoder_hidden_states=...,
+                                   attention_kwargs=..., return_dict=False)[0]
+
+    # HunyuanVideo15Pipeline, per guider batch
+    with self.transformer.cache_context(context_name):
+        guider_state_batch.noise_pred = self.transformer(
+            hidden_states=..., image_embeds=..., timestep=...,
+            attention_kwargs=..., return_dict=False, **cond_kwargs)[0]
+
+Three consequences worth recording:
+
+1. **`cache_context` is mandatory and correctly a no-op here.** What it caches
+   is block-level activation reuse across steps; a plan has no blocks to reuse,
+   because the engine *is* the whole forward. Accepting the call and discarding
+   the hint is exact rather than approximate - there is no caching being skipped.
+2. **Classifier-free guidance does not double the batch.** Both loops call the
+   transformer once per conditioning and combine afterwards, so a plan with a
+   batch-1 profile is sufficient. The shim still names guidance if a doubled
+   batch ever arrives, because the opposite assumption would broadcast.
+3. **Wan's two experts are two separate stand-ins**, bound to `transformer` and
+   `transformer_2`, selected by `t >= boundary_ratio * num_train_timesteps`.
+   One shim over one plan would silently render the whole trajectory with the
+   wrong expert for part of it.
+
+### The mask-free engine cannot take an arbitrary prompt, and the shim says so
+
+The most consequential thing reading the call site surfaced. Hunyuan's loop
+passes `encoder_attention_mask` and `encoder_attention_mask_2` - the real
+`prompt_embeds_mask` from the text encoder, which for any prompt shorter than
+the padded width is **not** all-ones.
+
+Those two arguments are exactly the ones this phase *neutralised* to get Phase
+3's mask-free fast path. The engine cannot see them. So handing it a padded
+prompt means it attends to the padding and renders a clip that looks fine and is
+not the reference, with nothing downstream to catch it.
+
+`EngineTransformer._verify_neutral` refuses that case and names both legitimate
+remedies: trim the conditioning to its valid prefix so the mask really is
+all-ones (what the engine was built for), or rebuild with the masks bound and
+give up the fast path. A `mask_tolerance` exists for a caller who has *measured*
+that a particular padding is harmless, and defaults to zero.
+
+This tightens the FP8 verdict rather than changing it. The Hunyuan FP8 plan
+already could not carry a dynamic text axis; now it is clear that it also
+requires the valid token count to equal the length it was exported at. Combined
+with being 5.4% slower than fp16, there is no envelope in which that plan is the
+right thing to serve. **The quality gate's first job is therefore to establish
+the prompt-length policy for the fp16 engines**, which have no such constraint,
+rather than to score an FP8 plan that cannot take the prompts.
+
 ### Still owed regardless
 
 * **The fp16 quality re-baseline**, which the estimate did not include because
