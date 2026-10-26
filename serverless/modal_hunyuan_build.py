@@ -3408,3 +3408,51 @@ def inspect_transformer_call_site(which: str = "both") -> dict:
     import json
     print("[call] " + json.dumps(report, indent=2), flush=True)
     return report
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_pipeline_device_handling() -> dict:
+    """How `DiffusionPipeline.to` and `_execution_device` treat a non-Module.
+
+    CPU only, no weights. `EngineTransformer` is not an `nn.Module`, and the
+    gate has to put it where the pipeline expects a transformer. Two things
+    decide whether that works, and both are diffusers internals rather than
+    anything this repo controls:
+
+      * `.to(device)` iterates the registered components. If it calls `.to` on
+        whatever it finds, the shim needs one; if it filters on
+        `isinstance(..., nn.Module)`, it must not grow one, because a `.to` that
+        silently does nothing is a worse failure than an AttributeError.
+      * `_execution_device` is how the pipeline decides where to build latents
+        and timesteps. If it reads the device off the transformer's parameters,
+        a shim with no parameters breaks it.
+
+    Returns the source of both so the answer is read rather than assumed - the
+    same reason `inspect_transformer_call_site` exists.
+    """
+    import inspect
+    import json
+
+    report: dict = {}
+    try:
+        from diffusers import DiffusionPipeline
+    except ImportError as exc:
+        return {"error": f"diffusers unavailable: {exc}"}
+
+    for name in ("to", "_execution_device", "components", "maybe_free_model_hooks"):
+        attr = getattr(DiffusionPipeline, name, None)
+        if attr is None:
+            report[name] = {"error": "absent"}
+            continue
+        target = attr.fget if isinstance(attr, property) else attr
+        try:
+            report[name] = {"source": inspect.getsource(target)}
+        except (OSError, TypeError) as exc:
+            report[name] = {"error": str(exc)}
+
+    for name, entry in report.items():
+        print(f"[dev] ===== {name} =====", flush=True)
+        print(entry.get("source") or entry.get("error"), flush=True)
+    print("[dev] " + json.dumps({k: list(v) for k, v in report.items()}),
+          flush=True)
+    return report

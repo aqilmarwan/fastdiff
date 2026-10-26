@@ -501,6 +501,18 @@ render_image = (
 
 clips = modal.Volume.from_name("fastdiff-video-clips", create_if_missing=True)
 
+# TensorRT *and* the frame writers. The quality gate renders a clip through a
+# plan, so it needs the engine runtime from export_image and the PNG/GIF writers
+# from render_image, and neither has both. Derived from export_image rather than
+# assembled afresh so the TensorRT, torch and diffusers versions that produced
+# the plans are exactly the ones that run them - a plan is bound to its build
+# environment far more tightly than to its Python caller.
+engine_render_image = (
+    export_image
+    .apt_install("libgl1", "libglib2.0-0")
+    .pip_install("pillow>=10.3", "opencv-python-headless", "numpy")
+)
+
 
 @app.function(image=render_image, secrets=[HF_SECRET], gpu="H200",
               volumes={"/cache/hf": hf_cache, "/clips": clips},
@@ -510,8 +522,9 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
                width: int = 832, frames: int = 25, seed: int = 20261019,
                guidance: float | None = None, guidance_2: float | None = None,
                runs: int = 1, gif: bool = True, tile_vae: bool = False,
-               fp32_vae: bool = True) -> dict:
-    """A bf16 reference render of both experts, timed separately.
+               fp32_vae: bool = True, precision: str = "bf16",
+               run_offset: int = 0) -> dict:
+    """A reference render of both experts, timed separately.
 
     The separate timing is the point. Phase 0 read `boundary_ratio` 0.875 off the
     config and predicted that the high-noise expert covers only the first eighth
@@ -525,6 +538,13 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
     wanting float32. It is a parameter rather than a constant because it changes
     both the decode time and the memory, and a reference render should record
     which it used rather than bury it.
+
+    `precision` exists because the quality gate needs a reference at the
+    *engine's* dtype. Phase 2 measured bf16; the plans are fp16, and comparing
+    an fp16 engine against a bf16 reference makes dtype a second variable
+    alongside quantisation. This is the re-baseline recorded as owed in
+    docs/video-phase4-exports.md, and it is a parameter rather than a fork so
+    the two renders cannot drift apart in any other respect.
     """
     import json
     import sys
@@ -544,8 +564,15 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
     print(f"[wanr] {width}x{height}, {frames} frames, {steps} steps, "
           f"seed {seed}, runs {runs}", flush=True)
 
+    dtypes = {"bf16": torch.bfloat16, "fp16": torch.float16,
+              "fp32": torch.float32}
+    if precision not in dtypes:
+        raise ValueError(f"precision must be one of {sorted(dtypes)}, "
+                         f"got {precision!r}")
+    print(f"[wanr] precision {precision}", flush=True)
+
     load_start = time.perf_counter()
-    kwargs = {"torch_dtype": torch.bfloat16}
+    kwargs = {"torch_dtype": dtypes[precision]}
     if fp32_vae:
         kwargs["vae"] = AutoencoderKLWan.from_pretrained(
             repo, subfolder="vae", torch_dtype=torch.float32)
@@ -564,6 +591,7 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
     out: dict = {"repo": repo, "prompt": prompt, "prompt_index": prompt_index,
                  "height": height, "width": width, "frames": frames,
                  "steps": steps, "seed": seed, "boundary_ratio": boundary,
+                 "precision": precision,
                  "fp32_vae": fp32_vae, "vae_tiling": tile_vae,
                  "load_seconds": round(load_seconds, 1), "runs": []}
 
@@ -573,7 +601,14 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
     if guidance_2 is not None:
         call_kwargs["guidance_scale_2"] = guidance_2
 
-    for run in range(runs):
+    for index in range(runs):
+        # `run_offset` so separate containers can write distinct run indices
+        # under one tag. That is what makes a *cross-container* floor possible:
+        # runs inside one process are byte-identical for Wan, so a floor built
+        # from them is near zero and fails every honest candidate, while an FP8
+        # candidate is never built in the same process as its reference. See
+        # modal_video_score.measure_noise_floor.
+        run = run_offset + index
         where = f"/clips/wan/{tag}/run{run}"
         reset_peak_vram()
         targets = [("transformer_high_noise", pipe.transformer, "forward"),
@@ -3038,4 +3073,204 @@ def inspect_plan_precision(plan: str = "") -> dict:
         del inspector, engine
 
     print(f"\n[insp] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+@app.function(image=engine_render_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/clips": clips,
+                       "/onnx": onnx_cache, "/engines": engine_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
+def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
+                             plan_low: str = "", repo: str = WAN_CANDIDATES[0],
+                             prompt_index: int = 0, steps: int = 40,
+                             seed: int = 20261019, runs: int = 1,
+                             run_offset: int = 0,
+                             gif: bool = True, fp32_vae: bool = True,
+                             guidance: float | None = None,
+                             guidance_2: float | None = None) -> dict:
+    """Render a clip with the two Wan experts replaced by their TensorRT plans.
+
+    This is the half of the quality gate that did not exist. `render_wan` renders
+    the model; `benchmark_video_plans` times a plan on random tensors and says in
+    its own docstring that it is deliberately unpaired with quality. Neither
+    answers "does the engine produce the reference clip", because nothing put an
+    engine inside the real pipeline.
+
+    The shape of the comparison matters more than the code: the VAE, the
+    scheduler, the text encoder and the prompt are the reference render's, and
+    the *only* thing that changes is which object the denoising loop calls. That
+    is what makes a metric difference attributable to the engine.
+
+    Two experts, not one. Wan 2.2 selects `transformer` or `transformer_2` per
+    step by comparing the timestep against `boundary_ratio * num_train_timesteps`
+    - read off diffusers' source, not assumed - so a single shim bound to both
+    slots would render part of the trajectory with the wrong expert and look
+    entirely plausible.
+
+    Height, width and frames are deliberately *not* parameters: they come from
+    each plan's own `dims.json`. A plan is built for one envelope and the frames
+    axis is static, so an envelope passed in here could only ever disagree with
+    the engine.
+    """
+    import gc
+    import json
+    import pathlib
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from render_timing import peak_vram_gb, reset_peak_vram, save_frames
+    from trt_runtime import TRTEngine
+    from video_score import SCORING_PROMPTS
+
+    from video_engines import WAN22_A14B, EngineTransformer
+
+    from diffusers import AutoencoderKLWan, WanPipeline
+
+    if not plan_high or not plan_low:
+        raise ValueError(
+            "both plan_high and plan_low are required. Wan 2.2 runs two experts "
+            "over disjoint halves of the trajectory; rendering with one plan in "
+            "both slots produces a clip that looks fine and is not the model.")
+
+    spec = WAN22_A14B
+    engines_dir = pathlib.Path("/engines")
+    onnx_root = pathlib.Path("/onnx")
+
+    loaded: dict = {}
+    envelopes: dict = {}
+    for role, stem in (("high", plan_high), ("low", plan_low)):
+        plan = engines_dir / f"{stem}.plan"
+        if not plan.exists():
+            raise FileNotFoundError(
+                f"no plan at {plan}; {engines_dir} holds "
+                f"{sorted(p.stem for p in engines_dir.glob('*.plan'))}")
+        dims_path = onnx_root / stem / "dims.json"
+        if not dims_path.exists():
+            raise FileNotFoundError(
+                f"no dims.json at {dims_path}. The shim reports the envelope to "
+                f"the pipeline before the first call, so it cannot be inferred.")
+        dims = json.loads(dims_path.read_text())
+        # Printed next to the size, for the same reason every timing in this
+        # phase is: a render that reads a stale plan is otherwise undetectable.
+        print(f"[wtrt] {role}: {plan.name} ({plan.stat().st_size // (1 << 20)} MB), "
+              f"latent {dims['latent']}, {dims.get('tokens')} tokens, "
+              f"{dims.get('precision')}", flush=True)
+        loaded[role] = (plan, dims)
+        envelopes[role] = tuple(dims["latent"])
+
+    if envelopes["high"] != envelopes["low"]:
+        raise ValueError(
+            f"the two experts' plans disagree about the envelope: "
+            f"{envelopes['high']} against {envelopes['low']}. They share a graph "
+            f"and differ only in weights, so this is a build mismatch.")
+
+    # The pixel envelope, back-derived from the latent the plan was built for.
+    # Deriving rather than accepting it is what keeps the render and the engine
+    # from disagreeing about the one axis that is static.
+    _, _, latent_f, latent_h, latent_w = envelopes["high"]
+    height = latent_h * spec.vae_spatial_downsample
+    width = latent_w * spec.vae_spatial_downsample
+    frames = (latent_f - 1) * spec.vae_temporal_downsample + 1
+    prompt = SCORING_PROMPTS[prompt_index]
+    print(f"[wtrt] envelope from the plan: {width}x{height}, {frames} frames, "
+          f"{steps} steps, seed {seed}, runs {runs}", flush=True)
+    print(f"[wtrt] prompt {prompt_index}: {prompt}", flush=True)
+
+    load_start = time.perf_counter()
+    kwargs = {"torch_dtype": torch.float16}
+    if fp32_vae:
+        kwargs["vae"] = AutoencoderKLWan.from_pretrained(
+            repo, subfolder="vae", torch_dtype=torch.float32)
+    pipe = WanPipeline.from_pretrained(repo, **kwargs)
+
+    # Drop the real transformers before anything moves to the GPU. Both experts
+    # are 28.6 GB of weights that this render will never call, and holding them
+    # alongside two plans would be ~114 GB of an H200's 141 for no reason.
+    # `DiffusionPipeline.to` filters its components on isinstance(nn.Module) -
+    # read, not assumed - so the shims are skipped by the move and the VAE and
+    # text encoder are what actually travel.
+    real = (pipe.transformer, pipe.transformer_2)
+    pipe.transformer = None
+    pipe.transformer_2 = None
+    del real
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    shims = {}
+    for role in ("high", "low"):
+        plan, dims = loaded[role]
+        engine = TRTEngine(plan)
+        shims[role] = EngineTransformer(engine, spec, dims, device="cuda",
+                                        dtype=torch.float16,
+                                        expert=f"{role}_noise")
+    pipe.transformer = shims["high"]
+    pipe.transformer_2 = shims["low"]
+    pipe.to("cuda")
+    load_seconds = time.perf_counter() - load_start
+    print(f"[wtrt] loaded in {load_seconds:.0f}s, "
+          f"{peak_vram_gb():.1f} GB peak so far", flush=True)
+
+    boundary = pipe.config.get("boundary_ratio")
+    print(f"[wtrt] boundary_ratio {boundary}: the high-noise plan runs while "
+          f"t >= {boundary} * num_train_timesteps", flush=True)
+
+    out: dict = {
+        "repo": repo, "prompt": prompt, "prompt_index": prompt_index,
+        "height": height, "width": width, "frames": frames, "steps": steps,
+        "seed": seed, "runs": [], "boundary_ratio": boundary,
+        "plan_high": plan_high, "plan_low": plan_low,
+        "plan_high_bytes": loaded["high"][0].stat().st_size,
+        "plan_low_bytes": loaded["low"][0].stat().st_size,
+        "precision": loaded["high"][1].get("precision"),
+        "fp32_vae": fp32_vae, "load_seconds": round(load_seconds, 1),
+    }
+
+    call_kwargs = {}
+    if guidance is not None:
+        call_kwargs["guidance_scale"] = guidance
+    if guidance_2 is not None:
+        call_kwargs["guidance_scale_2"] = guidance_2
+
+    for index in range(runs):
+        run = run_offset + index          # see render_wan, same reason
+        where = f"/clips/wan/{tag}/run{run}"
+        reset_peak_vram()
+        for shim in shims.values():
+            shim.calls = 0
+        start = time.perf_counter()
+        result = pipe(prompt=prompt, height=height, width=width,
+                      num_frames=frames, num_inference_steps=steps,
+                      generator=torch.Generator("cuda").manual_seed(seed),
+                      output_type="np", **call_kwargs)
+        seconds = time.perf_counter() - start
+        video = result.frames[0]
+        save_frames(video, where)
+        if gif:
+            _write_gif(video, f"/clips/wan/{tag}/run{run}.gif")
+        clips.commit()
+
+        high_calls = shims["high"].calls
+        low_calls = shims["low"].calls
+        out["runs"].append({
+            "run": run, "where": where, "seconds": round(seconds, 1),
+            "peak_vram_gb": round(peak_vram_gb(), 1),
+            "engine_calls_high": high_calls, "engine_calls_low": low_calls,
+        })
+        print(f"[wtrt] run{run}: {seconds:.0f}s, "
+              f"{peak_vram_gb():.1f} GB peak, "
+              f"{high_calls} high-noise + {low_calls} low-noise engine calls",
+              flush=True)
+        # Both experts must actually have run. A boundary that never trips would
+        # render the whole trajectory on one plan and still produce a clip.
+        if not high_calls or not low_calls:
+            raise RuntimeError(
+                f"expert split degenerate: {high_calls} high-noise and "
+                f"{low_calls} low-noise calls at boundary_ratio {boundary}. "
+                f"One plan ran the whole trajectory, which is not the model.")
+
+    print("[wtrt] " + json.dumps(out, indent=2), flush=True)
     return out
