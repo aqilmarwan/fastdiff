@@ -3456,3 +3456,54 @@ def inspect_pipeline_device_handling() -> dict:
     print("[dev] " + json.dumps({k: list(v) for k, v in report.items()}),
           flush=True)
     return report
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_wan_vae_decode() -> dict:
+    """Whether Wan's VAE tiling engages at the locked envelope, and on what.
+
+    CPU only, no weights. `enable_tiling()` sets a flag; whether the tiled path
+    is taken is a threshold comparison against the *latent* size, so a tiling
+    call can be applied and have no effect. The gate render reported
+    `tiling applied True` and then consumed the whole card, which is only
+    explicable if the threshold is not met.
+
+    Reads the signatures and the decode source rather than inferring them, for
+    the same reason as inspect_transformer_call_site.
+    """
+    import inspect
+    import json
+
+    try:
+        from diffusers import AutoencoderKLWan
+    except ImportError as exc:
+        return {"error": f"AutoencoderKLWan unavailable: {exc}"}
+
+    report: dict = {}
+    for name in ("enable_tiling", "decode", "_decode", "tiled_decode",
+                 "enable_slicing"):
+        attr = getattr(AutoencoderKLWan, name, None)
+        if attr is None:
+            report[name] = {"error": "absent"}
+            continue
+        try:
+            report[name] = {
+                "signature": str(inspect.signature(attr)),
+                "source": inspect.getsource(attr),
+            }
+        except (OSError, TypeError) as exc:
+            report[name] = {"error": str(exc)}
+
+    for name in sorted(report):
+        entry = report[name]
+        print(f"[vae] ===== {name} =====", flush=True)
+        print(entry.get("signature", entry.get("error", "")), flush=True)
+    # The thresholds decide everything, so print the decode bodies in full.
+    for name in ("enable_tiling", "decode", "_decode"):
+        src = report.get(name, {}).get("source")
+        if src:
+            print(f"[vae] ----- {name} source -----", flush=True)
+            print(src, flush=True)
+    print("[vae] " + json.dumps({k: list(v) for k, v in report.items()}),
+          flush=True)
+    return report

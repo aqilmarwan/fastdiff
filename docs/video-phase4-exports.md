@@ -1826,40 +1826,46 @@ FP8 kernels are different kernels and may well ask for a different workspace.
 `render_wan_through_plans` prints the shared scratch it allocated, so the FP8
 gate render measures it as a side effect.
 
-### Measured: the VAE decode does not fit either, and tiling is not optional
+### Measured: the engine side is fine, and the fp32 VAE decode is the whole problem
 
-Three failures in, the gate render's memory ledger at the 81-frame envelope is
-fully measured, and two of the three numbers were not the plan size:
+It took five runs and four wrong explanations to get this ledger, so it is
+written out in full. Every number is measured on one H200 (139.79 GiB) at the
+81-frame envelope:
 
-| | measured | fits 139.8 GiB? |
-|---|---|---|
-| two plans, own contexts | ~190 GB | no |
-| two plans, shared scratch | ~122 GB | yes, with 18 GB spare |
-| ... then an **untiled** fp32 VAE decode | **>137 GB during decode** | no |
-| ... then a **tiled** fp32 VAE decode | fits | yes |
+| step | measured |
+|---|---|
+| denoise, both plans resident, shared scratch | **82.0 GB peak**, 58 GB spare |
+| `close()` both engines | **releases 116.6 GiB**, 125.7 free |
+| text encoder moved off the card | **+12.5 GiB**, 138.2 free |
+| fp32 tiled decode of 81 frames | **consumes 138.1 GiB, OOM** |
 
-The engines really are released before the decode - `free_engines` reports what
-the card gave back and the render refuses to continue under 30 GiB free, and
-that guard did not fire. The third failure is the VAE on its own: decoding 81
-frames at 720p in fp32 without tiling asks for more than the card has.
+**The engine side is healthy.** Two plans plus one shared activation buffer peak
+at 82 GB, and closing them returns essentially all of it. The release is
+measured rather than assumed, and `free_engines` reports it, which is what
+finally ended the guessing.
 
-Which explains, after the fact, why Phase 3's existing 720p floor was rendered
-with `vae_tiling: true`. **At this envelope tiling is a correctness requirement
-rather than a memory convenience**, and that was sitting in a `meta.json` the
-whole time.
+**The fp32 VAE decode is the sole remaining consumer, and it is anomalous.**
+Tiling is available, is applied, and the traceback lands inside `tiled_decode`,
+so tiling is *not* the missing piece - an earlier version of this section
+claimed it was, on a run where tiling was already on, and that claim was wrong.
+The threshold logic confirms it should engage: `_decode` takes the tiled path
+when `width > tile_sample_min_width // spatial_compression_ratio`, and a 90x160
+latent clears it.
 
-It also matters for the comparison rather than just for whether it runs: a
-tiled decode and an untiled one are different functions, so the floor and the
-candidate have to agree. `render_wan_through_plans` therefore takes `tile_vae`
-and matches the reference, and the engine render records `vae_tiling` in its
-output next to `fp32_vae` so a later reader can check they agreed rather than
-assume it.
+What makes it anomalous is the comparison with Phase 2, which rendered the same
+81 frames at a **77.9 GB** peak. Subtracting 57.2 GB of weights and ~12.5 GB of
+text encoder leaves roughly **8 GB** for that decode. Doubling the dtype should
+cost ~16 GB; fp32 is measured at 138, about **9x** what the dtype change
+explains. So fp32 is not merely heavier here, something about it is pathological,
+and Phase 2's figure is only consistent with a decode in the model's own dtype.
 
-**The ordering this forces, recorded because it is the non-obvious part.** The
-engines cannot be resident during decode and the VAE cannot decode untiled, so
-the render denoises every run to a latent, releases both plans, and decodes
-afterwards with tiling on. A latent is 9.7 MB, so collecting several costs
-nothing and one container can still produce several runs.
+**Four explanations tried and discarded along the way**, recorded because the
+pattern is the point: that the plans were too large (they are not, 82 GB peak);
+that the engines were leaking (they are not, 116.6 GiB comes back); that tiling
+was missing (it was already on); and that the decode was inherently too big (it
+is ~8 GB in bf16). Each was proposed before the measurement that refuted it,
+twice while that measurement was already running. The rule this should have
+followed: **when a cheap measurement is in flight, wait for it.**
 
 ### Still owed regardless
 

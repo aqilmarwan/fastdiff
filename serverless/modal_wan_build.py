@@ -3267,9 +3267,21 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
     # 720p floor was rendered with tiling on, and `fp32_vae` follows diffusers'
     # guidance for Wan. A tiled decode and an untiled one are different
     # functions; either is fine, but they must be the same on both sides.
+    # Reported, not assumed. `hasattr` guarding a method that does not exist
+    # makes a requested setting silently a no-op, and Phase 3's floor recorded
+    # `vae_tiling: true` as the *parameter* it was passed rather than as
+    # something that took effect - which is why this one records whether the
+    # call was actually available.
+    tiling_applied = False
     if tile_vae and hasattr(pipe.vae, "enable_tiling"):
         pipe.vae.enable_tiling()
-    out_vae = {"fp32_vae": fp32_vae, "vae_tiling": tile_vae}
+        tiling_applied = True
+    elif tile_vae:
+        print(f"[wtrt] WARNING tile_vae requested but "
+              f"{type(pipe.vae).__name__} has no enable_tiling; the decode "
+              f"will be untiled", flush=True)
+    out_vae = {"fp32_vae": fp32_vae, "vae_tiling": tile_vae,
+               "vae_tiling_applied": tiling_applied}
 
     boundary = pipe.config.get("boundary_ratio")
     print(f"[wtrt] boundary_ratio {boundary}: the high-noise plan runs while "
@@ -3350,8 +3362,24 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
             f"message about a few hundred megabytes and no mention of the "
             f"engines. Something still holds a reference to the plans or their "
             f"shared activation buffer.")
-    print(f"[wtrt] decoding {len(pending)} latent(s) with the reference VAE",
-          flush=True)
+    # The text encoder has done its one job - the prompt was encoded before the
+    # first denoising step - and UMT5-XXL is several GB that the decode cannot
+    # use. Moved off the card rather than kept for symmetry with a reference
+    # render that never had to decode 81 frames beside two engines.
+    encoder_freed = 0.0
+    if getattr(pipe, "text_encoder", None) is not None:
+        free_before = torch.cuda.mem_get_info()[0]
+        pipe.text_encoder.to("cpu")
+        gc.collect()
+        torch.cuda.empty_cache()
+        encoder_freed = (torch.cuda.mem_get_info()[0] - free_before) / (1 << 30)
+    free_gib = torch.cuda.mem_get_info()[0] / (1 << 30)
+    out["text_encoder_freed_gib"] = round(encoder_freed, 1)
+    out["free_before_decode_gib"] = round(free_gib, 1)
+    print(f"[wtrt] text encoder off the card (+{encoder_freed:.1f} GiB); "
+          f"{free_gib:.1f} GiB free, decoding {len(pending)} latent(s) with "
+          f"the reference VAE (fp32 {fp32_vae}, tiling applied "
+          f"{tiling_applied})", flush=True)
 
     for item in pending:
         run = item["run"]
