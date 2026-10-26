@@ -2774,3 +2774,244 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
           f"{checked['quantize_linear']} QuantizeLinear, zero-points "
           f"{checked['zero_point_dtypes']}", flush=True)
     return result
+
+
+@app.function(image=export_image, gpu="H200",
+              volumes={"/onnx": onnx_cache, "/engines": engine_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
+def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
+                          text_len: int = 0) -> dict:
+    """Time the transformer engines against each other. The speed answer.
+
+    Section 8.5 measured plan *size* and the share predicted it to within 0.34%
+    on four engines. Size is not speed, and this is the step that closes the
+    gap - without a serving pipeline, which is not approved and is not needed.
+
+    Phase 2 priced the transformer at **99.5% of Hunyuan's wall clock and 98.6%
+    of Wan's**, so the engine's own forward is very nearly the whole generation.
+    Timing it directly answers "does FP8 pay" without a scheduler, a VAE, a text
+    encoder or any of the rest - and it answers it per call, which is the number
+    a step count multiplies.
+
+    Deliberately unpaired with the quality gate. A faster engine that renders a
+    different clip is not a faster engine, and that comparison needs the fp16
+    reference re-measured; this reports latency only, and says so.
+
+    Shapes come from each plan's own `dims.json`, so an engine is timed at the
+    shape it was built for rather than at one assumed here.
+    """
+    import json
+    import pathlib
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from trt_runtime import TRTEngine
+
+    from video_engines import HUNYUAN_15_720P, WAN22_A14B, video_dummies
+
+    specs = {s.name: s for s in (HUNYUAN_15_720P, WAN22_A14B)}
+    engines_dir = pathlib.Path("/engines")
+    onnx_root = pathlib.Path("/onnx")
+
+    wanted = [p.strip() for p in plans.split(",") if p.strip()]
+    found = sorted(engines_dir.glob("*.plan"))
+    targets = [p for p in found if not wanted or p.stem in wanted]
+    if not targets:
+        raise RuntimeError(
+            f"no plans matched {wanted or '(all)'}; {engines_dir} holds "
+            f"{[p.stem for p in found]}")
+
+    rows: dict = {}
+    for plan in targets:
+        # The graph directory this plan came from, for its dims.json. The plan
+        # name is the graph directory name, which is why they are built that
+        # way rather than named by hand.
+        onnx_dir = onnx_root / plan.stem
+        if not (onnx_dir / "dims.json").exists():
+            rows[plan.stem] = {"error": f"no dims.json at {onnx_dir}"}
+            print(f"[bench] {plan.stem}: SKIPPED, no dims.json", flush=True)
+            continue
+        dims = json.loads((onnx_dir / "dims.json").read_text())
+        spec = next((s for n, s in specs.items() if plan.stem.startswith(n)),
+                    None)
+        if spec is None:
+            rows[plan.stem] = {"error": "no spec matches this plan name"}
+            continue
+
+        engine = TRTEngine(plan)
+        # Built shapes, not invented ones: the latent is pinned by section 8.1
+        # and the text length is whatever the plan's profile admits, which for
+        # Wan is a static 512 and for Hunyuan is the pinned length FP8 forced.
+        length = text_len or spec.text_len
+        feeds = video_dummies(spec, {"latent": dims["latent"]},
+                              device="cuda", dtype=torch.float16,
+                              text_len=length)
+        feeds = {name: feeds[name] for name in engine.inputs if name in feeds}
+        missing = [n for n in engine.inputs if n not in feeds]
+        if missing:
+            rows[plan.stem] = {"error": f"no dummy for engine inputs {missing}"}
+            print(f"[bench] {plan.stem}: SKIPPED, {missing} unbound", flush=True)
+            del engine
+            continue
+
+        for _ in range(warmup):
+            engine.infer(feeds)
+        torch.cuda.synchronize()
+
+        samples = []
+        for _ in range(iters):
+            start = time.perf_counter()
+            engine.infer(feeds)
+            torch.cuda.synchronize()
+            samples.append((time.perf_counter() - start) * 1000.0)
+        samples.sort()
+        rows[plan.stem] = {
+            "plan_bytes": plan.stat().st_size,
+            "median_ms": round(samples[len(samples) // 2], 2),
+            "min_ms": round(samples[0], 2),
+            "max_ms": round(samples[-1], 2),
+            "iters": iters, "text_len": length,
+            "tokens": dims.get("tokens"),
+            "latent": dims["latent"],
+        }
+        print(f"[bench] {plan.stem}: {rows[plan.stem]['median_ms']:.1f} ms "
+              f"median over {iters} ({rows[plan.stem]['min_ms']:.1f}-"
+              f"{rows[plan.stem]['max_ms']:.1f}), {plan.stat().st_size / 1e9:.2f} GB",
+              flush=True)
+        del engine
+        torch.cuda.empty_cache()
+
+    # Pair each FP8 plan with the fp16 reference of the same model and shape.
+    out: dict = {"plans": rows, "speedups": {}}
+    for name, row in rows.items():
+        if "fp8" not in name or "error" in row:
+            continue
+        reference = name.split("-fp8-")[0] + "-fp16"
+        suffix = name.rsplit("-", 1)[-1]
+        if suffix in ("high_noise", "low_noise"):
+            reference = f"{reference}-{suffix}"
+        base = rows.get(reference)
+        if not base or "error" in base:
+            out["speedups"][name] = f"no fp16 reference {reference} timed"
+            continue
+        out["speedups"][name] = {
+            "reference": reference,
+            "fp16_ms": base["median_ms"],
+            "fp8_ms": row["median_ms"],
+            "speedup": round(base["median_ms"] / row["median_ms"], 3),
+            "plan_size_ratio": round(row["plan_bytes"] / base["plan_bytes"], 4),
+        }
+        pair = out["speedups"][name]
+        print(f"\n[bench] {name}\n"
+              f"[bench]   fp16 {pair['fp16_ms']:.1f} ms -> fp8 "
+              f"{pair['fp8_ms']:.1f} ms = **{pair['speedup']:.3f}x**, plan "
+              f"ratio {pair['plan_size_ratio']:.4f}", flush=True)
+    print(f"\n[bench] {json.dumps(out, indent=2)}", flush=True)
+    print("\n[bench] latency only - a faster engine that renders a different "
+          "clip is not a faster engine, and that comparison needs the fp16 "
+          "reference re-measured for quality.", flush=True)
+    return out
+
+
+# An H200, and not any-available. A TensorRT plan is bound to the compute
+# capability it was built for, so deserializing an H200 plan on an L4 fails
+# with a bare "failed to deserialize" - which is also worth knowing for
+# serving: these plans are H200-only and cannot be moved to another card.
+@app.function(image=export_image, gpu="H200",
+              volumes={"/engines": engine_cache},
+              memory=MAX_MEMORY_MIB, cpu=8.0, timeout=5400)
+def inspect_plan_precision(plan: str = "") -> dict:
+    """What precision a built plan's layers actually run in. Ground truth.
+
+    The benchmark says the FP8 Wan engine is **1.008x** the fp16 one while its
+    plan is 0.5102 the size, and that gap has two very different explanations:
+
+      * attention is 72% of this model's FLOPs by Phase 2's count and is not
+        quantised, so Amdahl caps the win low whatever the GEMMs do;
+      * or TensorRT stored the weights in FP8 and is running the GEMMs in fp16
+        anyway, dequantising on the way in - in which case the engine is a
+        smaller plan and nothing else.
+
+    A plan's *size* cannot tell those apart. TensorRT's EngineInspector can,
+    and modal_flux_build.inspect_engine records why that matters: "the first
+    version of this smoke asserted only that the engine ran, and passed happily
+    on an engine TensorRT had built as INT8 - which is exactly what shipped to
+    the 12B run."
+
+    Needs DETAILED profiling verbosity, which build_engines sets for exactly
+    this reason, and the **same GPU the plan was built on** - a plan carries
+    the compute capability it was tuned for and an H200 plan will not
+    deserialize on an L4.
+    """
+    import json
+    import pathlib
+    from collections import Counter
+
+    import tensorrt as trt
+
+    root = pathlib.Path("/engines")
+    found = sorted(root.glob("*.plan"))
+    targets = ([root / f"{plan}.plan"] if plan
+               else [p for p in found if "fp8" in p.stem or "fp16" in p.stem])
+    missing = [p for p in targets if not p.exists()]
+    if missing:
+        raise RuntimeError(f"no such plan: {[p.name for p in missing]}; "
+                           f"{root} holds {[p.stem for p in found]}")
+
+    logger = trt.Logger(trt.Logger.ERROR)
+    out: dict = {"tensorrt": trt.__version__, "plans": {}}
+    for path in targets:
+        engine = trt.Runtime(logger).deserialize_cuda_engine(path.read_bytes())
+        if engine is None:
+            out["plans"][path.stem] = {"error": "failed to deserialize"}
+            continue
+        inspector = engine.create_engine_inspector()
+        dtypes: Counter = Counter()
+        kinds: Counter = Counter()
+        parsed = 0
+        for index in range(engine.num_layers):
+            try:
+                record = json.loads(inspector.get_layer_information(
+                    index, trt.LayerInformationFormat.JSON))
+            except Exception:                           # noqa: BLE001 - optional
+                continue
+            if not isinstance(record, dict):
+                continue
+            parsed += 1
+            kinds[str(record.get("LayerType", "?"))] += 1
+            for side in ("Inputs", "Outputs"):
+                for tensor in record.get(side) or []:
+                    if not isinstance(tensor, dict):
+                        continue
+                    for key in ("Format/Datatype", "Datatype", "Format"):
+                        if key in tensor:
+                            dtypes[str(tensor[key])] += 1
+                            break
+
+        total = sum(dtypes.values())
+        fp8 = sum(n for d, n in dtypes.items() if "fp8" in d.lower()
+                  or "e4m3" in d.lower())
+        row = {
+            "plan_bytes": path.stat().st_size,
+            "layers": engine.num_layers, "layer_records": parsed,
+            "tensor_dtypes": dict(dtypes.most_common(10)),
+            "fp8_tensors": fp8, "tensors_described": total,
+            "fp8_share": round(fp8 / total, 4) if total else None,
+            "layer_kinds": dict(kinds.most_common(8)),
+        }
+        out["plans"][path.stem] = row
+        print(f"\n[insp] {path.stem}: {engine.num_layers} layers, "
+              f"{parsed} records, {path.stat().st_size / 1e9:.2f} GB", flush=True)
+        if total:
+            print(f"[insp]   FP8 tensors {fp8} of {total} "
+                  f"({row['fp8_share']:.1%})", flush=True)
+        for dtype, count in dtypes.most_common(6):
+            print(f"[insp]   {count:7d}  {dtype}", flush=True)
+        del inspector, engine
+
+    print(f"\n[insp] {json.dumps(out, indent=2)}", flush=True)
+    return out

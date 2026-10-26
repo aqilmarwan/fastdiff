@@ -1146,7 +1146,116 @@ anything about FP8: these models may not be buildable as single TensorRT
 engines at 720p and five seconds, which reopens the envelope rather than the
 method.
 
-## The answer: four engines, four predictions, all within 0.34% of their floors
+## Measured: FP8 does not pay on video, and the plan-size ratio does not predict speed
+
+| engine | plan | plan ratio | **median ms** | vs fp16 |
+|---|---|---|---|---|
+| Wan high-noise fp16 | 28.61 GB | - | 9250.8 | - |
+| Wan high-noise fp8 | 14.60 GB | 0.5102 | 9177.0 | **1.008x** |
+| HunyuanVideo 1.5 fp16 | 16.61 GB | - | 8924.0 | - |
+| Hunyuan fp8 conservative | 11.09 GB | 0.6680 | 9503.9 | **0.939x** |
+| Hunyuan fp8 aggressive | 8.41 GB | 0.5064 | 9505.2 | **0.939x** |
+
+Transformer forward only, median of 20 after 3 warmups, spreads under 0.4%.
+Phase 2 priced the transformer at 99.5% of Hunyuan's wall clock and 98.6% of
+Wan's, so this is very nearly the whole generation.
+
+**The plan halved and the engine did not get faster.** Wan gained 0.8%; Hunyuan
+*lost* 6.5%. Set against the one image result at the same plan ratio:
+
+| | plan ratio | speedup |
+|---|---|---|
+| FLUX.2 (image) | 0.51 | **1.35x** |
+| Wan 2.2 | 0.5102 | **1.008x** |
+| Hunyuan aggressive | 0.5064 | **0.939x** |
+
+Three engines within 0.01 of the same plan ratio, returning 1.35x, 1.01x and
+0.94x. **The share predicts plan size to within 0.34% and predicts speed not at
+all once the model is attention-dominated.** `docs/fp8-when-it-pays.md` needs
+that boundary stated: it is a reliable plan-size model and a reliable *image*
+speed model, and neither of those makes it a video speed model.
+
+Phase 2 said so, and this phase should have believed it: "FP8 shrinks *weights*
+and at 111,600 tokens the pipeline is spending its time in *attention*... A
+1.35x on the linear part of an 1.87 exponent is a small number."
+
+### The cause: strongly-typed FP8 forces the model's own fp32 casts
+
+Same model, same shapes, one weakly-typed fp16 build and one strongly-typed
+FP8 build, read off the plans with EngineInspector:
+
+| | fp16 plan | FP8 plan |
+|---|---|---|
+| layers | 1,179 | 1,219 |
+| `Half` | **5,059 (92%)** | 2,394 (39%) |
+| `Float` | 254 (4.6%) | **2,829 (46%)** |
+| `FP8` | 0 | 723 |
+
+Inserting Q/DQ moved roughly **2,575 tensors from fp16 into fp32**. The FP8
+engine runs 46% of its tensors in the slowest precision available, where the
+fp16 engine ran them in fp16.
+
+TensorRT has no weakly-typed FP8 path, so an FP8 build must be
+`strongly_typed`, and a strongly-typed network gets exactly the precisions the
+graph declares. The graph declares fp32 wherever the *model* writes `.float()`
+- and Wan writes it often: `FP32LayerNorm`, `scale_shift_table`, and
+everything in diffusers' `_keep_in_fp32_modules`. A weakly-typed fp16 build is
+free to demote all of that and does. A strongly-typed build must honour it.
+
+So the FP8 engine is not "fp16 plus FP8 GEMMs". It is **"fp32 wherever the
+model wrote `.float()`, plus FP8 GEMMs"**, and FP8 projections cannot make back
+a 46% fp32 engine.
+
+### Two wrong explanations, and the control that killed the second
+
+Before that measurement this document would have blamed, in order:
+
+1. **Amdahl alone.** True as a ceiling - attention is 72% of Wan's FLOPs and
+   90% of Hunyuan's, capping any weight-only win near 1.16x - but it does not
+   explain a measured *loss*.
+2. **Q/DQ overhead.** Plausible: Hunyuan aggressive carries 3,080 extra
+   quantise/dequantise ops against Wan's 1,600. The prediction was that the
+   conservative build, with 662 quantised GEMMs instead of 770, would be
+   measurably less bad.
+
+It is not. Conservative and aggressive land **1.3 ms apart in a 9,500 ms
+forward** - 0.014% - with plans 2.68 GB apart and keep-lists differing 56-fold
+in kept weight. The penalty is **invariant to how much of the model is
+quantised**, which is what the fp32-promotion explanation predicts and what the
+Q/DQ-overhead explanation cannot accommodate.
+
+That invariance also settles section 8.4 as a *speed* question: the keep-list
+choice does not move latency at all. It moves plan size and it moves quality,
+and nothing else.
+
+### The real win was TensorRT, not the precision
+
+| | PyTorch, Phase 2 | TensorRT fp16 | gain |
+|---|---|---|---|
+| Wan high-noise | 12,106 ms | 9,251 ms | **1.31x** |
+| Hunyuan, trimmed | ~18,088 ms | 8,924 ms | **2.03x** |
+
+And it pays most where PyTorch was worst. Phase 2 measured Hunyuan at 17% of
+an H200 (34% after the attention-mask trim) against Wan's 54%; that headroom is
+what TensorRT recovered.
+
+It also partly inverts Phase 2's headline. Per transformer call Hunyuan is now
+*faster* than Wan - 8,924 ms against 9,251 - having been 1.5x slower in
+PyTorch. Per clip the ordering holds, since Hunyuan runs 50 steps over 111,600
+tokens against Wan's 40 over 75,600 (~892 s against ~740 s), but "model choice
+is worth 3.7x" (1.86x after the trim) becomes about **1.21x** once both run as
+engines. Most of what Phase 2 attributed to architecture was a PyTorch
+utilisation problem.
+
+### What would be worth trying next
+
+The fp32 promotion is a property of the graph, not of FP8, so it is fixable:
+strip the model's `.float()` casts from the exported graph so a strongly-typed
+build has fp16 to honour. That is a concrete experiment with a measurable
+payoff and it has not been run. Until it is, the honest answer to the brief is
+that **FP8 does not pay on either video model, and TensorRT does.**
+
+## Plan sizes: four engines, four predictions, all within 0.34% of their floors
 
 | engine | kept share | floor | **measured ratio** | above floor | plan |
 |---|---|---|---|---|---|
