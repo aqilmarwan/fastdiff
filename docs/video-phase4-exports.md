@@ -1710,6 +1710,60 @@ right thing to serve. **The quality gate's first job is therefore to establish
 the prompt-length policy for the fp16 engines**, which have no such constraint,
 rather than to score an FP8 plan that cannot take the prompts.
 
+### The quality gate: what it costs, and why the floor has to be cross-container
+
+The harness itself already existed from Phase 3 (`inference/video_score.py`:
+metrics, `reference_profile`, `judge`) along with its scoring functions
+(`serverless/modal_video_score.py`). What was missing was a render that goes
+*through* a plan, which `render_wan_through_plans` now provides.
+
+**The floor is cross-container, and this halves the cost.** The first estimate
+assumed six seeds per configuration. `measure_noise_floor` already records why
+that is the wrong shape:
+
+> four runs in one process are byte-identical, and the same config rendered from
+> a separate `modal run` is not. The cross-container floor is the one an FP8
+> comparison has to clear, because an FP8 candidate is never built in the same
+> process as its reference.
+
+Runs inside one container would produce a near-zero floor and fail every honest
+candidate. So the floor is N *containers* at one seed, not N seeds in one
+container - which needs `MIN_REFERENCE_RUNS = 4` single-run containers rather
+than six multi-run ones, because `pixel_delta` is taken against the first run
+and n runs give n-1 samples of it. Both renders gained a `run_offset` so
+separate containers write distinct run indices under one tag, which is the
+layout `compare` reads.
+
+Measured per-clip costs at the envelope, from this phase's own numbers (both
+pipelines call the transformer twice per step, which Phase 2's totals confirm:
+984 s / 12.106 s = 81 calls for Wan's 40 steps):
+
+| per clip | calls | through the engine | PyTorch |
+|---|---|---|---|
+| Wan | 80 | 743 s + 12 s VAE = **12.6 min** | 984 s = **16.4 min** |
+| Hunyuan | 100 | 880 s + 16 s VAE = **14.9 min** | 1829 s = **30.5 min** |
+
+So Tier A - Wan's fp16 floor, its fp16 engine, and its FP8 engine - is about
+**3 GPU-hours**, not the 4.7 first quoted. The reduction is entirely the floor's
+shape.
+
+**The reference is rendered at fp16, not bf16.** `render_wan` gained a
+`precision` parameter for this. Comparing an fp16 engine against Phase 2's bf16
+reference would make dtype a second variable beside quantisation, and this is
+the re-baseline recorded as owed above. It is a parameter rather than a second
+function so the two renders cannot drift in any other respect.
+
+**One confound to record rather than hide.** The Wan FP8 plans on the volume are
+a mismatched pair: the high-noise plan is the fp32-demoted rebuild (14.54 GB)
+while the low-noise plan is the first build (14.60 GB), because only the
+high-noise expert was rebuilt once the latency question was settled. For a
+*latency* comparison that is irrelevant - they were timed separately. For a
+*quality* comparison it is a second variable, so either the low-noise plan is
+rebuilt demoted to match, or the FP8 verdict is reported with the mismatch
+stated. The fp16 pair has no such problem, which is another reason to run the
+fp16 gate first: if the fp16 engine does not reproduce the PyTorch reference,
+the FP8 question does not arise.
+
 ### Still owed regardless
 
 * **The fp16 quality re-baseline**, which the estimate did not include because
