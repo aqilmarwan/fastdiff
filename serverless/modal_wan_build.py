@@ -3076,6 +3076,41 @@ def inspect_plan_precision(plan: str = "") -> dict:
     return out
 
 
+
+def _decode_wan_latents(pipe, latents):
+    """The decode half of WanPipeline.__call__, run after the engines are freed.
+
+    Copied from diffusers' source rather than approximated, because the VAE has
+    to be the *reference render's* VAE in every respect for a quality comparison
+    to attribute a difference to the transformer:
+
+        latents = latents.to(vae.device, vae.dtype)
+        mean = tensor(config.latents_mean).view(1, z_dim, 1, 1, 1)
+        std  = 1.0 / tensor(config.latents_std).view(1, z_dim, 1, 1, 1)
+        latents = latents / std + mean
+        video = vae.decode(latents, return_dict=False)[0]
+        video = video_processor.postprocess_video(video, output_type=...)
+
+    It is split out because both plans plus their shared scratch hold ~122 GB
+    while they are idle during decode, and the fp32 VAE then has under a
+    gigabyte to work in - the first attempt died there with 823 MB free, trying
+    to allocate 1022 MB. Rendering to a latent, freeing the engines and
+    decoding afterwards is the only ordering that fits, and a latent is 9.7 MB
+    so holding several costs nothing.
+    """
+    import torch
+
+    vae = pipe.vae
+    latents = latents.to(vae.device, dtype=vae.dtype)
+    z_dim = vae.config.z_dim
+    mean = (torch.tensor(vae.config.latents_mean)
+            .view(1, z_dim, 1, 1, 1).to(latents.device, latents.dtype))
+    std = (1.0 / torch.tensor(vae.config.latents_std)
+           .view(1, z_dim, 1, 1, 1).to(latents.device, latents.dtype))
+    latents = latents / std + mean
+    video = vae.decode(latents, return_dict=False)[0]
+    return pipe.video_processor.postprocess_video(video, output_type="np")
+
 @app.function(image=engine_render_image, secrets=[HF_SECRET], gpu="H200",
               volumes={"/cache/hf": hf_cache, "/clips": clips,
                        "/onnx": onnx_cache, "/engines": engine_cache},
@@ -3123,7 +3158,7 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
     sys.path.insert(0, "/root/pipelines")
     sys.path.insert(0, "/root/inference")
     from render_timing import peak_vram_gb, reset_peak_vram, save_frames
-    from trt_runtime import load_engines_sharing_scratch
+    from trt_runtime import free_engines, load_engines_sharing_scratch
     from video_score import SCORING_PROMPTS
 
     from video_engines import WAN22_A14B, EngineTransformer
@@ -3246,9 +3281,10 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
     if guidance_2 is not None:
         call_kwargs["guidance_scale_2"] = guidance_2
 
+    # Denoise every run to a latent first; decode once the engines are gone.
+    pending = []
     for index in range(runs):
         run = run_offset + index          # see render_wan, same reason
-        where = f"/clips/wan/{tag}/run{run}"
         reset_peak_vram()
         for shim in shims.values():
             shim.calls = 0
@@ -3256,25 +3292,10 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
         result = pipe(prompt=prompt, height=height, width=width,
                       num_frames=frames, num_inference_steps=steps,
                       generator=torch.Generator("cuda").manual_seed(seed),
-                      output_type="np", **call_kwargs)
+                      output_type="latent", **call_kwargs)
         seconds = time.perf_counter() - start
-        video = result.frames[0]
-        save_frames(video, where)
-        if gif:
-            _write_gif(video, f"/clips/wan/{tag}/run{run}.gif")
-        clips.commit()
-
         high_calls = shims["high"].calls
         low_calls = shims["low"].calls
-        out["runs"].append({
-            "run": run, "where": where, "seconds": round(seconds, 1),
-            "peak_vram_gb": round(peak_vram_gb(), 1),
-            "engine_calls_high": high_calls, "engine_calls_low": low_calls,
-        })
-        print(f"[wtrt] run{run}: {seconds:.0f}s, "
-              f"{peak_vram_gb():.1f} GB peak, "
-              f"{high_calls} high-noise + {low_calls} low-noise engine calls",
-              flush=True)
         # Both experts must actually have run. A boundary that never trips would
         # render the whole trajectory on one plan and still produce a clip.
         if not high_calls or not low_calls:
@@ -3282,6 +3303,62 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
                 f"expert split degenerate: {high_calls} high-noise and "
                 f"{low_calls} low-noise calls at boundary_ratio {boundary}. "
                 f"One plan ran the whole trajectory, which is not the model.")
+        pending.append({
+            "run": run, "latents": result.frames,
+            "denoise_seconds": round(seconds, 1),
+            "peak_vram_gb": round(peak_vram_gb(), 1),
+            "engine_calls_high": high_calls, "engine_calls_low": low_calls,
+        })
+        print(f"[wtrt] run{run} denoised in {seconds:.0f}s, "
+              f"{peak_vram_gb():.1f} GB peak, {high_calls} high-noise + "
+              f"{low_calls} low-noise engine calls", flush=True)
+
+    denoise_peak = max(i["peak_vram_gb"] for i in pending)
+    # Order: the pipeline's references go first, then the shims that hold the
+    # engines, then the engines themselves - and the release is *measured*,
+    # because the first version of this assumed a dict.clear() plus
+    # gc.collect() was enough and the VAE then had 249 MB to decode into.
+    pipe.transformer = None
+    pipe.transformer_2 = None
+    shims.clear()
+    freed = free_engines(engines, label="wan experts")
+    gc.collect()
+    torch.cuda.empty_cache()
+    reset_peak_vram()
+    out["denoise_peak_vram_gb"] = denoise_peak
+    out["freed"] = freed
+    print(f"[wtrt] engines freed: released {freed['freed_gib']:.1f} GiB, "
+          f"{freed['free_gib']:.1f} GiB now free (denoise peak "
+          f"{denoise_peak:.1f} GB)", flush=True)
+    if freed["free_gib"] < 30.0:
+        raise RuntimeError(
+            f"only {freed['free_gib']:.1f} GiB free after closing both "
+            f"engines. Phase 2 puts Wan's fp32 VAE decode at roughly 20 GiB at "
+            f"this envelope, so decoding now would fail inside the VAE with a "
+            f"message about a few hundred megabytes and no mention of the "
+            f"engines. Something still holds a reference to the plans or their "
+            f"shared activation buffer.")
+    print(f"[wtrt] decoding {len(pending)} latent(s) with the reference VAE",
+          flush=True)
+
+    for item in pending:
+        run = item["run"]
+        where = f"/clips/wan/{tag}/run{run}"
+        start = time.perf_counter()
+        video = _decode_wan_latents(pipe, item.pop("latents"))
+        decode_seconds = time.perf_counter() - start
+        if isinstance(video, list):
+            video = video[0]
+        save_frames(video, where)
+        if gif:
+            _write_gif(video, f"/clips/wan/{tag}/run{run}.gif")
+        clips.commit()
+        item["where"] = where
+        item["decode_seconds"] = round(decode_seconds, 1)
+        item["decode_peak_vram_gb"] = round(peak_vram_gb(), 1)
+        out["runs"].append(item)
+        print(f"[wtrt] run{run} decoded in {decode_seconds:.0f}s "
+              f"({peak_vram_gb():.1f} GB peak) -> {where}", flush=True)
 
     print("[wtrt] " + json.dumps(out, indent=2), flush=True)
     return out

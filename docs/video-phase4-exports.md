@@ -1815,10 +1815,16 @@ raises with the scratch it asked for, the card's free memory, and the remedy.
 
 **For serving, when that phase comes:** the number to budget is the activation
 scratch, not the plan size, and one shared buffer per model is the difference
-between two experts fitting and not. The FP8 plans halve the weights (14.54 GB
-each) but not the scratch, so FP8's memory win is smaller in practice than the
-plan-size ratio suggests: 122 GB becomes 96 GB, a 1.27x rather than the 1.97x
-the weights alone would imply.
+between two experts fitting and not.
+
+This probably narrows FP8's remaining argument, and the word is "probably"
+because only the fp16 scratch has been measured. The FP8 plans halve the
+weights (14.54 GB against 27.3 GB each); *if* their scratch is also 67.8 GB,
+the resident footprint goes 122 GB -> 97 GB, a 1.26x rather than the 1.97x the
+weights alone imply. That conditional is worth resolving rather than assuming:
+FP8 kernels are different kernels and may well ask for a different workspace.
+`render_wan_through_plans` prints the shared scratch it allocated, so the FP8
+gate render measures it as a side effect.
 
 ### Still owed regardless
 

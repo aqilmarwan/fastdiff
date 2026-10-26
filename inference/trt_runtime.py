@@ -168,6 +168,29 @@ class TRTEngine:
                 f"both.")
         return context
 
+    def close(self) -> None:
+        """Release this engine's device memory, deterministically.
+
+        Dropping the last Python reference is not enough in practice. The
+        execution contexts hold the device-memory pointer, the deserialized
+        engine holds the weights, and both are pybind objects whose lifetime is
+        not tied to a `dict.clear()` the way a pure-Python object's would be. A
+        `gc.collect()` after clearing the containers left 111.6 GiB of a 139.8
+        GiB card in use, and the VAE decode then had 249 MB to work in.
+
+        Order matters: contexts first, then the engine, then the scratch. A
+        context outliving the buffer it points into is a use-after-free that
+        TensorRT will not warn about.
+        """
+        self.contexts = []
+        self._profile_for = {}
+        self.engine = None
+        # Only if this engine owns it. A shared buffer belongs to whoever
+        # allocated it, and releasing it here while a sibling engine still has
+        # contexts bound to it is precisely the use-after-free above.
+        if not getattr(self, "context_scratch_shared", False):
+            self._scratch = None
+
     def _context_for(self, shapes: "dict[str, tuple]"):
         """The context whose profile admits every input shape (cached by shape)."""
         if len(self.contexts) == 1:
@@ -284,6 +307,46 @@ def load_engines_sharing_scratch(plan_paths, labels=None) -> dict:
     # The buffer is referenced by every engine's `_scratch`, so it outlives this
     # function as long as any engine does. Returned in the mapping's order.
     return dict(zip(labels, engines))
+
+
+def free_engines(engines, label: str = "") -> dict:
+    """Close every engine and report what the card actually gave back.
+
+    Reported rather than assumed, because the first attempt assumed it:
+    clearing the containers and calling `gc.collect()` left 111.6 GiB in use on
+    a 139.8 GiB card, and the next allocation failed somewhere unrelated with a
+    message about 344 MB. A free that is not measured is not a free.
+
+    `engines` is the mapping from `load_engines_sharing_scratch`; it is emptied.
+    """
+    import gc
+
+    import torch
+
+    have_cuda = torch.cuda.is_available()
+    before = torch.cuda.mem_get_info()[0] if have_cuda else 0
+    # Hold the shared buffer until every context pointing into it is gone, then
+    # drop it exactly once.
+    shared = None
+    for engine in engines.values():
+        if getattr(engine, "context_scratch_shared", False):
+            shared = engine._scratch
+            engine._scratch = None
+        engine.close()
+    engines.clear()
+    shared = None
+    del shared
+    gc.collect()
+    if have_cuda:
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
+    after = torch.cuda.mem_get_info()[0] if have_cuda else 0
+    report = {"freed_gib": round((after - before) / (1 << 30), 1),
+              "free_gib": round(after / (1 << 30), 1)}
+    log.info("%sreleased %.1f GiB, %.1f GiB now free",
+             f"{label}: " if label else "", report["freed_gib"],
+             report["free_gib"])
+    return report
 
 
 def _torch_dtype(trt_dtype, torch):

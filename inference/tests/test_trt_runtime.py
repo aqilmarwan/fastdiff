@@ -96,9 +96,87 @@ def test_context_property_explains_a_deferred_engine():
         raise AssertionError("FAIL: an unbound engine must raise")
 
 
+def test_close_releases_contexts_engine_and_owned_scratch():
+    """Deterministic release, in an order that cannot leave a dangling pointer.
+
+    A context outliving the buffer it points into is a use-after-free TensorRT
+    does not warn about, so contexts go before the scratch.
+    """
+    engine = _bare_engine(1 << 20)
+    engine._trt = None
+    engine._profile_for = {"shape": "ctx"}
+    engine.contexts = ["ctx"]
+    engine.engine = "deserialized"
+    engine._scratch = "buffer"
+    engine.context_scratch_shared = False
+
+    engine.close()
+
+    assert engine.contexts == [], "FAIL: contexts must be dropped"
+    assert engine._profile_for == {}, "FAIL: the shape cache holds contexts"
+    assert engine.engine is None, "FAIL: the engine holds the weights"
+    assert engine._scratch is None, "FAIL: an owned scratch must be released"
+    print("[trt]   OK close releases contexts, engine and owned scratch")
+
+
+def test_close_does_not_release_a_shared_scratch():
+    """The buffer belongs to whoever allocated it.
+
+    Releasing it from the first engine while the second still has contexts
+    bound to it is the use-after-free this ordering exists to avoid.
+    """
+    engine = _bare_engine(1 << 20)
+    engine._trt = None
+    engine.contexts = ["ctx"]
+    engine.engine = "deserialized"
+    engine._scratch = "shared buffer"
+    engine.context_scratch_shared = True
+
+    engine.close()
+
+    assert engine.contexts == []
+    assert engine._scratch == "shared buffer", \
+        "FAIL: a shared buffer must outlive the engine that borrowed it"
+    print("[trt]   OK close leaves a shared scratch to its owner")
+
+
+def test_free_engines_reports_what_was_released():
+    """A free that is not measured is not a free.
+
+    The first version of the render assumed dict.clear() plus gc.collect() was
+    enough; 111.6 GiB of a 139.8 GiB card stayed in use and the failure
+    surfaced inside the VAE with a message about 344 MB.
+    """
+    from trt_runtime import free_engines
+
+    closed = []
+
+    class _Fake:
+        context_scratch_shared = True
+
+        def __init__(self, name):
+            self.name = name
+            self._scratch = "shared"
+
+        def close(self):
+            closed.append(self.name)
+
+    engines = {"high": _Fake("high"), "low": _Fake("low")}
+    report = free_engines(engines, label="test")
+
+    assert closed == ["high", "low"], f"FAIL: both must close, got {closed}"
+    assert engines == {}, "FAIL: the mapping must be emptied"
+    assert "freed_gib" in report and "free_gib" in report, \
+        f"FAIL: the report must state what was released, got {report}"
+    print("[trt]   OK free_engines closes every engine and reports the release")
+
+
 if __name__ == "__main__":
     test_missing_context_names_scratch_and_the_shared_remedy()
     test_a_real_context_passes_through()
     test_shared_scratch_too_small_is_refused_before_binding()
     test_context_property_explains_a_deferred_engine()
+    test_close_releases_contexts_engine_and_owned_scratch()
+    test_close_does_not_release_a_shared_scratch()
+    test_free_engines_reports_what_was_released()
     print("\nALL TRT RUNTIME TESTS PASSED")
