@@ -3,16 +3,17 @@ import { ArrowRight } from "lucide-react";
 
 import { FeedTile, MotionMedia } from "@/components/media";
 import { Container } from "@/components/site/Container";
-import { FOCUS_RING, LinkButton } from "@/components/ui";
+import { FOCUS_RING, LinkButton, Price } from "@/components/ui";
 import { fetchSellableVariants } from "@/lib/api/sellable";
 import type { InferenceVariant } from "@/lib/api/inference";
 import { BRAND } from "@/lib/brand";
 import { FALLBACK_VARIANTS } from "@/lib/catalog";
-import { CATEGORIES, allMedia, type MediaItem } from "@/lib/media";
+import { allMedia, modeStills, type MediaItem } from "@/lib/media";
 import { ANNOUNCED, galleryModels, isBenchmarked, typicalSeconds, type GalleryModel } from "@/lib/models";
 import { MODES, microsToUsd } from "@/lib/pricing/config";
-import { formatClipUsd } from "@/lib/pricing/format";
+import { formatClipUsd, formatSeconds } from "@/lib/pricing/format";
 import { VIDEO_MODES, clipSeconds, type VideoMode } from "@/lib/pricing/video";
+import { modeCards } from "@/lib/studio/modes";
 import { videoMarketed } from "@/lib/video/service";
 
 export const metadata: Metadata = {
@@ -40,9 +41,6 @@ async function variants(): Promise<InferenceVariant[]> {
   return [...byId.values()];
 }
 
-/** The feed's own tabs: a model's reel shows what it makes, not the comparison pairs or the per-mode set. */
-const FEED = new Set<string>(CATEGORIES.map((category) => category.id));
-
 /** Which manifest model a catalog family's outputs are filed under. */
 function mediaModel(family: string): MediaItem["model"] | null {
   if (/sdxl/i.test(family)) return "sdxl";
@@ -61,6 +59,8 @@ export default async function ModelsPage() {
   const products = galleryModels([...catalog].sort((a, b) => b.stepsPerSec - a.stepsPerSec));
   const families = [...new Set(products.map((model) => model.family))];
   const media = allMedia();
+  const cards = modeCards();
+  const video = videoMarketed();
 
   return (
     <Container>
@@ -75,9 +75,6 @@ export default async function ModelsPage() {
       {families.map((family) => {
         const engines = products.filter((model) => model.family === family);
         const model = mediaModel(family);
-        const reel = model
-          ? media.filter((item) => item.model === model && item.kind === "still" && FEED.has(item.category)).slice(0, 8)
-          : [];
         const engineIds = new Set(catalog.filter((variant) => variant.base === family).map((variant) => variant.id));
         const modes = MODES.filter((mode) => engineIds.has(mode.variantId));
         return (
@@ -99,28 +96,51 @@ export default async function ModelsPage() {
               ) : null}
             </div>
 
-            {reel.length ? (
-              <ul className="mt-10 grid grid-cols-2 gap-3 md:grid-cols-4" aria-label={`Made with ${family}`}>
-                {reel.map((item) => (
-                  <li key={item.id}>
-                    <FeedTile item={item} />
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            {/* One row per mode the family runs: what it is for, what it costs, and its own work. */}
+            {modes.map((mode) => {
+              const about = cards.find((each) => each.id === mode.id);
+              const reel = model ? modeStills(media, model, mode.id) : [];
+              if (!about) return null;
+              return (
+                <div key={mode.id} className="mt-12">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <h3 className="display text-2xl sm:text-3xl">{about.label}</h3>
+                    <Price usd={microsToUsd(about.priceMicros)} className="text-lg font-semibold" />
+                  </div>
+                  <p className="mt-2 max-w-3xl text-muted">
+                    {about.pitch}{" "}
+                    <span className="text-sm text-faint">
+                      {about.steps} steps on the {about.precision} engine
+                      {about.seconds ? `, about ${formatSeconds(about.seconds)} an image` : ""}
+                    </span>
+                  </p>
+                  {reel.length ? (
+                    <ul className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4" aria-label={`Made in ${about.label} mode`}>
+                      {reel.map((item) => (
+                        <li key={item.id}>
+                          <FeedTile item={item} />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              );
+            })}
 
             <EngineTable engines={engines} />
           </section>
         );
       })}
 
-      {videoMarketed() ? VIDEO_MODES.map((mode) => <VideoModel key={mode.id} mode={mode} clips={media.filter((item) => item.kind === "clip" && item.mode === mode.id).slice(0, 4)} />) : null}
+      {video ? VIDEO_MODES.map((mode) => <VideoModel key={mode.id} mode={mode} clips={media.filter((item) => item.kind === "clip" && item.mode === mode.id).slice(0, 4)} />) : null}
 
       <section aria-labelledby="announced" className="border-t border-line py-16">
         <h2 id="announced" className="display text-4xl">
           Coming next
         </h2>
         <ul className="mt-8 grid gap-4 md:grid-cols-2">
+          {/* The video models, until clips are on sale: named and credited, with no price or number before one is measured. */}
+          {video ? null : VIDEO_MODES.map((mode) => <VideoComing key={mode.id} mode={mode} />)}
           {ANNOUNCED.map((model) => (
             <li key={model.id} className="border border-line p-6">
               <p className="flex items-baseline justify-between gap-4">
@@ -290,5 +310,43 @@ function VideoModel({ mode, clips }: { mode: VideoMode; clips: MediaItem[] }) {
         </table>
       </div>
     </section>
+  );
+}
+
+/** A video model before clips are sold: what it will do and where it comes from, no price, no numbers. */
+function VideoComing({ mode }: { mode: VideoMode }) {
+  const sources = VIDEO_SOURCES[mode.id];
+  const link = `underline underline-offset-2 hover:text-muted ${FOCUS_RING}`;
+  return (
+    <li className="border border-line p-6">
+      <p className="flex items-baseline justify-between gap-4">
+        <span className="text-lg text-fg">{mode.model}</span>
+        <span className="font-mono text-xs text-faint">coming soon</span>
+      </p>
+      <p className="mt-3 text-sm leading-relaxed text-muted">
+        Video, as the studio&rsquo;s {mode.label} mode: {mode.pitch.charAt(0).toLowerCase()}
+        {mode.pitch.slice(1)} Five-second silent clips from a prompt or from an image, in 16:9 or 9:16.
+      </p>
+      <p className="mt-3 text-xs leading-relaxed text-faint">
+        {mode.licence} · not benchmarked yet · from{" "}
+        {sources.base.map((base, index) => (
+          <span key={base.url}>
+            <a href={base.url} target="_blank" rel="noreferrer" className={link}>
+              {base.label}
+            </a>
+            {index < sources.base.length - 1 ? " and " : ""}
+          </span>
+        ))}{" "}
+        by Wan-AI
+        {sources.distillation ? (
+          <>
+            , distilled by{" "}
+            <a href={sources.distillation.url} target="_blank" rel="noreferrer" className={link}>
+              {sources.distillation.label}
+            </a>
+          </>
+        ) : null}
+      </p>
+    </li>
   );
 }
