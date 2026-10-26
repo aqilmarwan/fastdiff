@@ -3123,7 +3123,7 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
     sys.path.insert(0, "/root/pipelines")
     sys.path.insert(0, "/root/inference")
     from render_timing import peak_vram_gb, reset_peak_vram, save_frames
-    from trt_runtime import TRTEngine
+    from trt_runtime import load_engines_sharing_scratch
     from video_score import SCORING_PROMPTS
 
     from video_engines import WAN22_A14B, EngineTransformer
@@ -3200,13 +3200,24 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
     gc.collect()
     torch.cuda.empty_cache()
 
+    # One activation buffer for both experts. Measured, not precautionary: each
+    # Wan plan at 720p asks TensorRT for 67.8 GB of scratch on top of 27.3 GB of
+    # weights, so two independently-allocated contexts need ~190 GB on a 141 GB
+    # card and the second one comes back as None. The experts never run at the
+    # same time - the loop picks one per step by timestep and synchronises - so
+    # one buffer is correct as well as necessary, and brings this to ~122 GB.
+    engines = load_engines_sharing_scratch(
+        [loaded["high"][0], loaded["low"][0]], labels=["high", "low"])
     shims = {}
     for role in ("high", "low"):
-        plan, dims = loaded[role]
-        engine = TRTEngine(plan)
-        shims[role] = EngineTransformer(engine, spec, dims, device="cuda",
-                                        dtype=torch.float16,
+        _, dims = loaded[role]
+        shims[role] = EngineTransformer(engines[role], spec, dims,
+                                        device="cuda", dtype=torch.float16,
                                         expert=f"{role}_noise")
+    shared = engines["high"].device_memory_bytes
+    print(f"[wtrt] shared activation scratch "
+          f"{max(e.device_memory_bytes for e in engines.values()) / (1 << 30):.1f} GiB "
+          f"(high needs {shared / (1 << 30):.1f} GiB)", flush=True)
     pipe.transformer = shims["high"]
     pipe.transformer_2 = shims["low"]
     pipe.to("cuda")
