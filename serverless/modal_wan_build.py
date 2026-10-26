@@ -2917,9 +2917,40 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
             del engine
             continue
 
-        for _ in range(warmup):
-            engine.infer(feeds)
-        torch.cuda.synchronize()
+        # Validate before timing. A plan that outputs NaN benchmarks perfectly
+        # - this function fed random tensors and never looked at the result,
+        # and every fp16 Wan figure it produced came from an engine whose
+        # output was 100% NaN. A latency number for a dead engine is worse
+        # than no number, because it is reproducible.
+        probe = engine.infer(feeds)
+        health: dict = {}
+        for name, value in probe.items():
+            flat = value.detach().float()
+            nan = int(torch.isnan(flat).sum())
+            inf = int(torch.isinf(flat).sum())
+            uniq = int(torch.unique(flat).numel())
+            health[name] = {"nan": nan, "inf": inf, "unique": uniq}
+            if nan or inf or uniq <= 1:
+                rows[plan.stem] = {
+                    "error": "degenerate output, not timed",
+                    "health": health,
+                    "plan_bytes": plan.stat().st_size,
+                }
+                print(f"[bench] {plan.stem}: REFUSED - output '{name}' has "
+                      f"{nan} NaN, {inf} inf, {uniq} unique value(s). The "
+                      f"engine runs and computes nothing; timing it would "
+                      f"produce a reproducible meaningless number.",
+                      flush=True)
+                break
+        else:
+            del probe
+            for _ in range(warmup):
+                engine.infer(feeds)
+            torch.cuda.synchronize()
+            rows[plan.stem] = {"health": health}
+        if "error" in rows.get(plan.stem, {}):
+            del engine
+            continue
 
         samples = []
         for _ in range(iters):
@@ -2929,6 +2960,7 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
             samples.append((time.perf_counter() - start) * 1000.0)
         samples.sort()
         rows[plan.stem] = {
+            "health": rows[plan.stem].get("health", {}),
             "plan_bytes": plan.stat().st_size,
             "median_ms": round(samples[len(samples) // 2], 2),
             "min_ms": round(samples[0], 2),
@@ -3516,3 +3548,164 @@ def probe_wan_vae_decode_memory(repo: str = WAN_CANDIDATES[0],
 
     print("[vmem] " + json.dumps(rows, indent=2), flush=True)
     return {"repo": repo, "z_dim": z_dim, "rows": rows}
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache,
+                       "/engines": engine_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=5400)
+def verify_plan_numerics(plan: str = "", expert: str = "high_noise",
+                         share_scratch: bool = False,
+                         compare_torch: bool = True,
+                         repo: str = WAN_CANDIDATES[0]) -> dict:
+    """Does this plan compute the right answer? The check that was missing.
+
+    `benchmark_video_plans` feeds random tensors and times the forward, so a
+    numerically dead engine benchmarks perfectly - and one did. The fp16 Wan
+    plans produced a clip of pure black (every pixel 0, one unique value) while
+    timing at 9.15 s/call, and every latency figure in this phase was taken on
+    plans whose output had never been looked at. The ONNX graph had an
+    equivalence gate against PyTorch; the built plan did not.
+
+    Two questions, in order, because the first needs no reference:
+
+      1. Is the engine's own output finite and non-degenerate? NaN, inf, or a
+         constant tensor is conclusive on its own.
+      2. Does it match the PyTorch transformer on the same inputs?
+
+    The engine runs first and its output is copied to the host, then the engine
+    is released before the PyTorch model loads. Sequentially, because together
+    they need ~117 GiB and the point of this function is to not fail for a
+    reason unrelated to what it is testing.
+
+    `share_scratch` reproduces the render's configuration, where both experts
+    bind one activation buffer. Off by default so a failure here is attributable
+    to the plan alone rather than to the sharing - that is the first thing to
+    separate.
+    """
+    import gc
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from trt_runtime import TRTEngine, free_engines, load_engines_sharing_scratch
+
+    from video_engines import HUNYUAN_15_720P, WAN22_A14B, video_dummies
+
+    engines_dir = pathlib.Path("/engines")
+    stem = plan or f"wan22-a14b-t2v-1280x720-81f-fp16-{expert}"
+    # The spec comes from the plan's own name, as benchmark_video_plans does.
+    # Hardcoding Wan's made this refuse every Hunyuan plan with "no dummy for
+    # encoder_hidden_states_2" - a check that cannot run on half the artifacts
+    # is not a gate.
+    spec = next((s for s in (HUNYUAN_15_720P, WAN22_A14B)
+                 if stem.startswith(s.name)), None)
+    if spec is None:
+        raise ValueError(
+            f"no spec matches plan name {stem!r}; expected it to start with "
+            f"one of {[s.name for s in (HUNYUAN_15_720P, WAN22_A14B)]}")
+    print(f"[vnum] spec {spec.name}, inputs {list(spec.transformer_inputs)}",
+          flush=True)
+    plan_path = engines_dir / f"{stem}.plan"
+    if not plan_path.exists():
+        raise FileNotFoundError(
+            f"no plan at {plan_path}; have "
+            f"{sorted(p.stem for p in engines_dir.glob('*.plan'))}")
+    dims = json.loads((pathlib.Path("/onnx") / stem / "dims.json").read_text())
+    print(f"[vnum] {plan_path.name} "
+          f"({plan_path.stat().st_size // (1 << 20)} MB), latent "
+          f"{dims['latent']}, {dims.get('precision')}", flush=True)
+
+    # Deterministic inputs, identical for both sides.
+    torch.manual_seed(0)
+    feeds = video_dummies(spec, {"latent": dims["latent"]}, device="cuda",
+                          dtype=torch.float16, text_len=spec.text_len)
+    host = {k: v.detach().cpu().clone() for k, v in feeds.items()}
+
+    if share_scratch:
+        other = "low_noise" if "high_noise" in stem else "high_noise"
+        sibling = engines_dir / f"{stem.replace(expert, other)}.plan"
+        engines = load_engines_sharing_scratch([plan_path, sibling],
+                                               labels=["target", "sibling"])
+        engine = engines["target"]
+        print(f"[vnum] sharing one buffer with {sibling.name}", flush=True)
+    else:
+        engine = TRTEngine(plan_path)
+        engines = {"target": engine}
+        print(f"[vnum] engine alone, {engine.device_memory_bytes / (1 << 30):.1f} "
+              f"GiB of its own scratch", flush=True)
+
+    bound = {n: feeds[n] for n in engine.inputs if n in feeds}
+    missing = [n for n in engine.inputs if n not in bound]
+    if missing:
+        raise RuntimeError(f"no dummy for engine inputs {missing}")
+    out = engine.infer(bound)
+    name, tensor = next(iter(out.items()))
+    engine_out = tensor.detach().float().cpu()
+
+    finite = torch.isfinite(engine_out)
+    report: dict = {
+        "plan": stem,
+        "plan_bytes": plan_path.stat().st_size,
+        "share_scratch": share_scratch,
+        "output_name": name,
+        "output_shape": list(engine_out.shape),
+        "nan": int(torch.isnan(engine_out).sum()),
+        "inf": int(torch.isinf(engine_out).sum()),
+        "finite_fraction": float(finite.float().mean()),
+        "unique": int(torch.unique(engine_out).numel()),
+        "min": float(engine_out[finite].min()) if finite.any() else None,
+        "max": float(engine_out[finite].max()) if finite.any() else None,
+        "mean": float(engine_out[finite].mean()) if finite.any() else None,
+        "std": float(engine_out[finite].std()) if finite.any() else None,
+    }
+    verdict = "finite and varied"
+    if report["nan"] or report["inf"]:
+        verdict = f"DEGENERATE: {report['nan']} NaN, {report['inf']} inf"
+    elif report["unique"] <= 1:
+        verdict = "DEGENERATE: constant output"
+    report["engine_verdict"] = verdict
+    print(f"[vnum] engine output {report['output_shape']}: {verdict}", flush=True)
+    print(f"[vnum]   nan {report['nan']}, inf {report['inf']}, "
+          f"unique {report['unique']}, mean {report['mean']}, "
+          f"std {report['std']}", flush=True)
+
+    free_engines(engines, label="plan under test")
+    del engine, out, tensor, bound, feeds
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    if compare_torch and spec is WAN22_A14B:
+        from diffusers import WanPipeline
+
+        sub = "transformer" if "high_noise" in stem else "transformer_2"
+        print(f"[vnum] loading PyTorch {sub} for the same inputs", flush=True)
+        pipe = WanPipeline.from_pretrained(repo, torch_dtype=torch.float16)
+        model = getattr(pipe, sub)
+        model.to("cuda").eval()
+        kwargs = {k: v.to("cuda") for k, v in host.items()}
+        with torch.no_grad():
+            ref = model(**kwargs, return_dict=False)[0]
+        ref = ref.detach().float().cpu()
+        delta = (engine_out - ref).abs()
+        scale = ref.abs().mean().clamp_min(1e-12)
+        report.update({
+            "torch_shape": list(ref.shape),
+            "torch_mean": float(ref.mean()),
+            "torch_std": float(ref.std()),
+            "max_abs_delta": float(delta.max()),
+            "mean_abs_delta": float(delta.mean()),
+            "relative": float(delta.mean() / scale),
+        })
+        print(f"[vnum] torch output mean {report['torch_mean']:.4f} "
+              f"std {report['torch_std']:.4f}", flush=True)
+        print(f"[vnum] delta: max {report['max_abs_delta']:.4g}, "
+              f"mean {report['mean_abs_delta']:.4g}, "
+              f"relative {report['relative']:.4g}", flush=True)
+
+    print("[vnum] " + json.dumps(report, indent=2), flush=True)
+    return report
