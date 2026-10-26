@@ -2401,17 +2401,61 @@ def demote_fp32_in_graph(onnx_path, out_path=None) -> dict:
                 attr.i = FLOAT16
                 casts += 1
 
-    inline, external = 0, []
-    for init in graph.initializer:
-        if init.data_type != FLOAT:
-            continue
-        if init.data_location == onnx.TensorProto.EXTERNAL:
-            external.append(init.name)
-            continue
-        values = numpy_helper.to_array(init).astype(np.float16)
-        demoted = numpy_helper.from_array(values, init.name)
-        init.CopyFrom(demoted)
-        inline += 1
+    # External fp32 initializers are converted too, by reading their bytes out
+    # of the sidecar. Leaving them was tried and is **worse than not demoting
+    # at all**: it gives every one of them an fp32 `B` against a demoted fp16
+    # `A`, and TensorRT refuses the build -
+    #
+    #   node_linear: IMatrixMultiplyLayer must have same input types.
+    #   `A` is of type Half and `B` is of type Float.
+    #
+    # A partial demotion creates mismatches that neither consistent precision
+    # would. They are small by construction: an fp32 weight in an fp16 export
+    # is one of diffusers' `_keep_in_fp32_modules` - rope, time_embedder,
+    # scale_shift_table, the norms - which measured 0.03B of Wan's 14.29B. The
+    # cap is a guard, not an expectation: anything larger is a real model
+    # weight that should never have been fp32, and converting it silently would
+    # hide that.
+    inline, converted, skipped = 0, 0, []
+    directory = onnx_path.parent
+    handles: dict = {}
+    budget = 512 * 1024 * 1024
+    spent = 0
+    try:
+        for init in graph.initializer:
+            if init.data_type != FLOAT:
+                continue
+            if init.data_location != onnx.TensorProto.EXTERNAL:
+                values = numpy_helper.to_array(init).astype(np.float16)
+                init.CopyFrom(numpy_helper.from_array(values, init.name))
+                inline += 1
+                continue
+            meta = {e.key: e.value for e in init.external_data}
+            location, length = meta.get("location"), int(meta.get("length", 0))
+            if location is None or length <= 0 or spent + length > budget:
+                skipped.append({"name": init.name, "bytes": length,
+                                "why": "no location" if location is None
+                                else "over the conversion budget"})
+                continue
+            handle = handles.get(location)
+            if handle is None:
+                handle = handles[location] = open(directory / location, "rb")
+            handle.seek(int(meta.get("offset", 0)))
+            raw = handle.read(length)
+            values = np.frombuffer(raw, dtype=np.float32).astype(np.float16)
+            dims = list(init.dims)
+            if values.size != int(np.prod(dims) if dims else 1):
+                skipped.append({"name": init.name, "bytes": length,
+                                "why": f"{values.size} values for dims {dims}"})
+                continue
+            init.CopyFrom(numpy_helper.from_array(
+                values.reshape(dims), init.name))
+            converted += 1
+            spent += length
+    finally:
+        for handle in handles.values():
+            handle.close()
+    external = [row["name"] for row in skipped]
 
     declared = 0
     for collection in (graph.input, graph.output, graph.value_info):
@@ -2427,17 +2471,23 @@ def demote_fp32_in_graph(onnx_path, out_path=None) -> dict:
         "onnx": str(out_path),
         "casts_retyped": casts,
         "inline_initializers_demoted": inline,
+        "external_initializers_converted": converted,
+        "external_bytes_read": spent,
         "declarations_retyped": declared,
         "external_fp32_initializers": external[:10],
         "external_fp32_count": len(external),
+        "skipped": skipped[:10],
     }
-    log.info("demoted fp32 to fp16: %d Cast nodes, %d inline initializers, "
-             "%d declarations%s", casts, inline, declared,
-             f", {len(external)} external left alone" if external else "")
+    log.info("demoted fp32 to fp16: %d Cast nodes, %d inline and %d external "
+             "initializers (%.1f MB read), %d declarations",
+             casts, inline, converted, spent / 1e6, declared)
     if external:
-        log.warning("%d external initializers are fp32 and were not converted "
-                    "- the weights should already be fp16, so this is a "
-                    "finding: %s", len(external), external[:4])
+        # Now genuinely a finding rather than a known gap: every fp32 weight
+        # small enough to be a keep-in-fp32 module has been converted, so
+        # what is left is too large to be one.
+        log.error("%d fp32 initializers could not be converted, which leaves "
+                  "the graph mixed and unbuildable: %s",
+                  len(external), skipped[:4])
     return report
 
 

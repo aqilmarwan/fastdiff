@@ -1328,6 +1328,7 @@ def test_demote_fp32_retypes_declarations_and_leaves_stash_type_alone():
     assert report["inline_initializers_demoted"] == 1, report
     assert report["declarations_retyped"] == 1, report
     assert report["external_fp32_count"] == 0, report
+    assert report["external_initializers_converted"] == 0, report
 
     casts = {n.name: next(a.i for a in n.attribute if a.name == "to")
              for n in after.node if n.op_type == "Cast"}
@@ -1343,6 +1344,65 @@ def test_demote_fp32_retypes_declarations_and_leaves_stash_type_alone():
                  for a in n.attribute if a.name == "stash_type")
     assert stash == 1, f"stash_type was changed to {stash}"
     print("[ok] fp32 declarations demoted; int64 and stash_type untouched")
+
+
+def test_demote_fp32_converts_external_weights_rather_than_leaving_a_mix():
+    """A partial demotion is worse than none, measured.
+
+    The first version of this pass skipped external fp32 initializers - the
+    weights live in a multi-gigabyte sidecar - and reported them. On Wan that
+    left 127 fp32 weights against freshly demoted fp16 activations, and
+    TensorRT refused the build outright:
+
+        node_linear: IMatrixMultiplyLayer must have same input types.
+        `A` is of type Half and `B` is of type Float.
+
+    Before demotion both operands were fp32 and it built. So the pass has to
+    convert them, which is safe because an fp32 weight in an fp16 export is one
+    of diffusers' `_keep_in_fp32_modules` and small - 0.03B of Wan's 14.29B.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        weight = np.arange(6, dtype=np.float32).reshape(2, 3) + 0.5
+        (root / "w.bin").write_bytes(weight.tobytes())
+
+        external = onnx.TensorProto()
+        external.name = "m.norm1.weight"
+        external.data_type = TensorProto.FLOAT
+        external.dims.extend([2, 3])
+        external.data_location = onnx.TensorProto.EXTERNAL
+        for key, value in (("location", "w.bin"), ("offset", "0"),
+                           ("length", str(weight.nbytes))):
+            entry = external.external_data.add()
+            entry.key, entry.value = key, value
+
+        graph = helper.make_graph(
+            [helper.make_node("MatMul", ["x", "m.norm1.weight"], ["out"],
+                              name="/node_linear")],
+            "g",
+            [helper.make_tensor_value_info("x", TensorProto.FLOAT16, [1, 2])],
+            [helper.make_tensor_value_info("out", TensorProto.FLOAT16, [1, 3])],
+            initializer=[external])
+        path = root / "e.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+
+        report = demote_fp32_in_graph(path)
+        after = onnx.load(str(path), load_external_data=False).graph
+
+    assert report["external_initializers_converted"] == 1, report
+    assert report["external_fp32_count"] == 0, report
+    assert report["external_bytes_read"] == weight.nbytes, report
+    init = after.initializer[0]
+    assert init.data_type == TensorProto.FLOAT16, init.data_type
+    assert init.data_location != onnx.TensorProto.EXTERNAL, "still external"
+    # The values survive the conversion, to fp16's precision.
+    got = numpy_helper.to_array(init)
+    assert np.allclose(got.astype(np.float32), weight, atol=1e-3), got
+    print("[ok] external fp32 weights converted in place, values intact")
 
 
 if __name__ == "__main__":
@@ -1377,4 +1437,5 @@ if __name__ == "__main__":
     test_recover_weight_names_matches_by_content_and_reports_ambiguity()
     test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list()
     test_demote_fp32_retypes_declarations_and_leaves_stash_type_alone()
+    test_demote_fp32_converts_external_weights_rather_than_leaving_a_mix()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
