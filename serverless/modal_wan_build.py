@@ -86,11 +86,19 @@ export_image = (
     )
     .env({
         "HF_HOME": "/cache/hf",
-        "PYTHONPATH": "/root/pipelines",
+        # inference/ as well as pipelines/: capture_wan_calibration reads the
+        # calibration prompt set from inference/video_score.py, which is where
+        # it has to live - that module keeps the calibration and scoring prompts
+        # disjoint and asserts it, so a second copy of the prompts next to the
+        # build code would be a second chance for them to overlap. The Hunyuan
+        # export image already mounted it; this one did not, and the capture
+        # died on the import after the container was up.
+        "PYTHONPATH": "/root/pipelines:/root/inference",
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
         "PYTORCH_ALLOC_CONF": "expandable_segments:True",
     })
     .add_local_dir("pipelines", "/root/pipelines", copy=True)
+    .add_local_dir("inference", "/root/inference", copy=True)
 )
 
 onnx_cache = modal.Volume.from_name("fastdiff-video-onnx", create_if_missing=True)
@@ -709,7 +717,8 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                          frames: int = 81, force: bool = False,
                          legacy: bool = False,
                          precision: str = "bf16",
-                         optimize: bool = False) -> dict:
+                         optimize: bool = False,
+                         tag: str = "") -> dict:
     """The high-precision ONNX for one Wan expert. CPU, one expert per call.
 
     `precision` is bf16 or fp16, and it is not a preference - see
@@ -749,8 +758,14 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                          f"got {precision!r}")
     subfolder = "transformer" if expert == "high_noise" else "transformer_2"
     shape = latent_shape(spec, height, width, frames)
+    # `tag` keeps variants side by side rather than overwriting. Needed because
+    # the optimiser is now a variable under test: optimize=False gives a graph
+    # whose weights keep their names, and TensorRT refuses to build it at the
+    # envelope ("Could not find any implementation", cheapest tactic 917 GB).
+    # Comparing the two requires having both.
     out = (pathlib.Path("/onnx")
-           / f"{spec.name}-{width}x{height}-{frames}f-{precision}-{expert}")
+           / f"{spec.name}-{width}x{height}-{frames}f-{precision}-{expert}"
+             f"{('-' + tag) if tag else ''}")
 
     if (out / "transformer.onnx").exists() and not force:
         print(f"[exp] already exported, reusing {out}", flush=True)
@@ -985,9 +1000,10 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
                    keep_list: str = "conservative", height: int = 720,
                    width: int = 1280, frames: int = 81,
                    force: bool = False, precision: str = "fp16",
-                   calibration_eps: str = "cuda:0",
+                   calibration_eps: str = "trt",
                    calibration_method: str = "max",
-                   samples: int = 8) -> dict:
+                   samples: int = 8,
+                   disable_mha_qdq: bool = True) -> dict:
     """FP8 for one Wan expert, calibrated on that expert's own steps.
 
     One keep-list, not two. Wan's per-block modulation is a bare
@@ -1120,8 +1136,30 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
             f"{graph_report['weight_initializers']} weight initializers.")
 
     out.mkdir(parents=True, exist_ok=True)
+
+    # The same 8-GiB-shaped mistake, one layer down. ModelOpt builds its own
+    # onnxruntime session and never exposes the TensorRT provider's workspace,
+    # and TensorRT silently drops any tactic whose scratch exceeds it - leaving
+    # the unfused attention tactic, which wants 457 GB at this envelope. The
+    # reference plan hit exactly that and built the moment the workspace went
+    # from 8 GiB to 64; this is the only lever on the session ModelOpt owns.
+    import os
+
+    os.environ.setdefault("ORT_TENSORRT_MAX_WORKSPACE_SIZE",
+                          str(64 << 30))
+    print(f"[fp8] ORT TensorRT workspace "
+          f"{int(os.environ['ORT_TENSORRT_MAX_WORKSPACE_SIZE']) / 2**30:.0f} GiB",
+          flush=True)
+
     from modelopt.onnx.quantization import quantize as onnx_quantize
 
+    # "trt", not "cuda:0", and this is forced rather than chosen. ModelOpt runs
+    # the graph three times before it writes anything - twice to decide which
+    # nodes to exclude, once to calibrate - and onnxruntime's CUDA provider
+    # does not fuse attention. At the locked envelope each of those runs asks
+    # for 457 GB for a single MatMul: 75,600^2 positions x 40 heads x 2 bytes,
+    # the whole score matrix materialised. The TensorRT provider fuses it,
+    # which is why ModelOpt's own default eps list ends with 'trt'.
     eps = [e.strip() for e in calibration_eps.split(",") if e.strip()]
     started = time.time()
     print(f"[fp8] quantising {src_dir.name} -> {out.name}, calibration "
@@ -1133,6 +1171,21 @@ def export_wan_fp8(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
         calibration_method=calibration_method,
         calibration_eps=eps,
         nodes_to_exclude=graph_report["nodes_to_exclude"],
+        # True, and not as a preference. ModelOpt decides whether attention
+        # MatMuls get Q/DQ by *running the graph* to read two integers off an
+        # attention input - seq_len and head_size - and onnxruntime does not
+        # fuse attention. At the locked envelope that asked for 457 GB for one
+        # MatMul (75,600^2 x 40 heads x 2 bytes, the entire score matrix) and
+        # the build died before calibration began. With this set the same
+        # function short-circuits on a name match and never executes anything.
+        #
+        # The cost is the thing section 8 is about: Phase 2 priced attention at
+        # 72% of Wan's FLOPs and 90% of Hunyuan's, so an engine built this way
+        # has FP8 acting on the projections alone. That is a real measurement
+        # of a real engine and a floor on what FP8 can be worth here, not an
+        # answer to whether attention *could* be quantised - which needs that
+        # shape lookup to stop being a forward pass.
+        disable_mha_qdq=disable_mha_qdq,
         use_external_data_format=True,
         high_precision_dtype="fp16",
         output_path=str(out / "transformer.onnx"),
@@ -1304,9 +1357,13 @@ def probe_legacy_export_cost(repo: str = WAN_CANDIDATES[0],
     return out
 
 
-@app.function(image=export_image, timeout=5400, memory=64_000, cpu=8.0)
+# A GPU now, any of them, for the reason the `device` parameter documents: the
+# quantiser takes a different code path on CUDA and that path may be the one
+# that traces.
+@app.function(image=export_image, timeout=5400, memory=64_000, cpu=8.0,
+              gpu=["L4", "A10G", "L40S", "A100", "H200"])
 def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
-                      width: int = 128) -> dict:
+                      width: int = 128, device: str = "cuda") -> dict:
     """Does the dynamo exporter still mangle ModelOpt's Q/DQ? Retest on torch 2.9.
 
     This is the test the brief asks for by name - "the FP8 path needs to be able
@@ -1329,6 +1386,34 @@ def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
     hours. The question is whether Q/DQ *survives the exporter*, and that is a
     property of the exporter rather than of the model's size - so paying for
     size here would buy nothing.
+
+    `device` matters and the first runs of this test got it wrong by omission.
+    They traced on CPU, and ModelOpt's quantiser dispatches on device:
+
+        if amax.numel() == 1:
+            outputs = cuda_ext.fake_tensor_quant(inputs, amax, ...)
+        else:
+            ...
+
+    with `_tensor_quant` - the Python fallback - reached only when the CUDA
+    extension is unavailable. That fallback contains
+
+        min_amax = amax.min()
+        if min_amax < 0:
+            raise ValueError("Negative values in amax")
+
+    which is a Python branch on a tensor value, and the frames confirmed it is
+    exactly where tracing dies: `GuardOnDataDependentSymNode: Eq(u0, 1)`. It is
+    pure validation - it raises or it continues, and changes no number - so on
+    CUDA, where the extension handles the quantisation, there may be no such
+    branch to trace at all.
+
+    Worth the GPU. If dynamo traces a quantised model, the **torch** route
+    reopens, and that route calibrates in PyTorch where attention fuses - the
+    ONNX route's 457 GB-per-MatMul problem exists only because calibration
+    moved into onnxruntime. The legacy exporter's 1,674 GB is likewise a
+    problem only because dynamo was unavailable; dynamo traces over FakeTensors
+    and costs roughly the weights.
     """
     import json
     import pathlib
@@ -1352,11 +1437,12 @@ def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
         in_channels=spec.latent_channels, out_channels=spec.latent_channels,
         text_dim=spec.text_dim, freq_dim=128, ffn_dim=256, num_layers=layers,
         qk_norm="rms_norm_across_heads", cross_attn_norm=True,
-    ).to(torch.bfloat16).eval()
+    ).to(torch.bfloat16).to(device).eval()
     narrow = type(spec)(**{**spec.__dict__, "name": "wan-tiny",
                            "text_len": 16, "text_len_max": 16})
     shape = latent_shape(narrow, height, width, frames)
-    dummies = video_dummies(narrow, shape, device="cpu", dtype=torch.bfloat16)
+    dummies = video_dummies(narrow, shape, device=device,
+                            dtype=torch.bfloat16)
     args = tuple(dummies[n] for n in narrow.transformer_inputs)
     print(f"[qdq] tiny WanTransformer3DModel, {layers} layers, "
           f"{shape['tokens']} tokens, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M params",
@@ -1389,7 +1475,8 @@ def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
             return out[0] if isinstance(out, (tuple, list)) else out
 
     results: dict = {"rescaled": rescaled, "norms_patched": norms,
-                     "tokens": shape["tokens"],
+                     "tokens": shape["tokens"], "device": device,
+                     "cuda_available": torch.cuda.is_available(),
                      "torch": torch.__version__, "onnx": onnx.__version__,
                      "modelopt": getattr(
                          __import__("modelopt"), "__version__", "unknown")}
@@ -1418,11 +1505,32 @@ def retest_dynamo_qdq(layers: int = 2, frames: int = 1, height: int = 128,
             cause = exc
             while getattr(cause, "__cause__", None) is not None:
                 cause = cause.__cause__
+            # And the frames, because "dynamo cannot trace a quantised model"
+            # is a conclusion, not a cause. The same shape of conclusion about
+            # Wan's bf16 export turned out to be one line of diffusers, and
+            # reading it was what fixed it. An unbacked symbol comes from a
+            # specific expression in specific code; this prints which.
+            import traceback
+
+            frames = traceback.extract_tb(cause.__traceback__)
+            interesting = [
+                f"{f.filename.split('/')[-1]}:{f.lineno} in {f.name}: "
+                f"{(f.line or '').strip()}"
+                for f in frames
+                if "modelopt" in f.filename or "diffusers" in f.filename
+                or "/root/" in f.filename]
             results[label] = {
                 "exported": False,
                 "error": f"{type(exc).__name__}: {exc}"[:200],
-                "root_cause": f"{type(cause).__name__}: {cause}"[:600]}
+                "root_cause": f"{type(cause).__name__}: {cause}"[:600],
+                "our_frames": interesting[-8:],
+                "all_frames_tail": [
+                    f"{f.filename.split('/')[-1]}:{f.lineno} in {f.name}: "
+                    f"{(f.line or '').strip()}" for f in frames[-6:]]}
         row = results[label]
+        if not row["exported"]:
+            for frame in row.get("our_frames") or row.get("all_frames_tail", []):
+                print(f"[qdq]   {label} frame: {frame[:170]}", flush=True)
         print(f"[qdq] {label:6s}: " + (
             f"{row['quantize_linear']} QuantizeLinear, "
             f"{row['dequantize_linear']} DequantizeLinear, "
@@ -1556,6 +1664,29 @@ def check_onnx_ptq_route() -> dict:
         out["mha_dispatch"] = ["\n".join(lines[max(0, i - 6):i + 10])
                                for i in anchors[:2]]
 
+        # Does disable_mha_qdq let the MHA analysis skip *running* the graph?
+        # That is now the question the route turns on. The analysis called
+        # get_extended_model_outputs, which executes the graph in onnxruntime,
+        # and ORT does not fuse attention - so at the locked envelope it asked
+        # for 457 GB for one MatMul (75,600^2 x 40 heads x 2 bytes, the whole
+        # score matrix) and the build died before calibration started.
+        from modelopt.onnx.quantization.graph_utils import (
+            find_nodes_from_mha_to_exclude)
+
+        mha_source = inspect.getsource(find_nodes_from_mha_to_exclude)
+        # Numbered, and only the executable lines, because the question is one
+        # of *order*: does the disable_mha_qdq branch return before or after the
+        # call that runs the graph.
+        body = [line for line in mha_source.splitlines()
+                if line.strip() and not line.strip().startswith("#")]
+        start = next((i for i, line in enumerate(body)
+                      if line.strip().endswith('"""') and i > 2), 0)
+        out["mha_source_body"] = [
+            f"{i}: {line}" for i, line in enumerate(body[start + 1:], start + 1)]
+        out["mha_mentions_disable"] = [
+            line.strip() for line in mha_source.splitlines()
+            if "disable_mha_qdq" in line or "return" in line][:12]
+
         # And whichever module implements the mode dispatch.
         import modelopt.onnx.quantization as q
 
@@ -1563,6 +1694,24 @@ def check_onnx_ptq_route() -> dict:
             n for n in dir(q) if not n.startswith("_"))[:30]
     except Exception as exc:                            # noqa: BLE001 - reported
         out["mentions_fp8"] = f"{type(exc).__name__}: {exc}"[:200]
+
+    # Which execution providers exist, because the FP8 builds ask for
+    # calibration on "cuda:0" and `nvidia-modelopt[onnx]` pulls plain
+    # `onnxruntime`, which is CPU-only. A build that silently calibrates on CPU
+    # would still produce an engine; it would just take the better part of a day
+    # doing 8 forwards at 111,600 tokens on a host, with an idle H200 attached.
+    try:
+        import onnxruntime as ort
+
+        out["onnxruntime"] = {
+            "version": ort.__version__,
+            "providers": list(ort.get_available_providers()),
+            "has_cuda": "CUDAExecutionProvider" in ort.get_available_providers(),
+            "has_tensorrt": "TensorrtExecutionProvider"
+            in ort.get_available_providers(),
+        }
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["onnxruntime"] = f"{type(exc).__name__}: {exc}"[:200]
 
     print(f"\n[ptq] {json.dumps(out, indent=2)}", flush=True)
     return out
@@ -1596,6 +1745,25 @@ def prove_onnx_fp8_route(layers: int = 2, frames: int = 1, height: int = 128,
          route, where missing it builds a perfectly good INT8 engine and nothing
          says so.
       3. The graph still has its inputs and output, so it is still the model.
+
+    **What this proof could not show, and did not.** It runs two layers at
+    128x128 on the CPU provider, and both of those were deliberate - the point
+    was to cost nothing. The consequence is that it validated the route's
+    *mechanism* and said nothing about its *feasibility at the envelope*, which
+    turned out to be the harder question:
+
+      * ModelOpt runs the graph three times before writing anything, twice to
+        choose exclusions and once to calibrate. At 64 tokens that is free. At
+        75,600 tokens, onnxruntime's CUDA provider does not fuse attention and
+        asks for **457 GB** for a single MatMul - 75,600^2 x 40 heads x 2 bytes,
+        the whole score matrix. The real build died on it twice.
+      * `calibration_eps="cpu"` here is what kept this cheap, and it is also
+        what hid that. The envelope build needs `trt`, the one provider that
+        fuses attention, which is why ModelOpt's own default list ends with it.
+
+    A proof sized to be free cannot discover a cost. That is not a reason to
+    skip it - it caught the zero-point question for pennies - but its scope
+    belongs next to its conclusion.
     """
     import json
     import pathlib
@@ -2072,7 +2240,8 @@ def build_wan_plan(precision: str = "fp16",
                    keep_list: str = "conservative",
                    height: int = 720, width: int = 1280,
                    frames: int = 81, reference: str = "fp16",
-                   force: bool = False) -> dict:
+                   force: bool = False,
+                   workspace_gib: int = 64) -> dict:
     """Build one TensorRT plan, and price it against its reference. Section 8.5.
 
     One expert per call, as everywhere else on this model.
@@ -2100,7 +2269,8 @@ def build_wan_plan(precision: str = "fp16",
     import sys
 
     sys.path.insert(0, "/root/pipelines")
-    from video_engines import WAN22_A14B, build_video_plan, plan_size_ratio
+    from video_engines import (WAN22_A14B, build_video_plan, latent_shape,
+                               plan_size_ratio, video_profiles)
 
     spec = WAN22_A14B
     if expert not in spec.experts:
@@ -2121,7 +2291,30 @@ def build_wan_plan(precision: str = "fp16",
         result = {"plan": str(plan), "bytes": plan.stat().st_size,
                   "reused": True}
     else:
-        result = build_video_plan(onnx_dir, plan, precision)
+        # Computed from the spec, not read from the profiles.json beside the
+        # graph. That file is written at export time and a stale one is the
+        # exact failure this build already hit once: Wan traces its text axis
+        # static and an older profiles.json offered a 1..512 range, which
+        # TensorRT rejects outright -
+        #
+        #   Input tensor encoder_hidden_states has static dimensions that don't
+        #   match kMIN dimensions in profile index 0.
+        #
+        # One source of truth, and the file beside the plan is rewritten from
+        # it so the artifact records what it was actually built with.
+        shape = latent_shape(spec, height, width, frames)
+        profiles = video_profiles(spec, shape)
+        # Exposed, because 64 GiB is a measured default and not a law.
+        # TensorRT drops any tactic whose scratch exceeds it and then reports
+        # "Could not find any implementation", naming neither workspace nor the
+        # kernel it wanted - so when a build fails that way, this is the first
+        # thing to move.
+        result = build_video_plan(onnx_dir, plan, precision, profiles=profiles,
+                                  workspace_gib=workspace_gib)
+        (onnx_dir / "profiles.json").write_text(
+            json.dumps({k: [list(s) for s in v]
+                        for k, v in profiles.items()}, indent=2) + "\n")
+        onnx_cache.commit()
         engine_cache.commit()
     result["onnx_dir"] = str(onnx_dir)
     print(f"[plan] {plan.name}: {result['bytes'] / 1e9:.2f} GB", flush=True)
@@ -2153,3 +2346,672 @@ def build_wan_plan(precision: str = "fp16",
                   flush=True)
     print(f"\n[plan] {json.dumps(result, indent=2, default=str)}", flush=True)
     return result
+
+
+@app.function(image=export_image, timeout=1800, memory=16_000)
+def inspect_onnxscript_passes() -> dict:
+    """Can the exporter's optimiser be run in halves? CPU, seconds.
+
+    This decides the whole `optimize=False` strategy rather than one more
+    assertion. The exporter's `optimize=True` does two separable things:
+
+      * **constant folding**, which TensorRT depends on - it needs a
+        ReduceMean's axes to be an initializer, and an unoptimised export feeds
+        them from `Reshape(initializer, initializer)`, whose *result* is a
+        computed tensor;
+      * **rewriting and fusion**, which renames every tensor it touches -
+        including `proj_out`, and that is what costs the keep-list the ability
+        to name what it protects.
+
+    Only the second is unwanted. Folding a constant creates a new name for the
+    folded constant and leaves weights alone, so if the folding pass can be run
+    on its own, both requirements are satisfied at once and the hand-written
+    canonicalisations stop accumulating.
+
+    Reports what the installed onnxscript actually exposes. The alternative is
+    writing a constant folder for a "safe subset" of shape operators, which
+    means evaluating operators rather than moving them - a different class of
+    change, and one worth avoiding if a maintained implementation is one import
+    away.
+    """
+    import inspect
+    import json
+
+    out: dict = {}
+    try:
+        import onnxscript
+
+        out["onnxscript_version"] = getattr(onnxscript, "__version__", "n/a")
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["onnxscript"] = f"{type(exc).__name__}: {exc}"[:200]
+        print(f"\n[pass] {json.dumps(out, indent=2)}", flush=True)
+        return out
+
+    for name in ("onnxscript.optimizer", "onnxscript.rewriter",
+                 "onnxscript.ir.passes.common"):
+        try:
+            module = __import__(name, fromlist=["__doc__"])
+        except Exception as exc:                        # noqa: BLE001 - reported
+            out[name] = f"{type(exc).__name__}: {exc}"[:200]
+            continue
+        entry: dict = {"callables": sorted(
+            n for n, o in vars(module).items()
+            if callable(o) and not n.startswith("_"))}
+        for interesting in ("optimize", "fold_constants", "basic_constant_propagation",
+                            "inline", "rewrite"):
+            fn = getattr(module, interesting, None)
+            if fn is None:
+                continue
+            try:
+                entry[f"{interesting}_signature"] = str(inspect.signature(fn))[:500]
+            except (TypeError, ValueError):
+                entry[f"{interesting}_signature"] = "unavailable"
+        out[name] = entry
+
+    # And what torch itself calls, since that is the behaviour being split.
+    try:
+        from torch.onnx._internal.exporter import _onnx_program
+
+        source = inspect.getsource(_onnx_program.ONNXProgram.optimize)
+        out["torch_optimize_body"] = source[-500:]
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["torch_optimize_body"] = f"{type(exc).__name__}: {exc}"[:200]
+
+    print(f"\n[pass] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+@app.function(image=export_image, timeout=1800, memory=16_000)
+def inspect_amax_guard() -> dict:
+    """The one line that blocks dynamo on a quantised model. CPU, seconds.
+
+    The frames put it exactly here:
+
+        tensor_quant.py:619 in _tensor_quant: if min_amax < 0:
+
+    which is a Python branch on a tensor value, and under torch.export that
+    tensor is fake - so the comparison produces an unbacked symbol and tracing
+    dies with `Eq(u0, 1)`. Precisely the shape of the diffusers line that
+    blocked Wan's bf16 export (`self.scale_shift_table.to(temb.device)`), and
+    that one turned out to be fixable without changing a number.
+
+    This matters more than one export. The torch route calibrates in **PyTorch**,
+    where attention fuses - Phase 2 ran the whole pipeline in 77.9 GB - while
+    the ONNX route calibrates in onnxruntime, where attention does not fuse and
+    one MatMul asks for 457 GB at this envelope. If dynamo can be unblocked, the
+    better route reopens and that constraint disappears; the legacy exporter's
+    1,674 GB is only a problem *because* dynamo was unavailable.
+
+    So the question is whether the branch is a validation check that export can
+    skip, or load-bearing arithmetic. Printed, not guessed: a patch over
+    someone else's quantisation maths needs to be read first.
+    """
+    import inspect
+    import json
+
+    out: dict = {}
+    try:
+        from modelopt.torch.quantization import tensor_quant
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["error"] = f"{type(exc).__name__}: {exc}"[:200]
+        print(f"\n[amax] {json.dumps(out, indent=2)}", flush=True)
+        return out
+
+    source = inspect.getsource(tensor_quant)
+    lines = source.splitlines()
+    out["module_file"] = tensor_quant.__file__
+
+    # The guard in context, by searching for it rather than trusting a line
+    # number that moves with every release.
+    hits = [i for i, line in enumerate(lines) if "min_amax < 0" in line]
+    out["guard_context"] = {}
+    for i in hits:
+        out["guard_context"][str(i + 1)] = "\n".join(
+            lines[max(0, i - 14):i + 12])
+
+    # And how the dispatch reaches it, since a non-legacy path might not.
+    picks = [i for i, line in enumerate(lines)
+             if "legacy_quant_func" in line or "_tensor_quant(" in line]
+    out["dispatch"] = {str(i + 1): "\n".join(lines[max(0, i - 10):i + 4])
+                       for i in picks[:3]}
+    out["public_callables"] = sorted(
+        n for n, o in vars(tensor_quant).items()
+        if callable(o) and not n.startswith("__"))[:20]
+
+    # On CUDA the quantiser traces, and then the *exporter* has nowhere to send
+    # `tensorrt.quantize_op`. So the question changes from "can this be traced"
+    # to "does ModelOpt ship the ONNX lowering for its own op, or a supported
+    # dynamo export path". Asked of the package rather than assumed either way.
+    for name in ("modelopt.torch.quantization.export_onnx",
+                 "modelopt.torch.quantization.plugins",
+                 "modelopt.torch.export"):
+        try:
+            module = __import__(name, fromlist=["__doc__"])
+        except Exception as exc:                        # noqa: BLE001 - reported
+            out[name] = f"{type(exc).__name__}: {exc}"[:160]
+            continue
+        out[name] = sorted(n for n, o in vars(module).items()
+                           if callable(o) and not n.startswith("_"))[:24]
+
+    # And whether a symbolic is registered for the legacy exporter, which would
+    # be the thing to port into a dynamo translation table.
+    try:
+        import torch
+
+        out["op_exists"] = hasattr(torch.ops, "tensorrt")
+        if out["op_exists"]:
+            out["tensorrt_ops"] = sorted(
+                n for n in dir(torch.ops.tensorrt) if not n.startswith("_"))
+    except Exception as exc:                            # noqa: BLE001 - reported
+        out["op_exists"] = f"{type(exc).__name__}: {exc}"[:160]
+
+    for key, value in out.items():
+        if key in ("guard_context", "dispatch"):
+            for where, snippet in value.items():
+                print(f"\n[amax] === {key} at line {where} ===", flush=True)
+                for line in snippet.splitlines():
+                    print(f"[amax] {line[:150]}", flush=True)
+        else:
+            print(f"[amax] {key}: {str(value)[:300]}", flush=True)
+    return out
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
+def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
+                     precision: str = "fp16", samples: int = 8,
+                     force: bool = False) -> dict:
+    """Per-module amax for one Wan expert, in PyTorch. The FP8 scales.
+
+    Replaces the calibration half of a route that cannot run here. ModelOpt's
+    ONNX path needs three forward passes through onnxruntime, which does not
+    fuse attention and therefore asked for 457 GB for a single MatMul at this
+    envelope. These are the same forwards in PyTorch, where attention fuses and
+    Phase 2 ran the entire pipeline in 77.9 GB.
+
+    The captured calibration is replayed rather than re-generated: it is already
+    on the volume, already split by expert, and already checked so that every
+    sample falls on its own side of the integer boundary. Nothing about the
+    scales depends on re-running the pipeline.
+
+    `precision` selects which dtype the amax is measured in, and it should match
+    the graph the scales will be written into - fp16 by default, because that is
+    what the reference plan and the FP8 graph both are.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from model_probe import read_config
+    from video_engines import WAN22_A14B, capture_quant_amax
+
+    spec = WAN22_A14B
+    if expert not in spec.experts:
+        raise ValueError(f"expert must be one of {spec.experts}, got {expert!r}")
+    dtypes = {"bf16": torch.bfloat16, "fp16": torch.float16}
+    if precision not in dtypes:
+        raise ValueError(f"precision must be one of {sorted(dtypes)}")
+    subfolder = "transformer" if expert == "high_noise" else "transformer_2"
+
+    root = pathlib.Path("/onnx")
+    calib_dir = root / f"{spec.name}-calibration"
+    out = root / f"{spec.name}-amax-{precision}-{expert}.json"
+    if out.exists() and not force:
+        print(f"[amax] already captured, reusing {out}", flush=True)
+        return {**json.loads(out.read_text()), "reused": True}
+
+    path = calib_dir / f"samples-{expert}.pt"
+    if not path.exists():
+        raise RuntimeError(
+            f"no calibration for {expert} at {path}; run "
+            f"capture_wan_calibration first. The two experts see disjoint "
+            f"sigma ranges, so one calibrated on the other's steps collects "
+            f"ranges for forwards it never runs.")
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors, written and read only by this repo inside one Modal volume, and every load passes weights_only=True
+    captured = torch.load(path, map_location="cpu", weights_only=True)
+
+    cfg = read_config(repo, f"{subfolder}/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    tf = cls.from_pretrained(repo, subfolder=subfolder,
+                             dtype=dtypes[precision]).to("cuda").eval()
+    print(f"[amax] {cfg['_class_name']} {expert} in {precision}, "
+          f"{sum(p.numel() for p in tf.parameters()) / 1e9:.2f}B params",
+          flush=True)
+
+    report = capture_quant_amax(tf, captured, spec, device="cuda",
+                               limit=samples)
+    report.update({"repo": repo, "expert": expert, "precision": precision,
+                   "calibration": str(path)})
+    out.write_text(json.dumps(report, indent=2) + "\n")
+    onnx_cache.commit()
+
+    rows = report["amax"]
+    worst = sorted(rows.items(), key=lambda kv: -kv[1]["input"])[:5]
+    print(f"[amax] {report['modules']} modules over {report['forwards']} "
+          f"forwards; widest input ranges:", flush=True)
+    for name, row in worst:
+        print(f"[amax]   {row['input']:12.2f}  weight {row['weight']:8.3f}  "
+              f"{name}", flush=True)
+    print(f"\n[amax] wrote {out}", flush=True)
+    if report["never_called"] or report["zero_input_amax"]:
+        print(f"[amax] no usable range for "
+              f"{len(report['never_called']) + len(report['zero_input_amax'])} "
+              f"modules; they will be left in high precision", flush=True)
+    return report
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=8.0, timeout=7200)
+def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
+                  height: int = 720, width: int = 1280, frames: int = 81,
+                  precision: str = "fp16", force: bool = False) -> dict:
+    """Write the FP8 graph from PyTorch-captured scales. CPU, no ModelOpt.
+
+    The second half of the route that replaces the blocked one. The reference
+    graph is copied, Q/DQ inserted around every quantisable GEMM the keep-list
+    does not hold, and the result read back - all on CPU, because inserting
+    nodes into a protobuf costs nothing and the weights are never touched.
+
+    No onnxruntime anywhere in it, which is the point: ModelOpt's path needed
+    three executions of this graph and onnxruntime cannot execute it at this
+    envelope.
+
+    The keep-list is priced twice, as it is on every other path here - once on
+    the graph and once on a meta-device model - and the build refuses if they
+    disagree, because a keep-list that did not survive the move would quantise
+    modulation while reporting that it did not.
+    """
+    import json
+    import pathlib
+    import shutil
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import (materialise_from_config, param_rows,
+                             quantised_param_share, read_config)
+    from video_engines import (WAN22_A14B, graph_keep_list, insert_fp8_qdq,
+                               inspect_fp8_graph, latent_shape, video_profiles)
+
+    spec = WAN22_A14B
+    if expert not in spec.experts:
+        raise ValueError(f"expert must be one of {spec.experts}")
+    if keep_list not in spec.keep_lists:
+        raise ValueError(f"keep_list must be one of {sorted(spec.keep_lists)}")
+    keep = spec.keep_lists[keep_list]
+    subfolder = "transformer" if expert == "high_noise" else "transformer_2"
+    shape = latent_shape(spec, height, width, frames)
+    root = pathlib.Path("/onnx")
+    stem = f"{spec.name}-{width}x{height}-{frames}f"
+    src_dir = root / f"{stem}-{precision}-{expert}"
+    out = root / f"{stem}-fp8-{keep_list}-{expert}"
+    amax_path = root / f"{spec.name}-amax-{precision}-{expert}.json"
+
+    if (out / "transformer.onnx").exists() and not force:
+        print(f"[fp8] already written, reusing {out}", flush=True)
+        onnx_cache.commit()
+        return {"onnx_dir": str(out), "reused": True, "expert": expert}
+    if not (src_dir / "transformer.onnx").exists():
+        raise RuntimeError(f"no {precision} graph at {src_dir}")
+    if not amax_path.exists():
+        raise RuntimeError(
+            f"no scales at {amax_path}; run capture_wan_amax --expert "
+            f"{expert} first. Writing Q/DQ without them would be writing "
+            f"scales of nothing.")
+    amax = json.loads(amax_path.read_text())
+
+    graph_report = graph_keep_list(src_dir / "transformer.onnx", keep)
+    cfg = read_config("Wan-AI/Wan2.2-T2V-A14B-Diffusers",
+                      f"{subfolder}/config.json")
+    torch_report = quantised_param_share(
+        param_rows(materialise_from_config(cfg)),
+        exact=keep.get("exact", ()), contains=keep.get("contains", ()))
+    torch_quantisable = (torch_report["quantised_params"]
+                         + torch_report["kept_by_keeplist_params"])
+    torch_kept_share = (torch_report["kept_by_keeplist_params"]
+                        / torch_quantisable)
+    drift = abs(torch_kept_share - graph_report["kept_weight_share"])
+    print(f"[fp8] keep-list '{keep_list}': graph "
+          f"{graph_report['kept_weight_share']:.4%} vs meta model "
+          f"{torch_kept_share:.4%}, drift {drift:.2e}; plan-size floor "
+          f"{graph_report['predicted_plan_ratio_floor']:.3f}", flush=True)
+    if drift > 0.01:
+        raise RuntimeError(
+            f"the keep-list did not survive the move to the graph: "
+            f"{torch_kept_share:.2%} on the model, "
+            f"{graph_report['kept_weight_share']:.2%} on the graph")
+    if graph_report["unmatched_patterns"]:
+        raise RuntimeError(
+            f"keep-list patterns resolve on the model but not on the graph: "
+            f"{graph_report['unmatched_patterns']}")
+
+    # Copy, then rewrite the copy's protobuf. The external data is hard-linked
+    # where the filesystem allows it, because 28.7 GB of weights are identical
+    # between the reference and the quantised graph - only the node list differs.
+    # Cleared first, because this directory may hold another tool's debris.
+    # The earlier ModelOpt attempts wrote their intermediates here -
+    # transformer_named, transformer_named_extended, transformer_reconciled -
+    # at 106.7 GiB each, four times the 26.7 GiB of fp16 weights because
+    # ModelOpt's preprocessing converts to fp32. 293 GiB of a volume, and a
+    # `bytes_on_disk` of 343 GB for a graph that is 26.7, which is the kind of
+    # number that gets reported as a finding.
+    out.mkdir(parents=True, exist_ok=True)
+    stale = [f for f in out.iterdir()
+             if f.is_file() and not f.name.startswith("transformer.onnx")]
+    for f in stale:
+        f.unlink()
+    for f in out.iterdir():
+        if f.is_file() and f.name.startswith("transformer_"):
+            f.unlink()
+    if stale:
+        print(f"[fp8] cleared {len(stale)} stale file(s) from {out.name}",
+              flush=True)
+
+    for item in sorted(src_dir.iterdir()):
+        if not item.is_file():
+            continue
+        target = out / item.name
+        if target.exists():
+            target.unlink()
+        try:
+            target.hardlink_to(item)
+        except OSError:
+            shutil.copy2(item, target)
+    print(f"[fp8] staged {src_dir.name} -> {out.name}", flush=True)
+
+    # The floor is how many GEMMs *should* be quantised - every weighted one
+    # the keep-list does not hold - not the number it holds. Wan has 407 weight
+    # initializers and a keep-list over 7 nodes, so anything far below 400
+    # means the insertion silently skipped most of the model.
+    expected = max(1, graph_report["weight_initializers"]
+                   - graph_report["node_count"])
+    written = insert_fp8_qdq(out / "transformer.onnx", amax, keep,
+                             min_expected=expected)
+    print(f"[fp8] expected at least {expected} quantised GEMMs "
+          f"({graph_report['weight_initializers']} weight initializers less "
+          f"{graph_report['node_count']} held by the keep-list)", flush=True)
+    checked = inspect_fp8_graph(out / "transformer.onnx",
+                               expected_inputs=spec.transformer_inputs,
+                               excluded=graph_report["nodes_to_exclude"])
+    profiles = {k: [list(s) for s in v]
+                for k, v in video_profiles(spec, shape).items()}
+    (out / "profiles.json").write_text(json.dumps(profiles, indent=2) + "\n")
+
+    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
+    result = {
+        "onnx_dir": str(out), "source": str(src_dir), "expert": expert,
+        "keep_list": keep_list, "precision": "fp8",
+        "reference_precision": precision, "shape": shape,
+        "bytes_on_disk": size,
+        "inserted": {k: v for k, v in written.items() if k != "onnx"},
+        "graph_keep_list": {k: v for k, v in graph_report.items()
+                            if k != "nodes_to_exclude"},
+        "meta_model_kept_share": torch_kept_share,
+        "keep_list_drift": drift,
+        "scales_from": str(amax_path),
+        "verification": checked,
+    }
+    (out / "build.json").write_text(json.dumps(result, indent=2) + "\n")
+    onnx_cache.commit()
+    print(f"\n[fp8] {json.dumps(result, indent=2, default=str)}", flush=True)
+
+    if not checked["is_fp8"]:
+        raise RuntimeError(
+            f"zero-points are {checked['zero_point_dtypes']} rather than FP8")
+    if not checked["keep_list_honoured"]:
+        raise RuntimeError(
+            f"the keep-list was not honoured: "
+            f"{len(checked['keep_list_violations'])} kept nodes have a "
+            f"DequantizeLinear on their input")
+    print(f"[fp8] {written['quantised_gemms']} GEMMs quantised on both "
+          f"operands, {written['kept_by_keeplist']} held by the keep-list, "
+          f"{written['skipped_count']} skipped; "
+          f"{checked['quantize_linear']} QuantizeLinear, zero-points "
+          f"{checked['zero_point_dtypes']}", flush=True)
+    return result
+
+
+@app.function(image=export_image, gpu="H200",
+              volumes={"/onnx": onnx_cache, "/engines": engine_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
+def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
+                          text_len: int = 0) -> dict:
+    """Time the transformer engines against each other. The speed answer.
+
+    Section 8.5 measured plan *size* and the share predicted it to within 0.34%
+    on four engines. Size is not speed, and this is the step that closes the
+    gap - without a serving pipeline, which is not approved and is not needed.
+
+    Phase 2 priced the transformer at **99.5% of Hunyuan's wall clock and 98.6%
+    of Wan's**, so the engine's own forward is very nearly the whole generation.
+    Timing it directly answers "does FP8 pay" without a scheduler, a VAE, a text
+    encoder or any of the rest - and it answers it per call, which is the number
+    a step count multiplies.
+
+    Deliberately unpaired with the quality gate. A faster engine that renders a
+    different clip is not a faster engine, and that comparison needs the fp16
+    reference re-measured; this reports latency only, and says so.
+
+    Shapes come from each plan's own `dims.json`, so an engine is timed at the
+    shape it was built for rather than at one assumed here.
+    """
+    import json
+    import pathlib
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from trt_runtime import TRTEngine
+
+    from video_engines import HUNYUAN_15_720P, WAN22_A14B, video_dummies
+
+    specs = {s.name: s for s in (HUNYUAN_15_720P, WAN22_A14B)}
+    engines_dir = pathlib.Path("/engines")
+    onnx_root = pathlib.Path("/onnx")
+
+    wanted = [p.strip() for p in plans.split(",") if p.strip()]
+    found = sorted(engines_dir.glob("*.plan"))
+    targets = [p for p in found if not wanted or p.stem in wanted]
+    if not targets:
+        raise RuntimeError(
+            f"no plans matched {wanted or '(all)'}; {engines_dir} holds "
+            f"{[p.stem for p in found]}")
+
+    rows: dict = {}
+    for plan in targets:
+        # The graph directory this plan came from, for its dims.json. The plan
+        # name is the graph directory name, which is why they are built that
+        # way rather than named by hand.
+        onnx_dir = onnx_root / plan.stem
+        if not (onnx_dir / "dims.json").exists():
+            rows[plan.stem] = {"error": f"no dims.json at {onnx_dir}"}
+            print(f"[bench] {plan.stem}: SKIPPED, no dims.json", flush=True)
+            continue
+        dims = json.loads((onnx_dir / "dims.json").read_text())
+        spec = next((s for n, s in specs.items() if plan.stem.startswith(n)),
+                    None)
+        if spec is None:
+            rows[plan.stem] = {"error": "no spec matches this plan name"}
+            continue
+
+        engine = TRTEngine(plan)
+        # Built shapes, not invented ones: the latent is pinned by section 8.1
+        # and the text length is whatever the plan's profile admits, which for
+        # Wan is a static 512 and for Hunyuan is the pinned length FP8 forced.
+        length = text_len or spec.text_len
+        feeds = video_dummies(spec, {"latent": dims["latent"]},
+                              device="cuda", dtype=torch.float16,
+                              text_len=length)
+        feeds = {name: feeds[name] for name in engine.inputs if name in feeds}
+        missing = [n for n in engine.inputs if n not in feeds]
+        if missing:
+            rows[plan.stem] = {"error": f"no dummy for engine inputs {missing}"}
+            print(f"[bench] {plan.stem}: SKIPPED, {missing} unbound", flush=True)
+            del engine
+            continue
+
+        for _ in range(warmup):
+            engine.infer(feeds)
+        torch.cuda.synchronize()
+
+        samples = []
+        for _ in range(iters):
+            start = time.perf_counter()
+            engine.infer(feeds)
+            torch.cuda.synchronize()
+            samples.append((time.perf_counter() - start) * 1000.0)
+        samples.sort()
+        rows[plan.stem] = {
+            "plan_bytes": plan.stat().st_size,
+            "median_ms": round(samples[len(samples) // 2], 2),
+            "min_ms": round(samples[0], 2),
+            "max_ms": round(samples[-1], 2),
+            "iters": iters, "text_len": length,
+            "tokens": dims.get("tokens"),
+            "latent": dims["latent"],
+        }
+        print(f"[bench] {plan.stem}: {rows[plan.stem]['median_ms']:.1f} ms "
+              f"median over {iters} ({rows[plan.stem]['min_ms']:.1f}-"
+              f"{rows[plan.stem]['max_ms']:.1f}), {plan.stat().st_size / 1e9:.2f} GB",
+              flush=True)
+        del engine
+        torch.cuda.empty_cache()
+
+    # Pair each FP8 plan with the fp16 reference of the same model and shape.
+    out: dict = {"plans": rows, "speedups": {}}
+    for name, row in rows.items():
+        if "fp8" not in name or "error" in row:
+            continue
+        reference = name.split("-fp8-")[0] + "-fp16"
+        suffix = name.rsplit("-", 1)[-1]
+        if suffix in ("high_noise", "low_noise"):
+            reference = f"{reference}-{suffix}"
+        base = rows.get(reference)
+        if not base or "error" in base:
+            out["speedups"][name] = f"no fp16 reference {reference} timed"
+            continue
+        out["speedups"][name] = {
+            "reference": reference,
+            "fp16_ms": base["median_ms"],
+            "fp8_ms": row["median_ms"],
+            "speedup": round(base["median_ms"] / row["median_ms"], 3),
+            "plan_size_ratio": round(row["plan_bytes"] / base["plan_bytes"], 4),
+        }
+        pair = out["speedups"][name]
+        print(f"\n[bench] {name}\n"
+              f"[bench]   fp16 {pair['fp16_ms']:.1f} ms -> fp8 "
+              f"{pair['fp8_ms']:.1f} ms = **{pair['speedup']:.3f}x**, plan "
+              f"ratio {pair['plan_size_ratio']:.4f}", flush=True)
+    print(f"\n[bench] {json.dumps(out, indent=2)}", flush=True)
+    print("\n[bench] latency only - a faster engine that renders a different "
+          "clip is not a faster engine, and that comparison needs the fp16 "
+          "reference re-measured for quality.", flush=True)
+    return out
+
+
+# An H200, and not any-available. A TensorRT plan is bound to the compute
+# capability it was built for, so deserializing an H200 plan on an L4 fails
+# with a bare "failed to deserialize" - which is also worth knowing for
+# serving: these plans are H200-only and cannot be moved to another card.
+@app.function(image=export_image, gpu="H200",
+              volumes={"/engines": engine_cache},
+              memory=MAX_MEMORY_MIB, cpu=8.0, timeout=5400)
+def inspect_plan_precision(plan: str = "") -> dict:
+    """What precision a built plan's layers actually run in. Ground truth.
+
+    The benchmark says the FP8 Wan engine is **1.008x** the fp16 one while its
+    plan is 0.5102 the size, and that gap has two very different explanations:
+
+      * attention is 72% of this model's FLOPs by Phase 2's count and is not
+        quantised, so Amdahl caps the win low whatever the GEMMs do;
+      * or TensorRT stored the weights in FP8 and is running the GEMMs in fp16
+        anyway, dequantising on the way in - in which case the engine is a
+        smaller plan and nothing else.
+
+    A plan's *size* cannot tell those apart. TensorRT's EngineInspector can,
+    and modal_flux_build.inspect_engine records why that matters: "the first
+    version of this smoke asserted only that the engine ran, and passed happily
+    on an engine TensorRT had built as INT8 - which is exactly what shipped to
+    the 12B run."
+
+    Needs DETAILED profiling verbosity, which build_engines sets for exactly
+    this reason, and the **same GPU the plan was built on** - a plan carries
+    the compute capability it was tuned for and an H200 plan will not
+    deserialize on an L4.
+    """
+    import json
+    import pathlib
+    from collections import Counter
+
+    import tensorrt as trt
+
+    root = pathlib.Path("/engines")
+    found = sorted(root.glob("*.plan"))
+    targets = ([root / f"{plan}.plan"] if plan
+               else [p for p in found if "fp8" in p.stem or "fp16" in p.stem])
+    missing = [p for p in targets if not p.exists()]
+    if missing:
+        raise RuntimeError(f"no such plan: {[p.name for p in missing]}; "
+                           f"{root} holds {[p.stem for p in found]}")
+
+    logger = trt.Logger(trt.Logger.ERROR)
+    out: dict = {"tensorrt": trt.__version__, "plans": {}}
+    for path in targets:
+        engine = trt.Runtime(logger).deserialize_cuda_engine(path.read_bytes())
+        if engine is None:
+            out["plans"][path.stem] = {"error": "failed to deserialize"}
+            continue
+        inspector = engine.create_engine_inspector()
+        dtypes: Counter = Counter()
+        kinds: Counter = Counter()
+        parsed = 0
+        for index in range(engine.num_layers):
+            try:
+                record = json.loads(inspector.get_layer_information(
+                    index, trt.LayerInformationFormat.JSON))
+            except Exception:                           # noqa: BLE001 - optional
+                continue
+            if not isinstance(record, dict):
+                continue
+            parsed += 1
+            kinds[str(record.get("LayerType", "?"))] += 1
+            for side in ("Inputs", "Outputs"):
+                for tensor in record.get(side) or []:
+                    if not isinstance(tensor, dict):
+                        continue
+                    for key in ("Format/Datatype", "Datatype", "Format"):
+                        if key in tensor:
+                            dtypes[str(tensor[key])] += 1
+                            break
+
+        total = sum(dtypes.values())
+        fp8 = sum(n for d, n in dtypes.items() if "fp8" in d.lower()
+                  or "e4m3" in d.lower())
+        row = {
+            "plan_bytes": path.stat().st_size,
+            "layers": engine.num_layers, "layer_records": parsed,
+            "tensor_dtypes": dict(dtypes.most_common(10)),
+            "fp8_tensors": fp8, "tensors_described": total,
+            "fp8_share": round(fp8 / total, 4) if total else None,
+            "layer_kinds": dict(kinds.most_common(8)),
+        }
+        out["plans"][path.stem] = row
+        print(f"\n[insp] {path.stem}: {engine.num_layers} layers, "
+              f"{parsed} records, {path.stat().st_size / 1e9:.2f} GB", flush=True)
+        if total:
+            print(f"[insp]   FP8 tensors {fp8} of {total} "
+                  f"({row['fp8_share']:.1%})", flush=True)
+        for dtype, count in dtypes.most_common(6):
+            print(f"[insp]   {count:7d}  {dtype}", flush=True)
+        del inspector, engine
+
+    print(f"\n[insp] {json.dumps(out, indent=2)}", flush=True)
+    return out

@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ruff check *)",
+      "Bash(pnpm lint *)",
+      "Bash(pnpm typecheck *)",
+      "Bash(pnpm tsc --noEmit *)",
+      "Bash(modal app list *)",
+      "Bash(modal app logs *)",
+      "Bash(modal volume ls *)",
+      "Bash(modal container list *)",
+      "Bash(vercel logs *)"
+    ]
+  }
+}

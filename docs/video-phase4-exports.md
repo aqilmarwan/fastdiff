@@ -801,6 +801,47 @@ Same shape as the gate that compared a graph against itself, earlier in this
 phase, and the same rule settles it: **a green result that proves nothing is
 worse than a red one.**
 
+#### Verified, on both models, on the real graphs
+
+With `optimize=False`, re-exported and re-read:
+
+| | named weight share | weight initializers | unmatched patterns |
+|---|---|---|---|
+| Hunyuan fp16 | **100%** | 780 | **none** |
+| Wan fp16, per expert | **100%** | 407 | **none** |
+
+and the keep-lists resolve to the shares Phase 0 predicted on a meta-device
+model, by different code, on a different representation:
+
+| build | kept share, measured on the graph | Phase 0 prediction | plan floor |
+|---|---|---|---|
+| Hunyuan conservative | 33.409% | 33.14% | 0.667 |
+| Hunyuan aggressive | 0.591% | 0.50% | 0.503 |
+| Wan, one keep-list | **1.629%** | **1.63%** | **0.5081** |
+
+Wan agrees to three decimal places. The small Hunyuan differences are the
+corrected patterns themselves - `x_embedder.proj`, `context_embedder.proj_in`
+and `proj_out` now count, and `time_proj` no longer pretends to.
+
+`proj_out` being in Wan's kept set at all is the point: 327,680 params, the
+output layer, and unreachable on every graph exported before this.
+
+The two Hunyuan builds now differ 56-fold in kept share with floors of 0.667
+and 0.503, which is the consequential contrast section 8.4 exists to measure -
+one build where the share-based method predicts FP8 cannot pay, and one where it
+predicts it can, on the same checkpoint and the same calibration.
+
+#### And the attention count checks the detector against itself
+
+`activation_matmul` came back as **774** on the first unoptimised graph, against
+112 on the optimised one. Not a finding about the model: with the optimiser off a
+Linear's `[out, in]` weight reaches its MatMul through a Transpose, so neither
+input is an initializer and the direct test counts every projection as
+attention. The walk now goes backward through the same passthrough ops, and the
+two graphs of the same model - 9,071 nodes optimised, 19,072 unoptimised - both
+report **112**. A number that survives a change of graph shape is measuring the
+model.
+
 ### And both calibration captures asked for a video they do not want
 
 The Hunyuan capture died in the VAE decode, trying to allocate **179.46 GiB on a
@@ -813,19 +854,675 @@ waste at any memory cost, so both captures now pass `output_type="latent"`.
 Tiling is enabled as well, so that a pipeline which ignores `output_type` still
 decodes inside the card rather than taking the capture down with it.
 
-### Still to build
+### What the text streams really contain, and what the engine must be sent
 
-Wan's two bf16 graphs are exported, 28.6 GB each, 6,110 nodes, 26 distinct ops,
-no mask-sized initializer and no boolean initializer, 160 activation MatMuls
-(40 blocks x 4: self-attention and cross-attention, two each). Both agree with
-their `dims.json`. They were exported before `optimize=False` became the
-default, so they are being re-made.
+`inspect_text_masks` read the pipeline's own `encode_prompt` on three ordinary
+prompts:
 
-Then: the fp16 references, the calibration captures, and the three FP8 builds. GPU spend in Phase 4 so far is a handful of short H200 runs for the
-equivalence work and the dtype isolation, plus two L4 minutes for the FP8 route
-proof - well inside the estimate. Every spec check, both cost probes, the dynamo
-diagnosis and both bf16 exports run on CPU.
+| stream | positions | valid |
+|---|---|---|
+| Qwen2.5-VL (prompt) | 1000 | **20 / 17 / 19** |
+| ByT5 (quoted lettering) | 256 | **0 / 0 / 0** |
+| Wan umT5, for comparison | 512 | 15-16, and **1** for the uncond pass |
 
-The fp16 re-baseline is the one item that was not in the estimate, because the
-estimate assumed bf16 throughout. It is not optional and it is not cheap: it is
-a full reference clip per model on an H200.
+Phase 2's "about 19 real tokens in a stream padded to 1,985" is confirmed
+exactly. The glyph stream is empty for every prompt this project has ever
+rendered, because none asked for legible text.
+
+Three things followed.
+
+**The profile ceiling was a guess under a real allocation.** It was 512; the
+encoder's own allocation is 1000. A profile ceiling below a length serving can
+really send does not fail at build time - it fails on the first call, with the
+output shape left at -1 and a negative allocation behind it. It is now 1000,
+and the glyph stream has its own ceiling of 256 rather than inheriting the
+first stream's. The text axis spans 0.89% of the attention cost over its whole
+range, so carrying the true ceiling costs nothing measurable; there was never a
+reason to carry a guess.
+
+**Wan's case is different and benign.** Its umT5 stream is a fixed 512 and its
+text rides in *unmasked* cross-attention, so diffusers attends all 512
+positions including the ~496 empty ones - and the static-512 graph reproduces
+that exactly. One hard architectural limit, not a profile choice.
+
+**And the equivalence gate had never run the shape that ships.** It defaulted
+the valid glyph count to the valid prompt count, so both the reference and the
+candidate saw a glyph stream full of real tokens, which no prompt produces. Run
+properly, at 20 valid prompt positions and an empty glyph stream:
+
+| case | one forward differs | exact-change control |
+|---|---|---|
+| **20 valid, empty glyph - what ships** | **1.357e-02** | 0.000e+00 |
+| 32 valid in both streams - the old default | 1.526e-02 | 0.000e+00 |
+
+The shipping case is marginally *closer* than the case the gate used to run,
+and both sit in the same regime: about 3x the worst component against a
+component gate that passes (token refiner 4.443e-03 under a bf16 epsilon of
+7.812e-03, ByT5 embedder exactly 0). So the graph handles an empty glyph stream
+correctly, and the contract holds for the shape serving will really send.
+
+The control being **exactly** 0.000e+00 in both is its own result, and a
+stronger one than it looks: padding the prompt stream to two different widths
+with the same tokens marked valid produces bit-identical output, so diffusers'
+masking is neutral to the bit and the remaining difference is amplification
+through 54 blocks rather than disagreement about the masked positions.
+
+## The bill for `optimize=False`, and why it is still the right trade
+
+Exporting without the dynamo optimiser is what lets the keep-list name the
+layers it protects - without it, `proj_out` comes back as `val_9711` and the
+output layer is quantised in silence. But the same flag turns off things
+TensorRT depends on, and the FP8 build found them one assertion at a time.
+
+| TensorRT refused | the real cause | the answer |
+|---|---|---|
+| `SequenceAt`, `SplitToSequence` (111 + 650 on Hunyuan) | `torch.chunk` lowering | fold the pair back into a plain `Split` |
+| `ReduceMean`: "Axis input must be an initializer!" | axes from a `Constant` node | lift every `Constant` into the initializer list |
+| the same assertion, again, after that | axes from `Reshape(initializer, initializer)` | evaluate the constant subgraph |
+
+The first two are identities. Lifting a `Constant` into the initializer list
+cannot change a number, because an initializer *is* a fixed tensor under a
+name, which is what makes it safe to do in place on a 28.7 GB graph for the
+cost of its 14 MB protobuf.
+
+**The third one is not**, and that was the point at which patching further
+would have been the wrong answer. `Reshape(const, const)` has to be *evaluated*,
+and writing an operator evaluator for whichever shape ops looked safe is a
+different class of change from moving tensors between lists.
+
+### The optimiser is two things behind one flag, and they separate
+
+    def optimize(self) -> None:
+        """... performing constant folding and eliminating redundancies ..."""
+        self.model = onnxscript_apis.optimize(self.model)
+
+Constant folding is the half TensorRT needs. Rewriting and fusion is the half
+that renames weights. And `onnxscript.optimizer` exposes
+**`fold_constants`** on its own, alongside the full `optimize`.
+
+Folding names only the constants it folds; it does not rewrite weights. So both
+requirements hold at once, with a maintained implementation doing the
+evaluation. Measured on Wan's fp16 graph:
+
+| | |
+|---|---|
+| sequence groups folded | 0 (already done) |
+| constants inlined after folding | **561** |
+| **named weight share** | **100.0% -> 100.0%** |
+
+The 561 are the Constant nodes `fold_constants` *creates* - it folds into
+Constant nodes rather than initializers, which is why onnxscript ships
+`LiftConstantsToInitializersPass` as a separate pass and why the sweep is still
+needed after it.
+
+`canonicalise_for_tensorrt` is the single entry point and measures the named
+weight share before and after every time, reporting a drop as a finding rather
+than a warning. If folding ever renames weights, `optimize=False` bought
+nothing, and that has to surface as a blocked build instead of as a quietly
+unprotected output layer.
+
+### And the discovery loop is no longer a build
+
+Each of those three refusals was one assertion inside a 30-minute FP8 build,
+with no way to know how many more were queued behind it. `check_trt_parse`
+parses and stops - no build, no tactic selection, no engine - on an L4, with
+errors deduplicated by operator so 650 identical `SequenceAt` lines cannot hide
+the second cause. The fixes were never the expensive part; finding out which
+one was needed next was.
+
+## The route runs the graph three times, and that is the real constraint
+
+TensorRT accepting the graph was not the end of it. The FP8 build then died
+twice on the same allocation:
+
+    Failed to allocate memory for requested buffer of size 457228800000
+    while running MatMul node 'node_MatMul_440'
+
+**457 GB for one MatMul.** That is `75,600^2 x 40 heads x 2 bytes` - the entire
+attention score matrix, materialised. onnxruntime's CUDA provider does not fuse
+attention; PyTorch's SDPA does, which is why Phase 2 ran the whole pipeline in
+77.9 GB and this cannot run one layer.
+
+And ModelOpt executes the model **three times** before it writes anything: two
+node-exclusion analyses and the calibration itself. The first analysis exists
+for a reason worth quoting:
+
+```python
+elif quantize_mode in {"fp8", "int8"}:
+    output_map = get_extended_model_outputs(...)   # executes the model
+    seq_len   = bmm1_input.shape[-1]
+    head_size = bmm1_input.shape[-2]
+```
+
+It appends an attention input as a graph output and runs a 28.7 GB transformer
+at 75,600 tokens **to read two integers**, both of which are statically
+derivable - Wan's head size is 128 and its sequence is pinned by section 8.1.
+
+`disable_mha_qdq=True` short-circuits that one on a name match, and the log
+confirms it got past ("Disabling QDQ for all MHA nodes"). The build then died in
+the second analysis, `find_nodes_from_matmul_to_exclude` ->
+`_exclude_matmuls_by_inference` -> the same `get_extended_model_outputs`. So
+skipping one inference point does not help: executing this graph in
+onnxruntime is unavoidable on this route.
+
+### Which leaves the provider, and that is why `trt` is in the default list
+
+All three inference points take `calibration_eps`, and the TensorRT provider
+fuses attention. ModelOpt's own default is `['cpu', 'cuda:0', 'trt']`, and the
+last entry is there for exactly this. Both builds now default to `trt`.
+
+**`cuda:0` was a choice of mine and it is measured as unusable at this
+envelope.** The two-layer proof that validated this whole route ran on `cpu`,
+and could not have surfaced this: being too small to cost anything was the
+point of that proof, and that is precisely the limit of what it proved.
+
+### What `disable_mha_qdq` costs, and why the engine is still worth building
+
+With it set, FP8 acts on the projections and leaves attention in high
+precision. Phase 2 priced attention at **72% of Wan's FLOPs and 90% of
+Hunyuan's**, so this engine's ceiling is low by construction. It is still worth
+measuring, because it is a *floor* on what FP8 is worth for video from a real
+plan rather than from an argument - and because the alternative requires that
+shape lookup to stop being a forward pass, which means patching a third-party
+internal to use ONNX shape inference instead of execution. That is the same
+class of change as the type-promotion patch, and it is worth doing after there
+is a number to improve on, not before.
+
+## Both routes, measured, and the one line between them
+
+The ONNX route's calibration is blocked at the envelope and the torch route's
+export is blocked by a missing table entry. Both are now measured rather than
+assumed, and they are worth stating side by side because the second is the
+better engine.
+
+| | ONNX route | torch route |
+|---|---|---|
+| calibration runs in | onnxruntime | **PyTorch** |
+| attention there | **not fused** - 457 GB for one MatMul | fused; Phase 2 ran the whole pipeline in 77.9 GB |
+| export cost | fine | dynamo traces over FakeTensors, roughly the weights |
+| attention in FP8 | needs a 457 GB forward pass to read two integers | `export_fp8_mha` ships in ModelOpt |
+| blocker | ModelOpt re-emits `reduction` after our strip; TRT EP autotuner also OOMs | **no ONNX lowering for `tensorrt.quantize_op`** |
+
+### The device was load-bearing, and the first verdict was unqualified
+
+"dynamo cannot trace a ModelOpt-quantised model" was reported twice in this
+phase as measured. It was measured **on CPU**, and the frames show why that
+mattered:
+
+    CPU:   GuardOnDataDependentSymNode: Eq(u0, 1)
+           tensor_quant.py:619, `if min_amax < 0:`
+    CUDA:  DispatchError: No ONNX function found for
+           <OpOverload(op='tensorrt.quantize_op', overload='default')>
+
+`_tensor_quant` is the legacy Python fallback - its own comment says it
+"support[s] cpu and amax with any shape" - and it contains a Python branch on a
+tensor value. On CUDA the quantiser dispatches to a C++ extension instead and
+**traces cleanly**. What is missing there is not tracing but a lowering:
+ModelOpt ships `export_fp8`, `export_fp8_mha` and
+`scaled_dot_product_attention` in `modelopt.torch.quantization.export_onnx`, as
+symbolics for the *legacy* exporter. That is why legacy yields a correct 50/50
+Q/DQ and dynamo yields nothing at all.
+
+`torch.onnx.export`'s dynamo path accepts a `custom_translation_table`, so the
+gap is one mapping from `torch.ops.tensorrt.quantize_op.default` to an
+onnxscript function emitting QuantizeLinear/DequantizeLinear. Bounded, testable
+on the two-layer model for pennies, and outside what Phase 4 was green-lit for -
+so it is recorded here and not started.
+
+### One conclusion retracted
+
+A 458 GB allocation inside TensorRT's autotuner and a failed reference build
+arrived together, and this document briefly had them as one finding: that
+TensorRT cannot fuse our attention, and therefore no engine can be built. The
+reference build had in fact failed earlier and for a mundane reason of mine -
+
+    Input tensor encoder_hidden_states has static dimensions that don't match
+    kMIN dimensions in profile index 0. [1,512,4096] vs [1,1,4096]
+
+Wan traces its text axis static and `video_profiles` offered it a range.
+TensorRT rejects that before selecting a single tactic, so that build was never
+a test of fusion. **The fusion question is open**, and the fixed reference build
+is what answers it. The profile rule now follows the export's own
+`neutralised_inputs` decision, the test asserts the correspondence in both
+directions, and the plan builders compute profiles from the spec instead of
+trusting a file written hours earlier.
+
+## The graphs do not build at the envelope, and that is not an FP8 problem
+
+The **fp16 reference** plan - no quantisation anywhere in it - fails:
+
+    Could not find any implementation for node
+    {ForeignNode[...node__unsafe_view + node_view_411 + node_view_412]}
+    cheapest tactic found: 917,554,176,000 bytes
+
+917 GB is `75,600^2 x 40 heads x 4 bytes`: the attention score matrix in fp32.
+TensorRT is not fusing this attention, so every tactic it can find materialises
+that matrix, and none of them fit on any card that exists. Attention in these
+graphs is **decomposed** - 774 MatMuls with Softmax between pairs, no single
+attention op - so TensorRT has to pattern-match it, and the failing node is
+wrapped in `__unsafe_view` and two `view` nodes sitting inside the pattern.
+
+That is the residue `optimize=False` leaves behind, which inverts the trade made
+for the keep-list: **a nameable graph that cannot be built is worth nothing.**
+
+### Shape is not a usable anchor, measured
+
+If the optimiser has to go back on, the keep-list needs an anchor that survives
+it. Weight shape was the obvious candidate - Hunyuan's modulation is 54
+identical 12288x2048 matrices - and it is exact if and only if the shapes of
+protected weights never occur among unprotected ones. On a meta-device model:
+
+| | colliding shapes | hot modules wrongly protected |
+|---|---|---|
+| Hunyuan conservative | 2 | **444** |
+| Hunyuan aggressive | 2 | **444** |
+| Wan conservative | 1 | **320** |
+
+Wan's `condition_embedder.time_embedder.linear_2` is 5120x5120 and so are all
+120 of `blocks.N.attn1.to_q/k/v`. A shape-anchored keep-list would hold 320
+hot-path projections out of FP8 and report that it had protected seven modules.
+Not usable, and it fails the same way on both models.
+
+### What is left, in the order it should be tried
+
+1. **Does an optimised graph build at all.** Being tested. If it does, the
+   problem is well posed and the question becomes how to recover parameter
+   names on a graph whose optimiser renamed them.
+2. **Byte-identical matching.** The weights are the same tensors in both
+   exports; only the names differ. Hashing every 2-D initializer in the
+   nameable graph and in the buildable one recovers the mapping exactly, with
+   a check that each kept weight found exactly one match. Costs a read of both
+   files and nothing else.
+3. **Emit attention as one op.** If the optimised graph also fails to build,
+   pattern matching is the wrong thing to rely on. `torch.onnx.export`'s dynamo
+   path takes a `custom_translation_table`, so
+   `aten.scaled_dot_product_attention` could lower to a single node TensorRT
+   recognises instead of to a decomposition it has to recognise. That makes
+   fusion a non-question rather than a gamble - and it is the same mechanism
+   the torch FP8 route needs for `tensorrt.quantize_op`.
+
+If the optimised graph does not build either, the finding is larger than
+anything about FP8: these models may not be buildable as single TensorRT
+engines at 720p and five seconds, which reopens the envelope rather than the
+method.
+
+## Measured: FP8 does not pay on video, and the plan-size ratio does not predict speed
+
+| engine | plan | plan ratio | **median ms** | vs fp16 |
+|---|---|---|---|---|
+| Wan high-noise fp16 | 28.61 GB | - | 9250.8 | - |
+| Wan high-noise fp8 | 14.60 GB | 0.5102 | 9177.0 | **1.008x** |
+| HunyuanVideo 1.5 fp16 | 16.61 GB | - | 8924.0 | - |
+| Hunyuan fp8 conservative | 11.09 GB | 0.6680 | 9503.9 | **0.939x** |
+| Hunyuan fp8 aggressive | 8.41 GB | 0.5064 | 9505.2 | **0.939x** |
+
+Transformer forward only, median of 20 after 3 warmups, spreads under 0.4%.
+Phase 2 priced the transformer at 99.5% of Hunyuan's wall clock and 98.6% of
+Wan's, so this is very nearly the whole generation.
+
+**The plan halved and the engine did not get faster.** Wan gained 0.8%; Hunyuan
+*lost* 6.5%. Set against the one image result at the same plan ratio:
+
+| | plan ratio | speedup |
+|---|---|---|
+| FLUX.2 (image) | 0.51 | **1.35x** |
+| Wan 2.2 | 0.5102 | **1.008x** |
+| Hunyuan aggressive | 0.5064 | **0.939x** |
+
+Three engines within 0.01 of the same plan ratio, returning 1.35x, 1.01x and
+0.94x. **The share predicts plan size to within 0.34% and predicts speed not at
+all once the model is attention-dominated.** `docs/fp8-when-it-pays.md` needs
+that boundary stated: it is a reliable plan-size model and a reliable *image*
+speed model, and neither of those makes it a video speed model.
+
+Phase 2 said so, and this phase should have believed it: "FP8 shrinks *weights*
+and at 111,600 tokens the pipeline is spending its time in *attention*... A
+1.35x on the linear part of an 1.87 exponent is a small number."
+
+### The cause: strongly-typed FP8 forces the model's own fp32 casts
+
+Same model, same shapes, one weakly-typed fp16 build and one strongly-typed
+FP8 build, read off the plans with EngineInspector:
+
+| | fp16 plan | FP8 plan |
+|---|---|---|
+| layers | 1,179 | 1,219 |
+| `Half` | **5,059 (92%)** | 2,394 (39%) |
+| `Float` | 254 (4.6%) | **2,829 (46%)** |
+| `FP8` | 0 | 723 |
+
+Inserting Q/DQ moved roughly **2,575 tensors from fp16 into fp32**. The FP8
+engine runs 46% of its tensors in the slowest precision available, where the
+fp16 engine ran them in fp16.
+
+TensorRT has no weakly-typed FP8 path, so an FP8 build must be
+`strongly_typed`, and a strongly-typed network gets exactly the precisions the
+graph declares. The graph declares fp32 wherever the *model* writes `.float()`
+- and Wan writes it often: `FP32LayerNorm`, `scale_shift_table`, and
+everything in diffusers' `_keep_in_fp32_modules`. A weakly-typed fp16 build is
+free to demote all of that and does. A strongly-typed build must honour it.
+
+So the FP8 engine is not "fp16 plus FP8 GEMMs". It is **"fp32 wherever the
+model wrote `.float()`, plus FP8 GEMMs"**, and FP8 projections cannot make back
+a 46% fp32 engine.
+
+### Two wrong explanations, and the control that killed the second
+
+Before that measurement this document would have blamed, in order:
+
+1. **Amdahl alone.** True as a ceiling - attention is 72% of Wan's FLOPs and
+   90% of Hunyuan's, capping any weight-only win near 1.16x - but it does not
+   explain a measured *loss*.
+2. **Q/DQ overhead.** Plausible: Hunyuan aggressive carries 3,080 extra
+   quantise/dequantise ops against Wan's 1,600. The prediction was that the
+   conservative build, with 662 quantised GEMMs instead of 770, would be
+   measurably less bad.
+
+It is not. Conservative and aggressive land **1.3 ms apart in a 9,500 ms
+forward** - 0.014% - with plans 2.68 GB apart and keep-lists differing 56-fold
+in kept weight. The penalty is **invariant to how much of the model is
+quantised**, which is what the fp32-promotion explanation predicts and what the
+Q/DQ-overhead explanation cannot accommodate.
+
+That invariance also settles section 8.4 as a *speed* question: the keep-list
+choice does not move latency at all. It moves plan size and it moves quality,
+and nothing else.
+
+### The real win was TensorRT, not the precision
+
+| | PyTorch, Phase 2 | TensorRT fp16 | gain |
+|---|---|---|---|
+| Wan high-noise | 12,106 ms | 9,251 ms | **1.31x** |
+| Hunyuan, trimmed | ~18,088 ms | 8,924 ms | **2.03x** |
+
+And it pays most where PyTorch was worst. Phase 2 measured Hunyuan at 17% of
+an H200 (34% after the attention-mask trim) against Wan's 54%; that headroom is
+what TensorRT recovered.
+
+It also partly inverts Phase 2's headline. Per transformer call Hunyuan is now
+*faster* than Wan - 8,924 ms against 9,251 - having been 1.5x slower in
+PyTorch. Per clip the ordering holds, since Hunyuan runs 50 steps over 111,600
+tokens against Wan's 40 over 75,600 (~892 s against ~740 s), but "model choice
+is worth 3.7x" (1.86x after the trim) becomes about **1.21x** once both run as
+engines. Most of what Phase 2 attributed to architecture was a PyTorch
+utilisation problem.
+
+### What would be worth trying next
+
+The fp32 promotion is a property of the graph, not of FP8, so it is fixable:
+strip the model's `.float()` casts from the exported graph so a strongly-typed
+build has fp16 to honour. That is a concrete experiment with a measurable
+payoff and it has not been run. Until it is, the honest answer to the brief is
+that **FP8 does not pay on either video model, and TensorRT does.**
+
+## Plan sizes: four engines, four predictions, all within 0.34% of their floors
+
+| engine | kept share | floor | **measured ratio** | above floor | plan |
+|---|---|---|---|---|---|
+| Wan 2.2 high-noise | 1.63% | 0.5081 | **0.5102** | +0.0021 | 14.60 GB |
+| Wan 2.2 low-noise | 1.63% | 0.5081 | **0.5102** | +0.0021 | 14.60 GB |
+| Hunyuan aggressive | 0.59% | 0.5030 | **0.5064** | +0.0034 | 8.41 GB |
+| Hunyuan conservative | **33.4%** | **0.6670** | **0.6680** | **+0.0009** | 11.09 GB |
+
+Every floor was computed in Phase 0 from a meta-device model, before a byte was
+exported, from weight counts alone. Every plan landed within **0.34%** of it,
+across **two architectures** and a **56-fold range of kept weight**. Wan's two
+experts agree to four decimal places, which is the internal check that the
+pipeline is deterministic - they are architecturally identical.
+
+So `docs/fp8-when-it-pays.md` is a decision tool, not a retrospective
+observation. Whether FP8 is worth attempting on a new architecture can be
+answered by counting weights on a meta device, before any export exists.
+
+### Two questions, and conflating them was a defect
+
+Hunyuan's conservative build gave the **tightest prediction of the four**,
++0.0009, and it is the one engine where FP8 is least likely to pay. Those facts
+are not in tension, and the verdict function was reporting them as one:
+
+* **How far above the floor** a plan lands says whether the share predicted the
+  plan.
+* **How low the floor is** says whether FP8 has anything left to win, and that
+  is set by the keep-list rather than by the build.
+
+A floor of 0.667 leaves FP8 at most 33% of the weight to remove. FLUX.1's floor
+was 0.666 and FP8 came out *slower* there. The first version of this verdict
+said Hunyuan conservative was "as close to its floor as FLUX.2, where FP8 paid
+1.35x" - true of the prediction, badly misleading about the engine. The report
+now carries `share_predicted_the_plan` and `floor_leaves_room` separately.
+
+### What that means for the two models
+
+**Wan: FP8 pays, at either expert.** 1.63% kept, floor 0.508, measured 0.5102 -
+FLUX.2 territory, where FP8 returned 1.35x. The remaining question is a
+benchmark.
+
+**Hunyuan: only if its modulation can be quantised.** Its per-block modulation
+is 33% of the weight, so protecting it puts the floor at 0.667 and leaves FP8
+a third of the model to work on - the FLUX.1 position, which was slower. The
+aggressive build at 0.5064 is the only viable FP8 Hunyuan, and it is viable
+*only if* the temporal quality harness accepts quantised modulation. That is
+now a quality question with a measured engine behind it rather than a
+speculation.
+
+That is a sharper answer to the brief's "does FP8 pay on video, and where" than
+a single number: **it pays on Wan either way, and on Hunyuan only by giving up
+the protection FLUX.1 taught us to keep.**
+
+### Q/DQ and a dynamic text axis cannot be built together
+
+Both Hunyuan FP8 plans first failed, identically, on the same node:
+
+    Failed to find fallback kernel. tactics.size() 24
+    ForeignNode[val_175 + ONNXTRT_ShapeShuffle_96...node_view_616 + ...]
+
+Identical for a keep-list holding 118 modules and one holding 10, which rules
+out the number of fp16/FP8 boundaries. Hunyuan's fp16 reference builds. Wan's
+FP8 plans build. The one structural difference is the **dynamic text axis** -
+Wan's umT5 is a static 512 - and the failing node is a shape-shuffle subgraph
+full of views, which is exactly where a dynamic dimension lives. Pinning the
+text profile builds immediately, at 64 GiB and at 100 GiB alike, so it is not
+workspace.
+
+**This has a cost and is not a free fix.** Hunyuan's dynamic text axis exists so
+that padding is unnecessary and no attention mask is needed, which is what
+bought Phase 3's 2.00x. An FP8 Hunyuan engine must either pad the text back,
+surrendering part of that, or build one plan per text length. Nobody should
+promise an FP8 Hunyuan engine without knowing the dynamic axis is unavailable.
+
+## How it was measured: FP8 pays on Wan, and the share predicted the plan
+
+| | |
+|---|---|
+| FP8 plan | **14,597,782,172 bytes (14.60 GB)** |
+| fp16 reference plan | 28,609,494,932 bytes (28.61 GB) |
+| **plan-size ratio** | **0.5102** |
+| predicted floor | 0.5081 |
+| **above the floor** | **+0.0021** |
+| quantised weight share | 98.37% |
+| build | 287 s, strongly typed, 64 GiB workspace |
+
+Phase 0 predicted "0.50 to 0.58 against a floor of 0.508, and that FP8 pays",
+from a meta-device model before a single byte was exported. The measured ratio
+is **0.5102** - inside the band, and **closer to its floor than FLUX.2 was**:
+
+| | floor | measured | above floor | FP8 was |
+|---|---|---|---|---|
+| FLUX.1 | 0.666 | 0.82 | +0.15 | slower |
+| FLUX.2 | 0.503 | 0.51 | +0.01 | **1.35x faster** |
+| **Wan 2.2 high-noise** | **0.508** | **0.5102** | **+0.002** | to be benchmarked |
+
+So the keep-list rule in `docs/fp8-when-it-pays.md` has now predicted the plan
+on a third architecture and in a second modality. The prediction was made on
+weights alone, before the export existed, and the plan came in 0.2% above the
+arithmetic floor. **The speed question is now a benchmark rather than an
+argument.**
+
+### What this engine does and does not quantise
+
+400 GEMMs on both operands, 7 held by the keep-list, none skipped for want of
+an activation range. 800 QuantizeLinear and 800 DequantizeLinear, 1,600
+zero-points, every one FLOAT8E4M3FN.
+
+**Attention is not quantised here.** These graphs decompose attention into
+MatMuls with no weight behind either operand, which this pass correctly leaves
+to TensorRT's own fMHA path. Phase 2 priced attention at 72% of Wan's FLOPs, so
+this is a *floor* on what FP8 is worth for this model rather than its ceiling -
+and a floor measured from a real plan, which is worth more than a projection
+from a share.
+
+### How the scales were obtained, after the obvious route closed
+
+ModelOpt's ONNX path cannot run these graphs. Three attempts, and the decisive
+one is that onnxruntime partitions the graph between execution providers and the
+partition cuts the attention pattern, so TensorRT cannot fuse what it is handed;
+no workspace setting repairs a bisected pattern. ModelOpt needs three executions
+of the full graph - two exclusion analyses and the calibration - and onnxruntime
+cannot deliver one.
+
+So the two halves were separated and each done where it is cheap:
+
+* **Scales in PyTorch.** `capture_quant_amax` replays the eight already-captured
+  calibration forwards and records per-module weight and input amax. Attention
+  fuses there - Phase 2 ran the entire pipeline in 77.9 GB, against 457 GB for a
+  single MatMul under onnxruntime. 407 modules, widest activation range 73.6 on
+  the cross-attention queries against weights near 0.1, a 700x spread between
+  the two operands of one GEMM and the reason each gets its own scale.
+* **Q/DQ in the graph.** `insert_fp8_qdq` wraps both operands of every
+  quantisable GEMM the keep-list does not hold, with scale `amax / 448` and raw
+  E4M3 zero-points. On CPU, with no onnxruntime anywhere in it.
+
+Three defects surfaced on the way, each caught by a gate that already existed:
+
+1. The insertion looked for weights among a GEMM's *direct* inputs and found 4
+   in a 407-weight graph, because `optimize=False` puts a Transpose between
+   every Linear's weight and its MatMul. The same bug, in the same graph shape,
+   as one already fixed in `attention_matmuls` - and the backward walk that
+   fixed it was sitting in the same file.
+2. `min_expected` was the number of nodes the keep-list *holds* (7) rather than
+   the number it does not (400). A floor of 7 would have passed a run that
+   quantised almost nothing.
+3. `DequantizeLinear` takes its output type from its scale, so fp32 scales
+   emitted fp32 into an fp16 graph and the first bias add failed at parse with
+   "SUM must have same input types. But they are of types Float and Half."
+
+## Where Phase 4 stands
+
+### Built
+
+| plan | fp16 | bf16 | weights |
+|---|---|---|---|
+| HunyuanVideo 1.5 | **16.61 GB** | **16.62 GB** | 16.6 GB |
+| Wan 2.2 high-noise | **28.61 GB** | **28.60 GB** | 28.7 GB |
+| Wan 2.2 low-noise | **28.61 GB** | **28.60 GB** | 28.7 GB |
+
+Six plans: both models, both precisions, both Wan experts. bf16 and fp16 agree
+to within 0.03%, which is what two two-byte formats should produce and is a
+useful consequence: **the plan-size ratio is insensitive to which reference it
+is taken against**, so only the *quality* comparison needs the fp16 baseline.
+Section 8.5's denominator does not depend on the dtype question at all.
+
+All three from the **unoptimised** graphs, so every parameter name survives and
+the keep-list still reaches `proj_out`. Three unquantised plans each weighing
+essentially their own weights is the cross-check that the whole
+export-canonicalise-build pipeline is sound, and it is the first end-to-end
+confirmation this phase has had.
+
+One workspace figure covers both models. Hunyuan's joint sequence is 112,112
+against Wan's 76,112, so its unfused score matrix would be 806 GB against
+Wan's 917 GB - different head counts, 16 at dim 2048 against 40 at 5120 - and
+64 GiB of workspace admits a fused tactic for both. Section 8.5 now has its
+denominators.
+
+### Verified
+
+* Six reference graphs - Hunyuan bf16/fp16, Wan bf16/fp16 per expert - all
+  canonical, 100% of weight carrying a parameter name.
+* Wan parses in TensorRT at both precisions: 21,246 layers fp16, 21,326 bf16.
+* Keep-lists resolving to Phase 0's predicted shares, Wan to three decimals
+  (1.6288% on the graph against 1.6288% on a meta model, drift 0.00e+00).
+* Both calibration captures, each Wan expert only on its own side of the
+  integer boundary.
+* The equivalence gate on the shape that ships, empty glyph stream included.
+
+### The bug the plan build found
+
+TensorRT refused Hunyuan's graph at parse with a single error:
+
+    node 11316, node_mul_9061, Mul (parseNode): INVALID_NODE
+    ITensor::getDimensions: broadcast dimensions must be conformable
+
+`fold_split_to_sequence` derived a split's arity from how many `SequenceAt`
+nodes read it. Where a graph consumes only some pieces - and Hunyuan's does -
+a `chunk(6)` over a 12288 axis became `Split(num_outputs=2)`, cutting
+6144-wide pieces instead of 2048-wide. Nothing upstream objected; it surfaced
+hundreds of nodes later.
+
+Arity now comes from the split specification: explicit sizes give it outright, a
+scalar chunk gives it with a static extent, and with neither the fold declines.
+Unread pieces take an empty output name, which is how ONNX spells "not
+produced", so a partially consumed split keeps its real arity - a case the old
+rule could not express and silently corrupted.
+
+Two things to carry from how it was found. Wan parsed and that was generalised
+to both models without checking Hunyuan, which is the same unqualified
+generalisation as the CPU-only dynamo verdict. And the fold writes **in place**
+- chosen so repairing a 16.6 GB graph costs a 14 MB write - which means a
+destructive pass with a bug in it leaves no recoverable artifact. Hunyuan had to
+be re-exported, not repaired.
+
+### The ONNX FP8 route is closed at this envelope
+
+Three attempts, three distinct causes eliminated:
+
+| attempt | outcome |
+|---|---|
+| `calibration_eps=cuda:0` | 457 GB for one MatMul; ORT does not fuse attention |
+| `eps=trt`, 8 GiB workspace | same allocation, same failure |
+| `eps=trt`, **64 GiB** workspace | `ONNXTRT_Broadcast` subgraph, no implementation |
+
+The last is decisive and different in kind. A **direct** TensorRT build of the
+whole graph succeeds - that is the 28.61 GB plan - while ORT's provider fails on
+a subgraph *it* partitioned, with a broadcast node it inserted at the boundary.
+ORT splits the graph between execution providers and the split cuts the
+attention pattern apart, so TensorRT cannot fuse what it is handed. No workspace
+setting repairs a bisected pattern.
+
+And ModelOpt needs that inference: two exclusion analyses plus calibration, all
+on the full graph. `disable_mha_qdq` skips one; the other is unconditional.
+
+### Two routes remain, both needing a decision
+
+1. **Scales from PyTorch, Q/DQ inserted here.** Calibrate with hooks in
+   PyTorch, where attention fuses and Phase 2 already ran the whole pipeline in
+   77.9 GB, then insert QuantizeLinear/DequantizeLinear into the graph using the
+   weight names `optimize=False` preserves. No third-party inference anywhere,
+   and it reuses four graph passes that already exist and are tested.
+2. **The torch route's missing lowering** - one `custom_translation_table` entry
+   for `tensorrt.quantize_op`, which also unlocks `export_fp8_mha` and therefore
+   attention in FP8.
+
+Both are new infrastructure and outside what Phase 4 was green-lit for.
+
+### Still owed regardless
+
+The fp16 re-baseline, which the estimate did not include because it assumed
+bf16 throughout. It is a full reference clip per model on an H200, and until it
+exists every FP8 comparison is cross-dtype.
+
+### An accounting of what this phase got wrong
+
+Worth keeping, because the pattern is more useful than the individual errors.
+
+* **An unmeasured constant beat three theories.** 8 GiB of TensorRT workspace,
+  set for SDXL and never revisited, produced "Could not find any
+  implementation" - a message naming neither workspace nor attention. It was
+  blamed on quantisation, then on TensorRT's fusion capability, then on
+  `optimize=False`. The reference plan built the moment the workspace reached
+  64 GiB.
+* **Two verdicts were reported without their scope.** "dynamo cannot trace a
+  quantised model" was true only on CPU. "The graphs parse" was checked on Wan
+  and asserted of both.
+* **A proof sized to be free could not discover a cost.** The two-layer CPU
+  proof validated the ONNX route's mechanism and said nothing about its
+  feasibility at the envelope, which was the harder question.

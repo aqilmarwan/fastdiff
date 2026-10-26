@@ -1608,9 +1608,10 @@ def inspect_image_embeds() -> dict:
 def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
                        height: int = 720, width: int = 1280, frames: int = 121,
                        force: bool = False, precision: str = "fp16",
-                       calibration_eps: str = "cuda:0",
+                       calibration_eps: str = "trt",
                        calibration_method: str = "max",
-                       samples: int = 8) -> dict:
+                       samples: int = 8,
+                       disable_mha_qdq: bool = True) -> dict:
     """FP8 for one keep-list, by quantising the graph. Not the model.
 
     Section 8.4 calls for two builds of this model differing in exactly one
@@ -1755,6 +1756,21 @@ def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
             f"would quantise modulation while reporting that it does not.")
 
     out.mkdir(parents=True, exist_ok=True)
+
+    # The same 8-GiB-shaped mistake, one layer down. ModelOpt builds its own
+    # onnxruntime session and never exposes the TensorRT provider's workspace,
+    # and TensorRT silently drops any tactic whose scratch exceeds it - leaving
+    # the unfused attention tactic, which wants 457 GB at this envelope. The
+    # reference plan hit exactly that and built the moment the workspace went
+    # from 8 GiB to 64; this is the only lever on the session ModelOpt owns.
+    import os
+
+    os.environ.setdefault("ORT_TENSORRT_MAX_WORKSPACE_SIZE",
+                          str(64 << 30))
+    print(f"[fp8] ORT TensorRT workspace "
+          f"{int(os.environ['ORT_TENSORRT_MAX_WORKSPACE_SIZE']) / 2**30:.0f} GiB",
+          flush=True)
+
     from modelopt.onnx.quantization import quantize as onnx_quantize
 
     eps = [e.strip() for e in calibration_eps.split(",") if e.strip()]
@@ -1768,6 +1784,21 @@ def export_hunyuan_fp8(variant: str = PRIMARY, keep_list: str = "conservative",
         calibration_method=calibration_method,
         calibration_eps=eps,
         nodes_to_exclude=graph_report["nodes_to_exclude"],
+        # True, and not as a preference. ModelOpt decides whether attention
+        # MatMuls get Q/DQ by *running the graph* to read two integers off an
+        # attention input - seq_len and head_size - and onnxruntime does not
+        # fuse attention. At the locked envelope that asked for 457 GB for one
+        # MatMul (75,600^2 x 40 heads x 2 bytes, the entire score matrix) and
+        # the build died before calibration began. With this set the same
+        # function short-circuits on a name match and never executes anything.
+        #
+        # The cost is the thing section 8 is about: Phase 2 priced attention at
+        # 72% of Wan's FLOPs and 90% of Hunyuan's, so an engine built this way
+        # has FP8 acting on the projections alone. That is a real measurement
+        # of a real engine and a floor on what FP8 can be worth here, not an
+        # answer to whether attention *could* be quantised - which needs that
+        # shape lookup to stop being a forward pass.
+        disable_mha_qdq=disable_mha_qdq,
         # Required, not optional: the graph is 16.59 GB and a protobuf cannot
         # exceed 2 GB, so without this the write fails at the very end.
         use_external_data_format=True,
@@ -1905,7 +1936,40 @@ def verify_hunyuan_graph(variant: str = PRIMARY, height: int = 720,
     for count in counts:
         report = verify_graph_equivalence(tf, spec, height, width, count)
         report["frames"] = count
+        report["glyph_stream"] = "full"
         results.append(report)
+        # And again with the glyph stream empty, which is the case that ships.
+        # inspect_text_masks read the pipeline's own encoders: Qwen2.5-VL came
+        # back with 17 to 20 valid positions of 1000, and ByT5 with **zero** of
+        # 256, on all three prompts - none of which asked for legible text to be
+        # rendered. The default above gives the glyph stream as many real tokens
+        # as the prompt stream, which no prompt produces, so the equivalence
+        # claim has never been tested on the shape serving will actually send.
+        empty = verify_graph_equivalence(tf, spec, height, width, count,
+                                         text_len=20, text_2_len=0)
+        empty["frames"] = count
+        empty["glyph_stream"] = "empty"
+        results.append(empty)
+        # The same keys the line below uses: `control` and `ratio_to_control`.
+        # Spelling them `floor` and `ratio` here cost a whole H200 run, which
+        # died on the print *after* both forwards had been computed.
+        #
+        # And no ratio when the control is zero. The first version printed
+        # "ratio 13573346659.54, tolerance 2.0" next to a result that is fine,
+        # which is the same defect as the six FAIL labels the line below exists
+        # to avoid: a number divided by an exact zero is not a measurement, and
+        # printing it as one invites someone to act on it.
+        control = empty["control"]["relative"]
+        print(f"[eqv] {count:3d} frames, 20 valid mllm and an EMPTY glyph "
+              f"stream - the shape that ships: one forward differs "
+              f"{empty['graph']['relative']:.3e}"
+              + (f", against an exact-change control of {control:.3e} "
+                 f"(ratio {empty['ratio_to_control']:.2f}, tolerance "
+                 f"{empty['tolerance']})" if control > 0 else
+                 "; the exact-change control is exactly 0, so masked positions "
+                 "are neutral to the bit and there is no floor to normalise "
+                 "against - compare it to the component gate above"),
+              flush=True)
         # No PASS/FAIL here: a full forward is not the gate, and labelling it
         # one printed six FAILs beside a passing build, which is worse than
         # printing nothing.
@@ -2106,8 +2170,12 @@ def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
     """
     import json
     import pathlib
+    import sys
 
     import onnx
+
+    sys.path.insert(0, "/root/pipelines")
+    from video_engines import attention_matmuls
 
     root = pathlib.Path("/onnx")
     if not onnx_dir:
@@ -2143,10 +2211,7 @@ def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
     # fp8 fMHA v2 pattern, which is a property of this file and not of the
     # config. Whether they actually got Q/DQ is then read off the built FP8
     # graph by video_engines.inspect_fp8_graph, on the same count.
-    initializers = {i.name for i in graph.initializer}
-    activation_matmuls = [
-        node.name for node in graph.node if node.op_type == "MatMul"
-        and not any(i in initializers for i in node.input)]
+    activation_matmuls = attention_matmuls(graph)
 
     # Initializers by element count, which is what a baked mask would show up as.
     sizes = []
@@ -2171,9 +2236,22 @@ def inspect_onnx(onnx_dir: str = "", top: int = 12) -> dict:
              if i.data_type == bool_type
              and (lambda d: [1] and all(d) and d)(list(i.dims))]
 
+    # Every op type, not the top few. The FP8 build failed with TensorRT
+    # UNSUPPORTED_NODE on SplitToSequence and SequenceAt - which is how the
+    # dynamo exporter lowers torch.chunk, and which the exporter's optimiser is
+    # what normally folds into a plain Split. A truncated op census could not
+    # have shown that, and TensorRT's own refusal is the only other way to find
+    # out, which costs a container.
+    unsupported = {op: n for op, n in ops.items()
+                   if op in ("SplitToSequence", "SequenceAt", "SequenceConstruct",
+                             "SequenceInsert", "SequenceEmpty", "SequenceLength",
+                             "SequenceErase", "SplitToSequence", "ConcatFromSequence",
+                             "Loop", "Scan", "If", "Optional", "OptionalGetElement")}
     report = {
         "dir": str(directory),
         "activation_matmul": len(activation_matmuls),
+        "all_ops": dict(sorted(ops.items(), key=lambda kv: -kv[1])),
+        "tensorrt_unsupported_ops": unsupported,
         "onnx_bytes": path.stat().st_size,
         "total_bytes": sum(f.stat().st_size for f in directory.iterdir()
                            if f.is_file()),
@@ -2307,7 +2385,9 @@ def build_hunyuan_plan(precision: str = "fp16",
                        keep_list: str = "conservative",
                        height: int = 720, width: int = 1280,
                        frames: int = 121, reference: str = "fp16",
-                       force: bool = False) -> dict:
+                       force: bool = False,
+                       workspace_gib: int = 64,
+                       pin_text: bool = False) -> dict:
     """Build one TensorRT plan, and price it against its reference. Section 8.5.
 
     `precision` selects which exported graph to build: `bf16` or `fp16` for a
@@ -2333,7 +2413,8 @@ def build_hunyuan_plan(precision: str = "fp16",
     import sys
 
     sys.path.insert(0, "/root/pipelines")
-    from video_engines import HUNYUAN_15_720P, build_video_plan, plan_size_ratio
+    from video_engines import (HUNYUAN_15_720P, build_video_plan, latent_shape,
+                               plan_size_ratio, video_profiles)
 
     spec = HUNYUAN_15_720P
     stem = f"{spec.name}-{width}x{height}-{frames}f"
@@ -2352,7 +2433,43 @@ def build_hunyuan_plan(precision: str = "fp16",
         result = {"plan": str(plan), "bytes": plan.stat().st_size,
                   "reused": True}
     else:
-        result = build_video_plan(onnx_dir, plan, precision)
+        # Computed from the spec, not read from the profiles.json beside the
+        # graph. That file is written at export time and a stale one is the
+        # exact failure this build already hit once: Wan traces its text axis
+        # static and an older profiles.json offered a 1..512 range, which
+        # TensorRT rejects outright -
+        #
+        #   Input tensor encoder_hidden_states has static dimensions that don't
+        #   match kMIN dimensions in profile index 0.
+        #
+        # One source of truth, and the file beside the plan is rewritten from
+        # it so the artifact records what it was actually built with.
+        shape = latent_shape(spec, height, width, frames)
+        # `pin_text` pins the text axes to a single length instead of offering
+        # a range. Under test because both FP8 builds fail on the same node
+        # while the fp16 reference builds:
+        #
+        #   Failed to find fallback kernel. tactics.size() 24
+        #   ForeignNode[val_175 + ONNXTRT_ShapeShuffle_96...node_view_616 ...]
+        #
+        # identically for a keep-list holding 118 modules and one holding 10,
+        # which rules out the number of precision boundaries. What Hunyuan has
+        # and Wan does not is a *dynamic* text axis - Wan's umT5 is a static
+        # 512 and its FP8 plans build - so the question is whether Q/DQ inside
+        # a shape-shuffling subgraph with a dynamic dimension is the thing
+        # Myelin has no kernel for.
+        profiles = video_profiles(spec, shape, static_text=pin_text or None)
+        # Exposed, because 64 GiB is a measured default and not a law.
+        # TensorRT drops any tactic whose scratch exceeds it and then reports
+        # "Could not find any implementation", naming neither workspace nor the
+        # kernel it wanted - so when a build fails that way, this is the first
+        # thing to move.
+        result = build_video_plan(onnx_dir, plan, precision, profiles=profiles,
+                                  workspace_gib=workspace_gib)
+        (onnx_dir / "profiles.json").write_text(
+            json.dumps({k: [list(s) for s in v]
+                        for k, v in profiles.items()}, indent=2) + "\n")
+        onnx_cache.commit()
         engine_cache.commit()
     result["onnx_dir"] = str(onnx_dir)
     print(f"[plan] {plan.name}: {result['bytes'] / 1e9:.2f} GB", flush=True)
@@ -2382,4 +2499,776 @@ def build_hunyuan_plan(precision: str = "fp16",
                   f"(+{gate['above_floor']:.4f})\n[plan] {gate['verdict']}",
                   flush=True)
     print(f"\n[plan] {json.dumps(result, indent=2, default=str)}", flush=True)
+    return result
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=64_000, timeout=1800)
+def inspect_calibration(spec_name: str = "hunyuanvideo15-720p-t2v") -> dict:
+    """What shapes the pipeline really passed the transformer. Generic, on CPU.
+
+    Written because a build log said something a spec did not. The Hunyuan
+    calibration arrays came out as
+
+        encoder_hidden_states   [8, 1000, 3584]
+
+    while the spec declares `text_len=256` and `text_len_max=512`, and those two
+    numbers are what video_profiles hands TensorRT as the opt and max of that
+    axis. A profile whose maximum sits below a length the pipeline really
+    produces does not fail at build time: `set_input_shape` fails on the first
+    real call, the output shape stays -1, and the generation dies allocating a
+    negative tensor. That failure is recorded in flux_engines.vae_profiles'
+    docstring and it is the reason profiles are written down rather than
+    inferred - so the declared range has to be checked against a capture of the
+    real thing rather than against the reasoning that produced it.
+
+    Reports every distinct shape per input, with how many forwards had it.
+    """
+    import json
+    import pathlib
+
+    import torch
+
+    directory = pathlib.Path("/onnx") / f"{spec_name}-calibration"
+    out: dict = {"dir": str(directory)}
+    found = sorted(directory.glob("samples*.pt"))
+    if not found:
+        raise RuntimeError(f"no samples*.pt under {directory}")
+    if (directory / "meta.json").exists():
+        meta = json.loads((directory / "meta.json").read_text())
+        out["capture"] = {k: v for k, v in meta.items()
+                          if k not in ("experts",)}
+
+    for path in found:
+        # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors; weights_only=True loads tensors only, never pickled code
+        rows = torch.load(path, map_location="cpu", weights_only=True)
+        shapes: dict = {}
+        for row in rows:
+            for name, value in row.items():
+                key = str(tuple(value.shape))
+                bucket = shapes.setdefault(name, {})
+                bucket[key] = bucket.get(key, 0) + 1
+        timesteps = sorted(float(r["timestep"].flatten()[0]) for r in rows
+                           if "timestep" in r)
+        # How many text positions actually carry a token. The engine's contract
+        # is `cat([byt5, mllm])` with no mask and every supplied position valid,
+        # so serving will feed it the trimmed stream - while diffusers' pipeline
+        # pads, and this capture recorded what diffusers passed. If the padding
+        # is exactly zero the valid length is recoverable from the tensors; if
+        # it is not, the capture has to record the masks instead, because
+        # calibrating at a length the engine never sees collects ranges for a
+        # computation it never performs.
+        occupancy: dict = {}
+        for name in ("encoder_hidden_states", "encoder_hidden_states_2"):
+            if name not in rows[0]:
+                continue
+            counts = []
+            for row in rows:
+                stream = row[name].float().abs().sum(dim=-1)[0]
+                nonzero = (stream > 0).nonzero().flatten()
+                last = int(nonzero[-1]) + 1 if nonzero.numel() else 0
+                counts.append({"positions": int(stream.shape[0]),
+                               "nonzero_positions": int((stream > 0).sum()),
+                               "last_nonzero": last})
+            occupancy[name] = {
+                "distinct": sorted({(c["positions"], c["nonzero_positions"],
+                                     c["last_nonzero"]) for c in counts}),
+                "contiguous_prefix": all(
+                    c["nonzero_positions"] == c["last_nonzero"] for c in counts),
+            }
+        entry = {"samples": len(rows), "shapes": shapes, "occupancy": occupancy,
+                 "dtypes": {n: str(v.dtype) for n, v in rows[0].items()},
+                 "timesteps": [round(t, 1) for t in timesteps]}
+        out[path.name] = entry
+        print(f"\n[calx] {path.name}: {len(rows)} forwards", flush=True)
+        for name, bucket in sorted(shapes.items()):
+            for shape, count in sorted(bucket.items(), key=lambda kv: -kv[1]):
+                print(f"[calx]   {name:26s} {shape:28s} x{count}", flush=True)
+        for name, row in occupancy.items():
+            print(f"[calx]   {name}: (positions, nonzero, last_nonzero) "
+                  f"{row['distinct']}, contiguous prefix "
+                  f"{row['contiguous_prefix']}", flush=True)
+    print(f"\n[calx] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="L4",
+              volumes={"/cache/hf": hf_cache}, memory=64_000, timeout=3600)
+def inspect_text_masks(variant: str = PRIMARY, prompts: int = 3) -> dict:
+    """How many text positions are actually valid. Text encoders only, on an L4.
+
+    This is the number four separate decisions turn on, and none of them can be
+    settled without it:
+
+      * **The trim width.** `trim_joint_text` keeps a fixed
+        `text_len + text_2_len` = 512 positions of the validity-ordered
+        concatenation and drops the mask. That is exact if and only if every
+        kept position is valid. Phase 2 reported "about 19 real tokens in a
+        stream padded to 1,985", and 19 is a prompt's token count, which is not
+        necessarily the mask's valid count - a chat template contributes
+        positions too.
+      * **The engine's profile.** video_profiles offers `encoder_hidden_states`
+        a range of 1..256..512 while the pipeline passes 1000. One of those is
+        the engine's contract and the other is what diffusers pads to, and a
+        profile whose max sits under a length serving really sends fails on the
+        first call with the output shape left at -1.
+      * **The calibration.** The captured arrays are 1000 positions wide with
+        all 1000 non-zero, so the padding is not zero and the valid prefix
+        cannot be recovered from the tensors. Calibrating at a width the engine
+        never sees collects ranges for a computation it never performs.
+      * **The unresolved 7.14%.** docs/video-amplification.md records the
+        trimmed clip as 7.14% different and measurably stiller, attributed to
+        chaotic amplification of a per-call difference measured at 8.87e-06. If
+        the trim keeps zeroed-but-unmasked positions, that per-call difference
+        is not sub-epsilon and the attribution is wrong.
+
+    Text encoders only, so it costs an L4 and seconds rather than an H200 and
+    half an hour. The masks are read off whatever the pipeline's own
+    `encode_prompt` returns, by signature, because guessing its return shape is
+    how this project has lost hours before.
+    """
+    import inspect
+    import json
+
+    import torch
+    from diffusers import HunyuanVideo15Pipeline
+
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from video_score import CALIBRATION_PROMPTS
+
+    repo = T2V_VARIANTS[variant]
+    # The transformer is left behind - 8.33B would not fit an L4 and this probe
+    # has no use for it. The VAE is not: the pipeline's __init__ reads
+    # `self.vae.config.latent_channels` behind a `hasattr(self, "vae")` guard,
+    # which a None vae passes and then fails on. It is a few hundred MB, so it
+    # rides along rather than being worked around.
+    pipe = HunyuanVideo15Pipeline.from_pretrained(
+        repo, transformer=None, dtype=torch.bfloat16).to("cuda")
+
+    sig = inspect.signature(pipe.encode_prompt)
+    out: dict = {"repo": repo,
+                 "encode_prompt_signature": str(sig)[:600],
+                 "prompts": []}
+    print(f"[mask] encode_prompt{sig}", flush=True)
+
+    for i in range(min(prompts, len(CALIBRATION_PROMPTS))):
+        prompt = CALIBRATION_PROMPTS[i]
+        kwargs: dict = {"prompt": prompt}
+        if "device" in sig.parameters:
+            kwargs["device"] = torch.device("cuda")
+        if "num_videos_per_prompt" in sig.parameters:
+            kwargs["num_videos_per_prompt"] = 1
+        with torch.no_grad():
+            returned = pipe.encode_prompt(**kwargs)
+        if not isinstance(returned, (tuple, list)):
+            returned = (returned,)
+
+        row: dict = {"prompt": prompt[:70], "returned": []}
+        for position, value in enumerate(returned):
+            if not torch.is_tensor(value):
+                row["returned"].append({"index": position,
+                                        "type": type(value).__name__})
+                continue
+            entry = {"index": position, "shape": list(value.shape),
+                     "dtype": str(value.dtype)}
+            # A mask is the thing whose values are all 0 or 1. Identified by
+            # content rather than by its position in the tuple, so a diffusers
+            # reordering cannot make this read the wrong tensor.
+            flat = value.flatten().float()
+            if flat.numel() and bool(((flat == 0) | (flat == 1)).all()):
+                entry["looks_like_a_mask"] = True
+                entry["valid_positions"] = int(flat.sum())
+                entry["total_positions"] = int(flat.numel())
+            row["returned"].append(entry)
+        out["prompts"].append(row)
+        print(f"\n[mask] prompt {i}: {prompt[:62]}", flush=True)
+        for entry in row["returned"]:
+            if entry.get("looks_like_a_mask"):
+                print(f"[mask]   mask  {entry['shape']}  "
+                      f"{entry['valid_positions']} valid of "
+                      f"{entry['total_positions']}", flush=True)
+            elif "shape" in entry:
+                print(f"[mask]   tensor {entry['shape']} {entry['dtype']}",
+                      flush=True)
+    print(f"\n[mask] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=64_000, timeout=3600)
+def repair_graph_sequences(onnx_dir: str = "") -> dict:
+    """Fold SplitToSequence out of graphs already on the volume. Generic, CPU.
+
+    The exports now do this themselves. This is for the six graphs written
+    before they did, and it is cheap for the reason that makes the whole
+    approach viable: the weights live in the external data file and this touches
+    only the 14 MB protobuf beside them, so repairing a 28.7 GB graph costs the
+    same as repairing a 16.6 GB one.
+
+    With no argument it repairs every directory holding a transformer.onnx,
+    because leaving one behind would mean a build failing on an op the other
+    five no longer have.
+    """
+    import json
+    import pathlib
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from video_engines import canonicalise_for_tensorrt
+
+    root = pathlib.Path("/onnx")
+    targets = ([pathlib.Path(onnx_dir)] if onnx_dir
+               else sorted(d for d in root.iterdir()
+                           if (d / "transformer.onnx").exists()))
+    if not targets:
+        raise RuntimeError(f"no graph under {root}")
+
+    out: dict = {"repaired": {}}
+    for directory in targets:
+        report = canonicalise_for_tensorrt(directory / "transformer.onnx")
+        out["repaired"][directory.name] = {
+            k: v for k, v in report.items() if k != "onnx"}
+        print(f"[fix] {directory.name}: {report['sequences_folded']} sequence "
+              f"groups, {report['constants_inlined']} constants inlined, "
+              f"{report['constants_left']} left, named weight share "
+              f"{100 * report['named_weight_share_before']:.1f}% -> "
+              f"{100 * report['named_weight_share_after']:.1f}%"
+              + ("" if report["names_preserved"] else "  NAMES LOST"),
+              flush=True)
+        folding = report["constant_folding"]
+        print(f"[fix]   folding: {folding.get('detail') or folding}", flush=True)
+    onnx_cache.commit()
+    bad = {name: row for name, row in out["repaired"].items()
+           if row["sequence_ops_left"] or row["skipped"]
+           or not row["names_preserved"]}
+    out["blocking"] = bad
+    print(f"\n[fix] {json.dumps(out, indent=2)}", flush=True)
+    print("\n[fix] " + ("every graph is canonical and every weight still "
+                        "carries its name" if not bad else
+                        f"still a problem: {sorted(bad)}"), flush=True)
+    return out
+
+
+# Any of these, in order, because the parse needs a CUDA context and nothing
+# else - not the card's memory, not its throughput, not for long. Pinning L4
+# because it is cheapest cost 25 minutes queued behind "waiting to be scheduled
+# on a GPU_L4 worker. We are actively working on acquiring more capacity", which
+# is a worse trade than a few cents: a check that exists to be run before every
+# build has to be *runnable* before every build.
+@app.function(image=export_image, gpu=["L4", "A10G", "L40S", "A100", "H200"],
+              volumes={"/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=8.0, timeout=5400)
+def check_trt_parse(onnx_dir: str = "") -> dict:
+    """Will TensorRT accept this graph. Parse only, no build, no engine.
+
+    This exists because finding out the expensive way was costing one container
+    per discovery, and each discovery was a single assertion deep inside a
+    30-minute FP8 build:
+
+        SequenceAt (checkSequenceAt): UNSUPPORTED_NODE
+        ReduceMean (reduceTensor): Axis input must be an initializer!
+
+    Both are consequences of exporting with `optimize=False`, which is itself
+    necessary so that the keep-list can name the layers it protects. The
+    canonicalisations that answer them - folding torch.chunk's sequence pair
+    into a Split, and making constants initializers - are cheap and local. What
+    was expensive was *learning which one was needed next*, and that is what
+    this turns into a few minutes on the cheapest card Modal rents.
+
+    Parse only. A build would also answer the question, and it would answer it
+    after an hour of tactic selection on something already known to be
+    unparseable.
+    """
+    import json
+    import pathlib
+    import sys
+    import time
+
+    import tensorrt as trt
+
+    sys.path.insert(0, "/root/pipelines")
+
+    root = pathlib.Path("/onnx")
+    targets = ([pathlib.Path(onnx_dir)] if onnx_dir
+               else sorted(d for d in root.iterdir()
+                           if (d / "transformer.onnx").exists()))
+    if not targets:
+        raise RuntimeError(f"no graph under {root}")
+
+    out: dict = {"tensorrt": trt.__version__, "parsed": {}}
+    for directory in targets:
+        logger = trt.Logger(trt.Logger.ERROR)
+        builder = trt.Builder(logger)
+        flags = 0
+        if hasattr(trt.NetworkDefinitionCreationFlag, "EXPLICIT_BATCH"):
+            flags = 1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH)
+        network = builder.create_network(flags)
+        parser = trt.OnnxParser(network, logger)
+        started = time.time()
+        # parse_from_file, not parse(read_bytes()): the weights are external
+        # data beside the graph and only the file-based call resolves them.
+        ok = parser.parse_from_file(str(directory / "transformer.onnx"))
+        elapsed = time.time() - started
+        errors = [str(parser.get_error(i)) for i in range(parser.num_errors)]
+        row = {
+            "parsed": bool(ok), "seconds": round(elapsed, 1),
+            "layers": network.num_layers if ok else 0,
+            "inputs": [network.get_input(i).name
+                       for i in range(network.num_inputs)] if ok else [],
+            "outputs": [network.get_output(i).name
+                        for i in range(network.num_outputs)] if ok else [],
+            # Deduplicated by operator, because one unsupported op type shows up
+            # once per occurrence and 650 identical lines hide the second cause.
+            "errors": errors[:8],
+            "error_count": len(errors),
+            "operators": sorted({e.split("operator: ")[1].split(" ")[0]
+                                 for e in errors if "operator: " in e}),
+        }
+        out["parsed"][directory.name] = row
+        print(f"[trt] {directory.name}: "
+              + (f"PARSED, {row['layers']} layers in {row['seconds']}s, "
+                 f"inputs {row['inputs']}" if ok
+                 else f"REFUSED after {row['seconds']}s, {len(errors)} errors, "
+                      f"operators {row['operators'] or 'n/a'}"), flush=True)
+        if not ok:
+            for line in row["errors"][:4]:
+                print(f"[trt]     {line[:200]}", flush=True)
+        del parser, network, builder
+
+    refused = sorted(n for n, r in out["parsed"].items() if not r["parsed"])
+    out["refused"] = refused
+    print(f"\n[trt] {json.dumps(out, indent=2)}", flush=True)
+    print("\n[trt] " + ("every graph parses" if not refused
+                        else f"TensorRT refuses: {refused}"), flush=True)
+    return out
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=32_000, timeout=1800)
+def explain_node(onnx_dir: str, node_name: str = "", op_type: str = "",
+                 depth: int = 3) -> dict:
+    """What feeds a node, back `depth` hops. CPU, protobuf only.
+
+    For reading a TensorRT refusal rather than guessing at it. TensorRT names
+    the node and the requirement - "node_mean ... Axis input must be an
+    initializer!" - and says nothing about what *is* feeding that input, which
+    is the only thing that decides the fix. Inlining Constant nodes was the
+    obvious answer and did not clear it, so the producer is something else and
+    one more guess would cost another container.
+    """
+    import json
+    import pathlib
+
+    import onnx
+
+    directory = pathlib.Path(onnx_dir)
+    graph = onnx.load(str(directory / "transformer.onnx"),
+                      load_external_data=False).graph
+    producers = {out: node for node in graph.node for out in node.output}
+    initializers = {init.name: list(init.dims) for init in graph.initializer}
+    inputs = {value.name for value in graph.input}
+
+    def _attributes(node) -> dict:
+        """Attribute names *and* values. The names alone were not enough: a
+        TensorRT refusal can hinge on whether an attribute that exists is
+        actually doing anything - `reduction="none"` on a ScatterND is a no-op
+        TensorRT still refuses, and `reduction="add"` is semantics it cannot
+        express. Those need opposite responses."""
+        out: dict = {}
+        for attr in node.attribute:
+            try:
+                value = onnx.helper.get_attribute_value(attr)
+            except Exception:                           # noqa: BLE001 - optional
+                out[attr.name] = "<unreadable>"
+                continue
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", "replace")
+            if isinstance(value, onnx.TensorProto):
+                value = f"tensor{list(value.dims)}"
+            out[attr.name] = str(value)[:80]
+        return out
+
+    targets = [n for n in graph.node
+               if (node_name and n.name == node_name)
+               or (op_type and n.op_type == op_type and not node_name)]
+    if not targets:
+        raise RuntimeError(
+            f"no node named {node_name!r} or of type {op_type!r}; the graph has "
+            f"{len(graph.node)} nodes")
+
+    def describe(name: str, level: int) -> dict:
+        if name in initializers:
+            return {"name": name, "kind": "initializer",
+                    "dims": initializers[name]}
+        if name in inputs:
+            return {"name": name, "kind": "graph input"}
+        node = producers.get(name)
+        if node is None:
+            return {"name": name, "kind": "unproduced"}
+        entry = {"name": name, "kind": f"{node.op_type} node",
+                 "node": node.name,
+                 "attributes": _attributes(node)}
+        if level < depth:
+            entry["from"] = [describe(i, level + 1) for i in node.input]
+        return entry
+
+    out: dict = {"dir": str(directory), "nodes": []}
+    for node in targets[:4]:
+        row = {"name": node.name, "op_type": node.op_type,
+               "attributes": _attributes(node),
+               "inputs": [describe(i, 0) for i in node.input]}
+        out["nodes"].append(row)
+        print(f"\n[node] {node.name} ({node.op_type}), attributes "
+              f"{row['attributes']}", flush=True)
+        for position, entry in enumerate(row["inputs"]):
+            print(f"[node]   input {position}: {json.dumps(entry)[:400]}",
+                  flush=True)
+    print(f"\n[node] {json.dumps(out, indent=2)[:4000]}", flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET],
+              volumes={"/cache/hf": hf_cache}, memory=32_000, timeout=1800)
+def check_shape_anchoring(variant: str = PRIMARY) -> dict:
+    """Could a keep-list be anchored on weight *shape* instead of name? CPU.
+
+    This is the escape route from a trade that just inverted. `optimize=False`
+    was necessary so the keep-list could name `proj_out`, and TensorRT has now
+    refused to build the resulting graph at the envelope - "Could not find any
+    implementation", with 917 GB the cheapest tactic it could find for the
+    attention node. A nameable graph that cannot become an engine is worth
+    nothing, so the optimiser has to go back on and the keep-list needs an
+    anchor that survives it.
+
+    Shape is the candidate, and whether it works is a property of the
+    architecture rather than a matter of taste: it is exact if and only if the
+    shapes of the weights a keep-list protects never occur among the weights it
+    does not. Hunyuan's modulation is 54 identical 12288x2048 matrices, which is
+    promising, and the question is whether anything *else* in the model is also
+    12288x2048.
+
+    Answered on a meta-device model - no weights, no GPU - for both models and
+    every keep-list, before anything is built on the assumption.
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    import torch.nn as nn
+
+    from model_probe import materialise_from_config, matches_keep_list, read_config
+    from video_engines import HUNYUAN_15_720P, WAN22_A14B
+
+    out: dict = {}
+    for spec, repo, subfolder in (
+            (HUNYUAN_15_720P, T2V_VARIANTS[variant], "transformer"),
+            (WAN22_A14B, "Wan-AI/Wan2.2-T2V-A14B-Diffusers", "transformer")):
+        model = materialise_from_config(read_config(repo, f"{subfolder}/config.json"))
+        quantisable = [
+            (name, tuple(module.weight.shape))
+            for name, module in model.named_modules()
+            if isinstance(module, (nn.Linear, nn.Conv1d, nn.Conv2d, nn.Conv3d))
+            and getattr(module, "weight", None) is not None]
+
+        entry: dict = {"repo": repo, "quantisable_modules": len(quantisable),
+                       "keep_lists": {}}
+        for label, keep in (spec.keep_lists or {}).items():
+            exact = tuple(keep.get("exact", ()))
+            contains = tuple(keep.get("contains", ()))
+            kept = [(n, s) for n, s in quantisable
+                    if matches_keep_list(n, exact, contains)]
+            hot = [(n, s) for n, s in quantisable
+                   if not matches_keep_list(n, exact, contains)]
+            kept_shapes = {s for _, s in kept}
+            hot_shapes = {s for _, s in hot}
+            collisions = sorted(kept_shapes & hot_shapes)
+            # Which hot modules a shape-anchored keep-list would wrongly
+            # protect. That is the cost of the collision, and it is the number
+            # that decides whether shape is usable.
+            caught = [n for n, s in hot if s in kept_shapes]
+            entry["keep_lists"][label] = {
+                "kept_modules": len(kept),
+                "kept_distinct_shapes": len(kept_shapes),
+                "colliding_shapes": [list(s) for s in collisions],
+                "hot_modules_wrongly_caught": len(caught),
+                "examples": caught[:6],
+                "exact": not collisions,
+            }
+            print(f"[shape] {spec.name} / {label}: {len(kept)} kept modules in "
+                  f"{len(kept_shapes)} distinct shapes, "
+                  + ("no collisions - shape anchoring is exact"
+                     if not collisions else
+                     f"{len(collisions)} shapes collide and would wrongly "
+                     f"protect {len(caught)} hot modules, e.g. {caught[:3]}"),
+                  flush=True)
+        out[spec.name] = entry
+
+    print(f"\n[shape] {json.dumps(out, indent=2)}", flush=True)
+    return out
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
+def capture_hunyuan_amax(variant: str = PRIMARY,
+                         precision: str = "fp16", samples: int = 8,
+                         force: bool = False) -> dict:
+    """Per-module amax for Hunyuan, in PyTorch. The FP8 scales.
+
+    Replaces the calibration half of a route that cannot run here. ModelOpt's
+    ONNX path needs three forward passes through onnxruntime, which does not
+    fuse attention and therefore asked for 457 GB for a single MatMul at this
+    envelope. These are the same forwards in PyTorch, where attention fuses and
+    Phase 2 ran the entire pipeline in 77.9 GB.
+
+    The captured calibration is replayed rather than re-generated: it is
+    already on the volume, taken from a real trajectory with the unconditional
+    pass included, which is half of all forwards and the reason it was captured
+    rather than synthesised. Nothing about the scales needs the pipeline rerun.
+
+    `precision` selects which dtype the amax is measured in, and it should match
+    the graph the scales will be written into - fp16 by default, because that is
+    what the reference plan and the FP8 graph both are.
+    """
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    import diffusers
+
+    from model_probe import read_config
+    from video_engines import HUNYUAN_15_720P, capture_quant_amax
+
+    spec = HUNYUAN_15_720P
+    repo = T2V_VARIANTS[variant]
+    dtypes = {"bf16": torch.bfloat16, "fp16": torch.float16}
+    if precision not in dtypes:
+        raise ValueError(f"precision must be one of {sorted(dtypes)}")
+    subfolder = "transformer"
+
+    root = pathlib.Path("/onnx")
+    calib_dir = root / f"{spec.name}-calibration"
+    out = root / f"{spec.name}-amax-{precision}.json"
+    if out.exists() and not force:
+        print(f"[amax] already captured, reusing {out}", flush=True)
+        return {**json.loads(out.read_text()), "reused": True}
+
+    path = calib_dir / "samples.pt"
+    if not path.exists():
+        raise RuntimeError(
+            f"no calibration at {path}; run capture_hunyuan_calibration "
+            f"first. Calibrating on synthetic latents would miss the "
+            f"unconditional pass, which is half of all forwards.")
+    # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors, written and read only by this repo inside one Modal volume, and every load passes weights_only=True
+    captured = torch.load(path, map_location="cpu", weights_only=True)
+
+    cfg = read_config(repo, f"{subfolder}/config.json")
+    cls = getattr(diffusers, cfg["_class_name"])
+    tf = cls.from_pretrained(repo, subfolder=subfolder,
+                             dtype=dtypes[precision]).to("cuda").eval()
+    print(f"[amax] {cfg['_class_name']} in {precision}, "
+          f"{sum(p.numel() for p in tf.parameters()) / 1e9:.2f}B params",
+          flush=True)
+
+    report = capture_quant_amax(tf, captured, spec, device="cuda",
+                               limit=samples)
+    report.update({"repo": repo, "variant": variant,
+                   "precision": precision, "calibration": str(path)})
+    out.write_text(json.dumps(report, indent=2) + "\n")
+    onnx_cache.commit()
+
+    rows = report["amax"]
+    worst = sorted(rows.items(), key=lambda kv: -kv[1]["input"])[:5]
+    print(f"[amax] {report['modules']} modules over {report['forwards']} "
+          f"forwards; widest input ranges:", flush=True)
+    for name, row in worst:
+        print(f"[amax]   {row['input']:12.2f}  weight {row['weight']:8.3f}  "
+              f"{name}", flush=True)
+    print(f"\n[amax] wrote {out}", flush=True)
+    if report["never_called"] or report["zero_input_amax"]:
+        print(f"[amax] no usable range for "
+              f"{len(report['never_called']) + len(report['zero_input_amax'])} "
+              f"modules; they will be left in high precision", flush=True)
+    return report
+
+
+@app.function(image=export_image, volumes={"/onnx": onnx_cache},
+              memory=MAX_MEMORY_MIB, cpu=8.0, timeout=7200)
+def write_hunyuan_fp8(keep_list: str = "conservative",
+                      variant: str = PRIMARY,
+                      height: int = 720, width: int = 1280, frames: int = 121,
+                      precision: str = "fp16", force: bool = False) -> dict:
+    """Write one Hunyuan FP8 graph from PyTorch-captured scales. CPU.
+
+    Section 8.4's experiment lives here. Hunyuan is the only checkpoint in this
+    repo where the keep-list question has a consequential answer either way:
+    its modulation is per-block and 33% of the weight, so the conservative
+    build holds back 33.4% for a plan-size floor of 0.667, and the aggressive
+    one holds 0.59% for a floor of 0.503. Two builds, the same calibration, one
+    variable - which is what makes the comparison mean anything.
+
+    The second half of the route that replaces the blocked one. The reference
+    graph is copied, Q/DQ inserted around every quantisable GEMM the keep-list
+    does not hold, and the result read back - all on CPU, because inserting
+    nodes into a protobuf costs nothing and the weights are never touched.
+
+    No onnxruntime anywhere in it, which is the point: ModelOpt's path needed
+    three executions of this graph and onnxruntime cannot execute it at this
+    envelope.
+
+    The keep-list is priced twice, as it is on every other path here - once on
+    the graph and once on a meta-device model - and the build refuses if they
+    disagree, because a keep-list that did not survive the move would quantise
+    modulation while reporting that it did not.
+    """
+    import json
+    import pathlib
+    import shutil
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import (materialise_from_config, param_rows,
+                             quantised_param_share, read_config)
+    from video_engines import (HUNYUAN_15_720P, graph_keep_list,
+                               insert_fp8_qdq, inspect_fp8_graph,
+                               latent_shape, video_profiles)
+
+    spec = HUNYUAN_15_720P
+    if keep_list not in spec.keep_lists:
+        raise ValueError(f"keep_list must be one of {sorted(spec.keep_lists)}")
+    keep = spec.keep_lists[keep_list]
+    subfolder = "transformer"
+    shape = latent_shape(spec, height, width, frames)
+    root = pathlib.Path("/onnx")
+    stem = f"{spec.name}-{width}x{height}-{frames}f"
+    src_dir = root / f"{stem}-{precision}"
+    out = root / f"{stem}-fp8-{keep_list}"
+    amax_path = root / f"{spec.name}-amax-{precision}.json"
+
+    if (out / "transformer.onnx").exists() and not force:
+        print(f"[fp8] already written, reusing {out}", flush=True)
+        onnx_cache.commit()
+        return {"onnx_dir": str(out), "reused": True,
+                "keep_list": keep_list}
+    if not (src_dir / "transformer.onnx").exists():
+        raise RuntimeError(f"no {precision} graph at {src_dir}")
+    if not amax_path.exists():
+        raise RuntimeError(
+            f"no scales at {amax_path}; run capture_hunyuan_amax first. "
+            f"Writing Q/DQ without them would be writing scales of nothing.")
+    amax = json.loads(amax_path.read_text())
+
+    graph_report = graph_keep_list(src_dir / "transformer.onnx", keep)
+    cfg = read_config(T2V_VARIANTS[variant], f"{subfolder}/config.json")
+    torch_report = quantised_param_share(
+        param_rows(materialise_from_config(cfg)),
+        exact=keep.get("exact", ()), contains=keep.get("contains", ()))
+    torch_quantisable = (torch_report["quantised_params"]
+                         + torch_report["kept_by_keeplist_params"])
+    torch_kept_share = (torch_report["kept_by_keeplist_params"]
+                        / torch_quantisable)
+    drift = abs(torch_kept_share - graph_report["kept_weight_share"])
+    print(f"[fp8] keep-list '{keep_list}': graph "
+          f"{graph_report['kept_weight_share']:.4%} vs meta model "
+          f"{torch_kept_share:.4%}, drift {drift:.2e}; plan-size floor "
+          f"{graph_report['predicted_plan_ratio_floor']:.3f}", flush=True)
+    if drift > 0.01:
+        raise RuntimeError(
+            f"the keep-list did not survive the move to the graph: "
+            f"{torch_kept_share:.2%} on the model, "
+            f"{graph_report['kept_weight_share']:.2%} on the graph")
+    if graph_report["unmatched_patterns"]:
+        raise RuntimeError(
+            f"keep-list patterns resolve on the model but not on the graph: "
+            f"{graph_report['unmatched_patterns']}")
+
+    # Copy, then rewrite the copy's protobuf. The external data is hard-linked
+    # where the filesystem allows it, because 28.7 GB of weights are identical
+    # between the reference and the quantised graph - only the node list differs.
+    # Cleared first, because this directory may hold another tool's debris.
+    # The earlier ModelOpt attempts wrote their intermediates here -
+    # transformer_named, transformer_named_extended, transformer_reconciled -
+    # at 106.7 GiB each, four times the 26.7 GiB of fp16 weights because
+    # ModelOpt's preprocessing converts to fp32. 293 GiB of a volume, and a
+    # `bytes_on_disk` of 343 GB for a graph that is 26.7, which is the kind of
+    # number that gets reported as a finding.
+    out.mkdir(parents=True, exist_ok=True)
+    stale = [f for f in out.iterdir()
+             if f.is_file() and not f.name.startswith("transformer.onnx")]
+    for f in stale:
+        f.unlink()
+    for f in out.iterdir():
+        if f.is_file() and f.name.startswith("transformer_"):
+            f.unlink()
+    if stale:
+        print(f"[fp8] cleared {len(stale)} stale file(s) from {out.name}",
+              flush=True)
+
+    for item in sorted(src_dir.iterdir()):
+        if not item.is_file():
+            continue
+        target = out / item.name
+        if target.exists():
+            target.unlink()
+        try:
+            target.hardlink_to(item)
+        except OSError:
+            shutil.copy2(item, target)
+    print(f"[fp8] staged {src_dir.name} -> {out.name}", flush=True)
+
+    # The floor is how many GEMMs *should* be quantised - every weighted one
+    # the keep-list does not hold - not the number it holds. Wan has 407 weight
+    # initializers and a keep-list over 7 nodes, so anything far below 400
+    # means the insertion silently skipped most of the model.
+    expected = max(1, graph_report["weight_initializers"]
+                   - graph_report["node_count"])
+    written = insert_fp8_qdq(out / "transformer.onnx", amax, keep,
+                             min_expected=expected)
+    print(f"[fp8] expected at least {expected} quantised GEMMs "
+          f"({graph_report['weight_initializers']} weight initializers less "
+          f"{graph_report['node_count']} held by the keep-list)", flush=True)
+    checked = inspect_fp8_graph(out / "transformer.onnx",
+                               expected_inputs=spec.transformer_inputs,
+                               excluded=graph_report["nodes_to_exclude"])
+    profiles = {k: [list(s) for s in v]
+                for k, v in video_profiles(spec, shape).items()}
+    (out / "profiles.json").write_text(json.dumps(profiles, indent=2) + "\n")
+
+    size = sum(f.stat().st_size for f in out.iterdir() if f.is_file())
+    result = {
+        "onnx_dir": str(out), "source": str(src_dir),
+        "keep_list": keep_list, "precision": "fp8",
+        "reference_precision": precision, "shape": shape,
+        "bytes_on_disk": size,
+        "inserted": {k: v for k, v in written.items() if k != "onnx"},
+        "graph_keep_list": {k: v for k, v in graph_report.items()
+                            if k != "nodes_to_exclude"},
+        "meta_model_kept_share": torch_kept_share,
+        "keep_list_drift": drift,
+        "scales_from": str(amax_path),
+        "verification": checked,
+    }
+    (out / "build.json").write_text(json.dumps(result, indent=2) + "\n")
+    onnx_cache.commit()
+    print(f"\n[fp8] {json.dumps(result, indent=2, default=str)}", flush=True)
+
+    if not checked["is_fp8"]:
+        raise RuntimeError(
+            f"zero-points are {checked['zero_point_dtypes']} rather than FP8")
+    if not checked["keep_list_honoured"]:
+        raise RuntimeError(
+            f"the keep-list was not honoured: "
+            f"{len(checked['keep_list_violations'])} kept nodes have a "
+            f"DequantizeLinear on their input")
+    print(f"[fp8] {written['quantised_gemms']} GEMMs quantised on both "
+          f"operands, {written['kept_by_keeplist']} held by the keep-list, "
+          f"{written['skipped_count']} skipped; "
+          f"{checked['quantize_linear']} QuantizeLinear, zero-points "
+          f"{checked['zero_point_dtypes']}", flush=True)
     return result
