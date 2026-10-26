@@ -37,7 +37,28 @@ jobs:
        startsWith(github.event.comment.body, '/'))
     runs-on: ubuntu-latest
     steps:
+      # The header above promises this skips itself when the key is absent. It
+      # did not: there was no guard, so a fork or a fresh clone failed CI exactly
+      # as the comment said it would not.
+      - name: Is a key configured?
+        id: key
+        env:
+          ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$ANTHROPIC_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::ANTHROPIC_API_KEY is not set, so the review is skipped."
+          fi
       - name: Review
+        if: steps.key.outputs.present == 'true'
+        # A configured key can still be unusable: an empty Anthropic balance (the
+        # current cause), a rate limit, a provider outage. None of those say
+        # anything about the diff, and this job is advisory -- it posts a review,
+        # it does not gate a merge -- so none of them should redden a PR. The run
+        # still carries the real error in its log and annotation.
+        continue-on-error: true
         uses: qodo-ai/pr-agent@ab6ec54bfeb37933ddb74259338752e9272016c6 # v0.44.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
