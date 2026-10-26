@@ -939,6 +939,7 @@ def capture_wan_calibration(repo: str = WAN_CANDIDATES[0], prompts: int = 2,
     }
     for expert, store in stores.items():
         samples = thin_calibration(store, keep=keep * prompts)
+        # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- our own captured tensors, written and read only by this repo inside one Modal volume, and every load passes weights_only=True
         torch.save(samples, out / f"samples-{expert}.pt")
         timesteps = [float(s["timestep"].flatten()[0]) for s in samples]
         # The check: every sample this expert ran must fall on its own side of
@@ -1476,18 +1477,39 @@ def check_onnx_ptq_route() -> dict:
     This only reports what the installed stack offers. Choosing the route is a
     decision for the brief's owner, not for this function.
     """
-    import importlib
     import inspect
     import json
 
+    # One plain import each, rather than importlib over a list of names. The
+    # names were always a literal tuple, so nothing dynamic was ever intended,
+    # and importing them literally is the fix for `non-literal-import` rather
+    # than an assertion that the dynamic form happened to be safe. Each is
+    # optional - reporting what is installed is this function's whole job - so
+    # each gets its own try.
+    found: dict = {}
+    try:
+        import modelopt.onnx.quantization as modelopt_quantization
+
+        found["modelopt.onnx.quantization"] = modelopt_quantization
+    except Exception as exc:                            # noqa: BLE001 - reported
+        found["modelopt.onnx.quantization"] = f"{type(exc).__name__}: {exc}"[:200]
+    try:
+        import modelopt.onnx as modelopt_onnx
+
+        found["modelopt.onnx"] = modelopt_onnx
+    except Exception as exc:                            # noqa: BLE001 - reported
+        found["modelopt.onnx"] = f"{type(exc).__name__}: {exc}"[:200]
+    try:
+        import onnxruntime.quantization as ort_quantization
+
+        found["onnxruntime.quantization"] = ort_quantization
+    except Exception as exc:                            # noqa: BLE001 - reported
+        found["onnxruntime.quantization"] = f"{type(exc).__name__}: {exc}"[:200]
+
     out: dict = {}
-    for name in ("modelopt.onnx.quantization", "modelopt.onnx",
-                 "onnxruntime.quantization"):
-        try:
-            module = importlib.import_module(name)
-        except Exception as exc:                        # noqa: BLE001 - reported
-            out[name] = {"available": False,
-                         "error": f"{type(exc).__name__}: {exc}"[:200]}
+    for name, module in found.items():
+        if isinstance(module, str):
+            out[name] = {"available": False, "error": module}
             continue
         entry = {"available": True,
                  "version": getattr(module, "__version__", "n/a"),
