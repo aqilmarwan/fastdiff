@@ -64,7 +64,9 @@ describe("repository scoping", () => {
   });
 
   it("counts only the caller's rows in the list total", async () => {
-    const { total } = await listGenerations(bob.actor, {
+    // A caller of its own, so the total cannot depend on what other tests made for bob.
+    const empty = await makeUser("authz-empty");
+    const { total } = await listGenerations(empty.actor, {
       limit: 1,
       offset: 0,
       sort: "created_at",

@@ -100,10 +100,14 @@ describe("the studio stream", () => {
   it("still answers JSON to a client that does not ask for a stream", async () => {
     const user = await makeUser("stream-json");
     signedInAs(user.id);
+    const calls = vi.mocked(runGeneration).mock.calls.length;
     const response = await generate(1, false);
     expect(response.status).toBe(202);
     expect(response.headers.get("content-type")).toContain("application/json");
+    // Wait for this batch's own GPU call: one still in flight when the test ends would take the
+    // next test's scripted outcome (a failure queued with mockRejectedValueOnce) as its own.
+    await vi.waitFor(() => expect(vi.mocked(runGeneration).mock.calls.length).toBe(calls + 1));
     // Without a listener the GPU is not asked for previews.
-    await vi.waitFor(() => expect(vi.mocked(runGeneration).mock.calls.at(-1)?.[1]).toBeUndefined());
+    expect(vi.mocked(runGeneration).mock.calls[calls][1]).toBeUndefined();
   });
 });
