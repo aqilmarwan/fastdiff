@@ -1771,15 +1771,19 @@ than of the render:
 
     Error Code 2: OutOfMemory (Requested size was 67790131712 bytes.)
 
-**Each Wan plan at 720p asks TensorRT for 67.8 GB of activation scratch**, on
-top of 27.3 GB of weights. So two resident experts need:
+**Each Wan plan at 720p asks TensorRT for 63.1 GiB of activation scratch**, on
+top of 25.4 GiB of weights (26.6 GB, as the plan file measures). Units are
+spelled out because mixing them is how a memory budget goes wrong: the raw
+figure is 67,790,131,712 bytes, which is 67.8 **GB** and 63.1 **GiB**, and an
+H200's 141 GB is 131.3 GiB. So two resident experts need:
 
 | | weights | scratch | total |
 |---|---|---|---|
-| two contexts, each its own | 2 x 27.3 GB | 2 x 67.8 GB | **~190 GB** |
-| two contexts, one buffer | 2 x 27.3 GB | 1 x 67.8 GB | **~122 GB** |
+| two contexts, each its own | 2 x 25.4 GiB | 2 x 63.1 GiB | **~177 GiB** |
+| two contexts, one buffer | 2 x 25.4 GiB | 1 x 63.1 GiB | **~114 GiB** |
 
-An H200 has 141 GB, so the first does not fit and the second does.
+An H200 offers 139.79 GiB to the process, so the first does not fit and the
+second does, with the measured denoise peak at **82.0 GB**.
 
 This corrects a figure this project has been carrying since Phase 0: "both Wan
 experts fit one H200 at bf16 (57.2 GB of 141 GB)". That counted **weights**, in
@@ -1803,7 +1807,7 @@ buffer there is nothing to swap.
 
 **The second defect the same incident exposed.**
 `create_execution_context()` returns `None` when it cannot allocate, rather
-than raising. Unchecked, the 67.8 GB failure surfaced from inside `infer()` as
+than raising. Unchecked, the 63.1 GiB failure surfaced from inside `infer()` as
 
     AttributeError: 'NoneType' object has no attribute 'set_input_shape'
 
@@ -1819,7 +1823,7 @@ between two experts fitting and not.
 
 This probably narrows FP8's remaining argument, and the word is "probably"
 because only the fp16 scratch has been measured. The FP8 plans halve the
-weights (14.54 GB against 27.3 GB each); *if* their scratch is also 67.8 GB,
+weights (14.54 GB against 27.3 GB each); *if* their scratch is also 63.1 GiB,
 the resident footprint goes 122 GB -> 97 GB, a 1.26x rather than the 1.97x the
 weights alone imply. That conditional is worth resolving rather than assuming:
 FP8 kernels are different kernels and may well ask for a different workspace.

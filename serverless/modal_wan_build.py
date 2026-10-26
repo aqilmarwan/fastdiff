@@ -3396,7 +3396,13 @@ def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
         start = time.perf_counter()
         video = _decode_wan_latents(pipe, item.pop("latents"))
         decode_seconds = time.perf_counter() - start
+        # postprocess_video returns the batch: a list for PIL output, and for
+        # "np" an array shaped [B, T, H, W, C]. save_frames wants one clip, and
+        # it refuses the wrong rank rather than writing 81 unreadable PNGs -
+        # which is how this surfaced immediately instead of as a bad score.
         if isinstance(video, list):
+            video = video[0]
+        elif getattr(video, "ndim", 0) == 5:
             video = video[0]
         save_frames(video, where)
         if gif:
