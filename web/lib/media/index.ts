@@ -91,6 +91,22 @@ export function stageShots(): { id: string; wide: MediaItem; tall: MediaItem | n
   });
 }
 
+/**
+ * One mode's work, for its row on /models: square stills of that mode only, so
+ * a row is even, taken in turn from each feed category (products, photoreal,
+ * social), so it shows the range of what the mode is for. Not the comparison
+ * pairs or the per-mode set, which exist to compare, not to show.
+ */
+export function modeStills(items: MediaItem[], model: MediaItem["model"], mode: MediaItem["mode"], count = 4): MediaItem[] {
+  const pool = items.filter((item) => item.model === model && item.mode === mode && item.kind === "still" && item.aspect === "1:1");
+  const byCategory = CATEGORIES.map((category) => pool.filter((item) => item.category === category.id));
+  const picked: MediaItem[] = [];
+  for (let round = 0; picked.length < count && byCategory.some((list) => list.length > round); round++) {
+    for (const list of byCategory) if (list[round] && picked.length < count) picked.push(list[round]);
+  }
+  return picked;
+}
+
 /** Video model clips (kind "clip"), by their shot in scripts/media/video-shots.json. Empty until snippets are rendered. */
 export function clipsForShots(ids: readonly string[]): MediaItem[] {
   return ids.flatMap((id) => ITEMS.filter((item) => item.kind === "clip" && item.shot?.id === id));

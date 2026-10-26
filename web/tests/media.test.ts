@@ -10,10 +10,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { receiptLabel } from "@/components/media/Feed";
-import { makeThisHref, recordedMedia } from "@/lib/media";
+import { makeThisHref, modeStills, recordedMedia } from "@/lib/media";
 import type { MediaItem } from "@/lib/media/types";
 import { budgetFor } from "@/lib/media/budget";
-import { modeById } from "@/lib/pricing/config";
+import { MODES, modeById } from "@/lib/pricing/config";
 import { clipSeconds, videoModeById } from "@/lib/pricing/video";
 import { composePrompt } from "@/lib/video/presets";
 
@@ -133,6 +133,18 @@ describe("the media manifest", () => {
         expect(rendition.path, "media origin paths are content-addressed").toMatch(/^\/m\/[\w-]+\/[0-9a-f]{8}\//);
       }
     }
+  });
+});
+
+describe("the models page", () => {
+  it.each(MODES.map((mode) => [mode.id, mode] as const))("has a full row of %s's own work: four squares across the feed's kinds", (id) => {
+    const model = recordedMedia().find((item) => item.mode === id)?.model;
+    expect(model, `media made in ${id}`).toBeDefined();
+    const row = modeStills(recordedMedia(), model!, id);
+    expect(row).toHaveLength(4);
+    for (const item of row) expect([item.mode, item.kind, item.aspect]).toEqual([id, "still", "1:1"]);
+    // Spread across products, photoreal and social where the mode has them, not four of one kind.
+    expect(new Set(row.map((item) => item.category)).size).toBeGreaterThan(1);
   });
 });
 
