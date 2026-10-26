@@ -1764,6 +1764,62 @@ stated. The fp16 pair has no such problem, which is another reason to run the
 fp16 gate first: if the fp16 engine does not reproduce the PyTorch reference,
 the FP8 question does not arise.
 
+### Measured: a plan's weights are not its footprint, and two Wan experts do not fit
+
+The first gate render died, and the cause is a property of these plans rather
+than of the render:
+
+    Error Code 2: OutOfMemory (Requested size was 67790131712 bytes.)
+
+**Each Wan plan at 720p asks TensorRT for 67.8 GB of activation scratch**, on
+top of 27.3 GB of weights. So two resident experts need:
+
+| | weights | scratch | total |
+|---|---|---|---|
+| two contexts, each its own | 2 x 27.3 GB | 2 x 67.8 GB | **~190 GB** |
+| two contexts, one buffer | 2 x 27.3 GB | 1 x 67.8 GB | **~122 GB** |
+
+An H200 has 141 GB, so the first does not fit and the second does.
+
+This corrects a figure this project has been carrying since Phase 0: "both Wan
+experts fit one H200 at bf16 (57.2 GB of 141 GB)". That counted **weights**, in
+PyTorch, where the caching allocator shares activation memory between the two
+modules. TensorRT reserves fixed scratch per execution context, so the engine
+footprint is not the plan size and is not what Phase 0 measured.
+`benchmark_video_plans` never saw it because it times one plan at a time.
+
+The fix is a property of the model, not a trick: the experts **never run
+concurrently**, because the denoising loop selects one per step by comparing the
+timestep against `boundary_ratio * num_train_timesteps`. So one activation
+buffer serves both, which is what `load_engines_sharing_scratch` does - the same
+reasoning that already licensed one buffer across a single engine's profiles,
+extended across engines, with the non-concurrency condition stated as the
+caller's to guarantee rather than assumed.
+
+It also means the swap strategy Phase 0 contemplated is unnecessary: the doc
+anticipated that "an engine that cannot hold both experts can load the
+high-noise one first, finish with it, and swap exactly once". With a shared
+buffer there is nothing to swap.
+
+**The second defect the same incident exposed.**
+`create_execution_context()` returns `None` when it cannot allocate, rather
+than raising. Unchecked, the 67.8 GB failure surfaced from inside `infer()` as
+
+    AttributeError: 'NoneType' object has no attribute 'set_input_shape'
+
+which names neither the memory nor the engine. That is the third time in this
+repo that an unchecked TensorRT return has turned a clear resource failure into
+a confusing one - `inference/trt_runtime.py` already carries comments about the
+dtype mapping and the `set_input_shape` return for exactly this reason. It now
+raises with the scratch it asked for, the card's free memory, and the remedy.
+
+**For serving, when that phase comes:** the number to budget is the activation
+scratch, not the plan size, and one shared buffer per model is the difference
+between two experts fitting and not. The FP8 plans halve the weights (14.54 GB
+each) but not the scratch, so FP8's memory win is smaller in practice than the
+plan-size ratio suggests: 122 GB becomes 96 GB, a 1.27x rather than the 1.97x
+the weights alone would imply.
+
 ### Still owed regardless
 
 * **The fp16 quality re-baseline**, which the estimate did not include because
