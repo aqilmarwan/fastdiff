@@ -98,24 +98,24 @@ export default async function ModelsPage() {
 
             {/* One row per mode the family runs: what it is for, what it costs, and its own work. */}
             {modes.map((mode) => {
-              const card = cards.find((each) => each.id === mode.id);
+              const about = cards.find((each) => each.id === mode.id);
               const reel = model ? modeStills(media, model, mode.id) : [];
-              if (!card) return null;
+              if (!about) return null;
               return (
                 <div key={mode.id} className="mt-12">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <h3 className="display text-2xl sm:text-3xl">{card.label}</h3>
-                    <Price usd={microsToUsd(card.priceMicros)} className="text-lg font-semibold" />
+                    <h3 className="display text-2xl sm:text-3xl">{about.label}</h3>
+                    <Price usd={microsToUsd(about.priceMicros)} className="text-lg font-semibold" />
                   </div>
                   <p className="mt-2 max-w-3xl text-muted">
-                    {card.pitch}{" "}
+                    {about.pitch}{" "}
                     <span className="text-sm text-faint">
-                      {card.steps} steps on the {card.precision} engine
-                      {card.seconds ? `, about ${formatSeconds(card.seconds)} an image` : ""}
+                      {about.steps} steps on the {about.precision} engine
+                      {about.seconds ? `, about ${formatSeconds(about.seconds)} an image` : ""}
                     </span>
                   </p>
                   {reel.length ? (
-                    <ul className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4" aria-label={`Made in ${card.label} mode`}>
+                    <ul className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4" aria-label={`Made in ${about.label} mode`}>
                       {reel.map((item) => (
                         <li key={item.id}>
                           <FeedTile item={item} />
