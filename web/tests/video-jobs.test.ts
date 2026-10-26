@@ -20,7 +20,7 @@ import { GET as listGenerationsRoute } from "@/app/api/v1/generations/route";
 import { auth } from "@/lib/auth";
 import { BRAND } from "@/lib/brand";
 import { db } from "@/lib/db";
-import { generations, moderationEvents } from "@/lib/db/schema";
+import { generations, moderationEvents, subscriptions } from "@/lib/db/schema";
 import { videoModeById } from "@/lib/pricing/video";
 import { balanceMicros } from "@/lib/repo/credits";
 import { createGeneration, markSucceeded } from "@/lib/repo/generations";
@@ -338,6 +338,28 @@ describe("who may", () => {
     expect((await make({ prompt: "anything" })).status).toBe(403);
     as(listed.id);
     expect((await make({ prompt: "anything" })).status).toBe(202);
+    vi.stubEnv("VIDEO_ROLLOUT", "all");
+  });
+
+  it("opens to chosen plans in the second stage, and only while the subscription is current", async () => {
+    vi.stubEnv("VIDEO_ROLLOUT", "allowlist");
+    vi.stubEnv("VIDEO_ALLOWLIST", "");
+    vi.stubEnv("VIDEO_ROLLOUT_PLANS", "plus,studio");
+    const plus = await makeUser("clip-plus");
+    const starter = await makeUser("clip-starter");
+    const lapsed = await makeUser("clip-lapsed");
+    await db.insert(subscriptions).values([
+      { stripeSubscriptionId: "sub_plus", ownerId: plus.id, plan: "plus", period: "month", status: "active" },
+      { stripeSubscriptionId: "sub_starter", ownerId: starter.id, plan: "starter", period: "month", status: "active" },
+      { stripeSubscriptionId: "sub_lapsed", ownerId: lapsed.id, plan: "studio", period: "year", status: "canceled" },
+    ]);
+    for (const [user, status] of [[plus, 202], [starter, 403], [lapsed, 403]] as const) {
+      as(user.id);
+      expect((await make({ prompt: "anything" })).status, user.id).toBe(status);
+    }
+    vi.stubEnv("VIDEO_ROLLOUT_PLANS", "");
+    as(plus.id);
+    expect((await make({ prompt: "anything else" })).status).toBe(403);
     vi.stubEnv("VIDEO_ROLLOUT", "all");
   });
 

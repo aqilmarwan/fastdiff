@@ -19,6 +19,7 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import type { VideoMode } from "@/lib/pricing/video";
 import type { Actor } from "@/lib/repo/actor";
+import { currentSubscription } from "@/lib/repo/billing";
 
 import { RemoteVideoBackend, type VideoBackend } from "./backend";
 import { DemoVideoBackend } from "./demo-backend";
@@ -72,14 +73,28 @@ export function videoMarketed(): boolean {
   return videoRollout() === "all";
 }
 
-/** Whether this actor may make video. Visitors never may (decision 8). */
+const listed = (value: string | undefined) => new Set((value ?? "").split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+
+/**
+ * Whether this actor may make video. Visitors never may (decision 8).
+ *
+ * The launch is staged (docs/video-launch-prompt.md, V5) with VIDEO_ROLLOUT:
+ * `off`; `allowlist` -- the founder and testers in VIDEO_ALLOWLIST (user ids or
+ * emails), and subscribers to the plans in VIDEO_ROLLOUT_PLANS (e.g.
+ * `plus,studio`) for the second stage; then `all`, everyone signed in.
+ */
 export async function videoAllowed(actor: Actor | null): Promise<boolean> {
   if (!actor || actor.via === "anonymous") return false;
   const rollout = videoRollout();
   if (rollout === "all") return true;
   if (rollout === "off") return false;
-  const allowed = new Set((process.env.VIDEO_ALLOWLIST ?? "").split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+  const allowed = listed(process.env.VIDEO_ALLOWLIST);
   if (allowed.has(actor.userId.toLowerCase())) return true;
-  const [row] = await db.select({ email: users.email }).from(users).where(eq(users.id, actor.userId)).limit(1);
-  return Boolean(row?.email && allowed.has(row.email.toLowerCase()));
+  const plans = listed(process.env.VIDEO_ROLLOUT_PLANS);
+  const [[row], subscription] = await Promise.all([
+    db.select({ email: users.email }).from(users).where(eq(users.id, actor.userId)).limit(1),
+    plans.size ? currentSubscription(actor) : Promise.resolve(null),
+  ]);
+  if (row?.email && allowed.has(row.email.toLowerCase())) return true;
+  return Boolean(subscription && plans.has(subscription.plan.toLowerCase()));
 }

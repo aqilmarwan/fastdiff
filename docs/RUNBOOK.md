@@ -5,6 +5,9 @@ ran on AWS EKS; that plane is **decommissioned** (teardown at the end). The only
 AWS still in use is **S3** (the engine store) plus a read-only IAM user that Modal
 and RunPod use to pull engines.
 
+Video (staged launch, settings, the spend page, alerts, incidents) has its own
+runbook: `docs/video-operations.md`.
+
 ## Facts
 
 | Thing | Value |
