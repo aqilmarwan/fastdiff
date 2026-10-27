@@ -3852,7 +3852,7 @@ def inspect_wan_lora_api() -> dict:
 def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
                          task: str = "t2v", scale: float = 1.0,
                          repo: str = WAN_CANDIDATES[0], prompt_index: int = 0,
-                         seed: int = 20261019, runs: int = 1,
+                         seed: int = 20261019, seeds: str = "", runs: int = 1,
                          run_offset: int = 0, height: int = 720,
                          width: int = 1280, frames: int = 81,
                          gif: bool = True, fp32_vae: bool = True,
@@ -3920,7 +3920,13 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
                  "fp32_vae": fp32_vae, "vae_tiling": tile_vae,
                  "load_seconds": round(load_seconds, 1), "runs": []}
 
-    for index in range(runs):
+    # Several seeds in one container, because the fuse costs 258 s and the render
+    # costs 63 s - paying the fuse once per seed would quadruple the bill for a
+    # four-seed gate comparison.
+    seed_list = ([int(x) for x in seeds.split(",") if x.strip()]
+                 if seeds else [seed] * runs)
+    out["seeds"] = seed_list
+    for index, this_seed in enumerate(seed_list):
         run = run_offset + index
         where = f"/clips/wan/{tag}/run{run}"
         reset_peak_vram()
@@ -3933,7 +3939,7 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
                           num_frames=frames, num_inference_steps=steps,
                           # Pinned, not tuned: Lightning is distilled without it.
                           guidance_scale=1.0, guidance_scale_2=1.0,
-                          generator=torch.Generator("cuda").manual_seed(seed),
+                          generator=torch.Generator("cuda").manual_seed(this_seed),
                           output_type="np")
         seconds = time.perf_counter() - start
         video = result.frames[0]
@@ -3945,14 +3951,16 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
         hi = timing.records.get("transformer_high_noise")
         lo = timing.records.get("transformer_low_noise")
         calls = (hi.calls if hi else 0) + (lo.calls if lo else 0)
-        row = {"run": run, "where": where, "seconds": round(seconds, 1),
+        row = {"run": run, "seed": this_seed, "where": where,
+               "seconds": round(seconds, 1),
                "transformer_calls": calls,
                "high_calls": hi.calls if hi else 0,
                "low_calls": lo.calls if lo else 0,
                "peak_vram_gb": round(peak_vram_gb(), 1),
                "gpu_cost_usd_at_4_per_hour": round(seconds / 3600 * 4.0, 4)}
         out["runs"].append(row)
-        print(f"[light] run{run}: {seconds:.0f}s, {calls} transformer calls "
+        print(f"[light] run{run} seed {this_seed}: {seconds:.0f}s, "
+              f"{calls} transformer calls "
               f"({row['high_calls']} high + {row['low_calls']} low), "
               f"{row['peak_vram_gb']:.1f} GB peak, "
               f"${row['gpu_cost_usd_at_4_per_hour']:.4f} of GPU", flush=True)
