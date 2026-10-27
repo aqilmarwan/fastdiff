@@ -2133,6 +2133,68 @@ the engine renders a real clip at all, and it selects the same 26/54 expert
 split as the model - so the trajectory boundary and both plans are wired
 correctly.
 
+### Can these engines be served? Not yet, and the reason is a price
+
+Asked 2026-10-27. The answer is governed by `docs/video-launch-prompt.md`, whose
+decision 4 is "no video mode launches at a price that is not below the cheapest
+comparable seller", and whose section 13 instructs: *if the measured cost cannot
+be priced under the cheapest comparable, that mode does not launch; report and
+stop, with the numbers.* So here are the numbers, at the $4-an-H200-hour rate
+that document uses:
+
+| | per clip | GPU cost |
+|---|---|---|
+| Wan A14B, PyTorch bf16 | 1,025 s | $1.139 |
+| Wan A14B, **bf16 engine** | 875 s | **$0.972** |
+| Wan A14B, **FP8 engine** | 733 s | **$0.814** |
+| Hunyuan 1.5, bf16 engine | 1,024 s | $1.138 |
+| Hunyuan 1.5, FP8 engine | 938 s | $1.042 |
+
+The line to beat for Cinema T2V is **$0.10** a clip (Replicate's
+`wan-2.2-t2v-fast` at 720p). The best engine this phase built is **8.1x over
+it**, so serving it would ship the one thing on the product that is not cheap.
+That is not a near miss to be argued about; it is the gate doing its job.
+
+**What closes the gap is distillation, and this phase's work makes it cheaper
+than the launch doc projected.** Wan2.2-Lightning is a 4-step distillation
+run without CFG, so a clip is 4 transformer calls rather than 80:
+
+| | per clip | GPU cost |
+|---|---|---|
+| Lightning 4-step on the **bf16** engine | 56 s | $0.062 |
+| Lightning 4-step on the **FP8** engine | **49 s** | **$0.054** |
+
+The launch doc projected 62 s and $0.068 by scaling the PyTorch run. On the FP8
+engine the projection is **$0.054, a 21% improvement on that**, and comfortably
+under the $0.10 line. These remain projections scaled by call count - the gate
+requires a measurement - but the FP8 result is now the reason to expect the
+measurement to land under the line rather than on it.
+
+**Four locked decisions also stand between these engines and serving**, and they
+are not technical gaps this phase can close by building more:
+
+1. **Hunyuan 1.5 is not a launch model** (decision 2, a fast-follow with its own
+   gate), so "serve every model" would ship something a decision excludes.
+2. **The launch models are Wan A14B *Lightning-distilled* and Wan TI2V-5B**
+   (decisions 3 and 4). Neither exists here: these engines are undistilled, and
+   TI2V-5B has never been exported.
+3. **T2V only, 16:9 only.** The gate requires T2V *and* I2V at both
+   1280x720 and 720x1280.
+4. **Async jobs, scale to zero** (decision 9), with the submit/status/callback
+   contract of section 9.1. The image serving plane is synchronous streaming; at
+   733 s a clip, video cannot use it.
+
+Of section 13's five gate items, this phase delivers part of one: the quality
+harness ran against a bf16 reference over four paired seeds and returned a null
+result. It does **not** deliver the served app, the async contract, p50/p95 over
+ten clips, cost per clip in a catalog, or motion energy *scored* against a
+stated band rather than reported.
+
+**So the honest status: the engines are benchmark artifacts, and the benchmark
+is what they were commissioned for** (decision 2 of the engine prompt,
+"benchmark first, then serve"). The next thing worth building is the Lightning
+4-step engine, because it is the only one of these numbers that can be sold.
+
 ### Still owed regardless
 
 * **The fp16 quality re-baseline**, which the estimate did not include because
