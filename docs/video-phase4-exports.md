@@ -1366,37 +1366,41 @@ For scale, Wan's fp16 engine runs **5,059 of 5,473 tensors (92%) in `Half` and
 fp32 of a weakly-typed fp16 build. The demotion is partial by design:
 `stash_type` paths and TensorRT's own promotions are left alone.
 
-**And the latency barely moved.**
+**And the latency barely moved - which is the one part of this experiment the
+NaN bug did not touch.** The FP8 engines are numerically sound, so their
+absolute timings were always valid; only their *ratios* to the fp16 baseline
+were corrupt. The demotion effect is the difference between two FP8 timings, so
+it survives:
 
-| engine | plan | before | after | speedup before | after |
-|---|---|---|---|---|---|
-| Wan high-noise | 14.60 -> 14.54 GB | 9177.0 | 9096.4 | 1.008x | **1.021x** |
-| Hunyuan aggressive | 8.41 -> 8.38 GB | 9505.2 | 9302.2 | 0.939x | **0.946x** |
+| engine | plan | before | after | change |
+|---|---|---|---|---|
+| Wan high-noise fp8 | 14.60 -> 14.54 GB | 9177.0 | 9096.4 | **0.9% faster** |
+| Hunyuan aggressive fp8 | 8.41 -> 8.38 GB | 9505.2 | 9302.2 | **2.1% faster** |
 
-Roughly one point of ratio each. Wan's 2.1% is outside its 0.43% repeat band so
-it is a real if negligible gain; Hunyuan's 0.7% improvement is inside its 1.4%
-band and means nothing, leaving it **5.4% slower than fp16** after a third of
-its fp32 was converted to fp16.
+Both are at or inside the ~1% cross-container repeat band measured on these
+same plans, so demoting fp32 bought **nothing measurable**. Re-timed later in a
+different container the demoted plans came back at 9001.6 and 9219.3, which is
+another 1.0% and 0.9% away - the spread between containers is the same size as
+the effect.
 
 **The falsifiable prediction, and its outcome.** Stated before the rebuild: *if
-the 46% fp32 was the cost, `Half` should return near 90% and the speedup should
-move off 1.008x and 0.939x toward the ~1.16x Amdahl ceiling; if the latency does
-not move, the fp32 was never the cost and Amdahl was the whole story.* `Half`
-went to 63%, not 90%, and the latency did not move outside the noise band.
-**The second branch is what happened.** Amdahl is reinstated as the explanation, which is where Phase 2 put
-it before any of this was built.
+the 46% fp32 was the cost, `Half` should return near 90% and the latency should
+move toward the Amdahl ceiling; if it does not move, the fp32 was never the
+cost.* `Half` went to 63%, not 90%, and the latency did not move outside the
+noise band. **The second branch is what happened**, and that conclusion stands
+independently of the baseline bug because both sides of it are FP8 timings.
 
-The honest reading of the whole arc: FP8's entire benefit on these two models is
-**memory, not time** - the plan halves, within 0.34% of an arithmetic floor
-predicted from a meta-device model, and the clock does not care. For serving
-that is not worthless (14.54 GB against 28.61 GB changes what fits beside the
-VAE and the text encoder), but it is a capacity argument and must not be sold as
-a latency one.
+What does *not* stand is what this section used to conclude from it. It read the
+null result as "FP8's entire benefit is memory, not time", on the strength of
+FP8 appearing to lose against fp16. Against a reference that computes, FP8 is
+**1.199x on Wan and 1.093x on Hunyuan** - so FP8 buys both memory and time, and
+the demotion simply is not where the time comes from.
 
-The one lever left untried is the `optimize=True` export, which would hand
-TensorRT a fused attention pattern instead of a decomposition. That is a
-plausible route to a faster *fp16* engine; it is not a route to making FP8 pay,
-because the thing FP8 shrinks is not what the clock is spending.
+The remaining untried lever is the `optimize=True` export, which would hand
+TensorRT a fused attention pattern instead of a decomposition. On the corrected
+picture that is a plausible route to a faster engine at *any* precision, and the
+attention-in-FP8 lowering (`tensorrt.quantize_op`) is the one that could raise
+the FP8 ceiling, because attention is the share Amdahl is discounting.
 
 ### TensorRT wins, and by less than the NaN engines claimed
 
@@ -1431,15 +1435,40 @@ having been 1.5x slower in PyTorch. Per clip Wan still wins, since Hunyuan runs
 Most of what Phase 2 attributed to architecture was a PyTorch utilisation
 problem, and that conclusion survives the correction intact.
 
-### What would be worth trying next
+### The answer to the brief
 
-The fp32 promotion is a property of the graph, not of FP8, so it was fixable:
-strip the model's `.float()` casts from the exported graph so a strongly-typed
-build has fp16 to honour. **That experiment has now been run** - see "Stripping
-the fp32" above - and it moved the latency by about a point of ratio while
-leaving Hunyuan 5.4% slower than fp16. The answer to the brief stands, now with
-the last alternative tested rather than merely conceded: **FP8 does not pay on
-either video model, and TensorRT does.**
+The brief asked for "a defensible answer to does FP8 pay on video, and where".
+Measured against bf16 engines each verified to compute:
+
+**FP8 pays on both video models: 1.199x on Wan 2.2 and 1.093x on
+HunyuanVideo 1.5, on top of TensorRT's own 1.19x over PyTorch.** The two
+compose: Wan goes from 12,848 ms per call in PyTorch to 9,002 ms as an FP8
+engine, a **1.43x** end-to-end on the transformer, which is 98.6% of its wall
+clock.
+
+**And where** is the useful half of the answer. The gain is the plan-size
+ratio discounted by the attention share, because FP8 shrinks weights and
+attention has no weights:
+
+| | plan ratio | attention share | FP8 gain |
+|---|---|---|---|
+| FLUX.2 (image) | 0.51 | lower | 1.35x |
+| Wan 2.2 | 0.5083 | 72% | **1.199x** |
+| HunyuanVideo 1.5 | 0.5046 | 90% | **1.093x** |
+
+So the keep-list rule predicts the ceiling and the attention share predicts how
+much of it is reachable. That is a sharper tool than this phase expected to
+produce, and it was nearly lost: for one day this document concluded the
+opposite, from three baselines that were 100% NaN.
+
+The fp32 demotion is settled separately and negatively - it bought nothing
+measurable, and both sides of that comparison were FP8 timings, so it is
+unaffected by the baseline bug.
+
+What remains untried is the `optimize=True` export and the attention-in-FP8
+lowering (`tensorrt.quantize_op`). The second is now the interesting one: the
+attention share is exactly what is discounting the FP8 gain, so quantising
+attention is the only lever that attacks the term in the denominator.
 
 ## Plan sizes: four engines, four predictions, all within 0.34% of their floors
 
