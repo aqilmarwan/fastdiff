@@ -1,8 +1,9 @@
 /**
  * The site's media is real and reproducible: every prompt can be made again
- * from its seed, every person in it is fictional, every receipt adds up, and
- * every file is where the manifest says and within its budget.
- * Spec: docs/frontend-rebuild-prompt.md, 18.8 and 18.9.
+ * from its seed, every person in it is fictional or the cleared icon it
+ * reimagines, every receipt adds up, every original is credited and labelled
+ * as not ours, and every file is where the manifest says and within its budget.
+ * Spec: docs/frontend-rebuild-prompt.md, 18.8, 18.9 and 18.15.
  */
 
 import { readFileSync } from "node:fs";
@@ -10,17 +11,16 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { receiptLabel } from "@/components/media/Feed";
-import { makeThisHref, modeStills, recordedMedia } from "@/lib/media";
+import { makeThisHref, modeStills, recordedMedia, recordedOriginals } from "@/lib/media";
 import type { MediaItem } from "@/lib/media/types";
 import { budgetFor } from "@/lib/media/budget";
 import { MODES, modeById } from "@/lib/pricing/config";
 import { clipSeconds, videoModeById } from "@/lib/pricing/video";
 import { composePrompt } from "@/lib/video/presets";
 
+import { ICONS, peopleCleared } from "./people";
+
 const ROOT = new URL("..", import.meta.url).pathname;
-const prompts = JSON.parse(readFileSync(join(ROOT, "scripts/showcase/prompts.json"), "utf8")) as {
-  items: { id: string; category: string; prompt: string; mode: string; seed: number }[];
-};
 const items = recordedMedia();
 const stills = items.filter((item) => item.kind !== "clip");
 const clips = items.filter((item) => item.kind === "clip");
@@ -29,34 +29,6 @@ const shots = new Map(
     shots: { id: string; slot: string; mode: string; task: string; format: string; prompt: string; preset?: string; source?: string }[];
   }).shots.map((shot) => [shot.id, shot]),
 );
-
-// Words that put a person in frame. A prompt that uses one must say
-// "fictional": the founder's rule, and a guard against ever prompting for a
-// real person's likeness.
-const PERSON =
-  /\b(woman|women|man|men|girl|boy|kid|person|people|creator|chef|couple|friends|runner|barista|gamer|student|coach|traveller|surfer|climber|dancer|fisherman|grandmother|skateboarder|potter)\b/i;
-const sayFictional = (prompt: string) =>
-  !PERSON.test(prompt) || /silhouette/.test(prompt) || /\bfictional\b/.test(prompt);
-
-describe("the still prompt set", () => {
-  const all = prompts.items;
-
-  it("has unique ids and a fixed, non-zero seed for each", () => {
-    const ids = all.map((item) => item.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    // Seed 0 asks the backend to pick one, which it does not report back: the
-    // image could not be made again, and the site's copy-as-code would lie.
-    for (const item of all) expect(item.seed, item.id).toBeGreaterThan(0);
-  });
-
-  it("uses only modes that exist", () => {
-    for (const item of all) expect(modeById(item.mode), item.id).toBeDefined();
-  });
-
-  it("only ever depicts fictional people, and says so", () => {
-    for (const item of all) expect(sayFictional(item.prompt), item.id).toBe(true);
-  });
-});
 
 describe("the media manifest", () => {
   it("has unique ids", () => {
@@ -69,7 +41,7 @@ describe("the media manifest", () => {
     expect(item.variantId).toBe(mode!.variantId);
     expect(item.steps).toBe(mode!.steps);
     for (const seed of item.seeds) expect(seed).toBeGreaterThan(0);
-    for (const prompt of item.prompts) expect(sayFictional(prompt), prompt).toBe(true);
+    for (const prompt of item.prompts) expect(peopleCleared(prompt, item.icon), prompt).toBe(true);
 
     // Every frame is a generation at the mode's price, plus whatever post
     // steps were bought: the receipt counts all of it (18.8).
@@ -133,6 +105,39 @@ describe("the media manifest", () => {
         expect(rendition.path, "media origin paths are content-addressed").toMatch(/^\/m\/[\w-]+\/[0-9a-f]{8}\//);
       }
     }
+  });
+});
+
+describe("the originals", () => {
+  const originals = recordedOriginals();
+
+  it("are one for every icon in the cast, credited and free to show", () => {
+    expect(originals.map((original) => original.icon).sort()).toEqual(ICONS.map((icon) => icon.id).sort());
+    for (const original of originals) {
+      const icon = ICONS.find((each) => each.id === original.icon)!;
+      expect([original.name, original.credit, original.license, original.sourcePage]).toEqual([
+        icon.name,
+        icon.source.credit,
+        icon.source.license,
+        icon.source.page,
+      ]);
+      expect(["Public domain", "CC0"]).toContain(original.license);
+    }
+  });
+
+  it.each(originals.map((original) => [original.icon, original] as const))("%s is never upscaled or cropped, and is on the media origin", (_, original) => {
+    expect(original.posters.length).toBeGreaterThan(0);
+    for (const poster of original.posters) {
+      expect(poster.width, "never upscaled").toBeLessThanOrEqual(original.width);
+      // The source's own shape, to the pixel's rounding: letterboxed where it is shown, never cropped.
+      expect(Math.abs(poster.width / poster.height - original.width / original.height)).toBeLessThan(0.01);
+      expect(poster.path).toMatch(/^\/m\/original-[\w-]+\/[0-9a-f]{8}\//);
+      expect(Math.max(poster.width, poster.height), "fits its box").toBeLessThanOrEqual(1080);
+    }
+  });
+
+  it("are found for every item that reimagines an icon", () => {
+    for (const item of items.filter((each) => each.icon)) expect(originals.some((original) => original.icon === item.icon), item.id).toBe(true);
   });
 });
 

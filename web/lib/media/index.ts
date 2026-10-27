@@ -8,13 +8,15 @@
 import { promptWords } from "@/lib/video/presets";
 
 import manifest from "./manifest.json";
+import originals from "./originals.json";
 import { MEDIA_HOSTED, mediaUrl, onMediaHost } from "./origin";
-import type { MediaItem, Rendition } from "./types";
+import type { MediaItem, Original, Rendition } from "./types";
 
-export type { Aspect, MediaItem, MediaKind, PostStep, Rendition } from "./types";
+export type { Aspect, MediaItem, MediaKind, Original, PostStep, Rendition } from "./types";
 export { mediaUrl } from "./origin";
 
 const RECORDED = manifest as MediaItem[];
+const ORIGINALS = originals as Original[];
 
 /** Every file an item is made of. */
 function filesOf(item: MediaItem): Rendition[] {
@@ -27,6 +29,20 @@ const ITEMS = RECORDED.filter((item) => MEDIA_HOSTED || !filesOf(item).some((fil
 /** Every record in the manifest, served here or not: what the tests hold to the rules. */
 export function recordedMedia(): MediaItem[] {
   return RECORDED;
+}
+
+/** Every icon's original, served here or not: what the tests hold to the rules. */
+export function recordedOriginals(): Original[] {
+  return ORIGINALS;
+}
+
+/**
+ * The original an item reimagines (18.15), when it reimagines one and this
+ * deployment can serve it: the real source image, never ours, always labelled.
+ */
+export function originalOf(item: MediaItem): Original | undefined {
+  const original = ORIGINALS.find((each) => each.icon === item.icon);
+  return original && (MEDIA_HOSTED || !original.posters.some((poster) => onMediaHost(poster.path))) ? original : undefined;
 }
 
 export const CATEGORIES = [

@@ -1060,7 +1060,7 @@ The receipt rules (5.3, 11.3) extend to media:
 - **Post-processing:** `post[]` (each `{op: "upscale-2x" | "camera-move" | "overlay", priceMicros?, tool}`).
 - **Files:** `renditions{}` (each with url, bytes, codec, width) and `posters{}`.
 - **Provenance:** `depthMap?`, `sha256`, `createdAt`.
-- **New, the original:** `original?` = `{ icon, work, credit, license, sourcePage, renditions{} }`, from `icons.json`, on every item that reimagines an icon. The original's renditions are AVIF and WebP at 640 and 1080 widths, on media.centshot.ai.
+- **New, the icon:** `icon?`, the cast member an item reimagines. Its original lives once in `lib/media/originals.json` (`{ icon, name, kind, work, credit, license, sourcePage, width, height, posters }`, written by `pnpm media:originals` from `icons.json`), not copied onto every item; `originalOf(item)` joins them. An original's posters are AVIF and WebP fitted inside 640 and 1080 square boxes (a portrait is never cropped), on media.centshot.ai, and `media:upload` and `media:remove` treat them as listed files.
 
 Tests:
 - prices equal frames times the mode price;
@@ -1171,11 +1171,11 @@ The cast is `web/scripts/media/icons.json`: one record per icon with its `work`,
 The reconstruction is the hook, so visitors see it.
 
 - **Home: a "Reimagined" strip** after the stage: 3 or 4 pairs, each a drag slider from the original to ours (`CompareSlider`'s interaction), with the icon's name, the original's credit line, and our receipt with "Make this". Picks at gate 2, one per icon, the strongest likeness.
-- **Feed: an "Original" toggle** on every tile whose item has an `original`. It swaps the tile to the source image in place (a button, keyboard-operable, `aria-pressed`), and the details drawer shows the credit and licence. The receipt chip hides while the original shows.
+- **Feed: an "Original" toggle** on every tile whose item has an `icon`. It swaps the tile to the source image in place (a button beside the tile's link, never inside it; keyboard-operable, `aria-pressed`), in the same box with the same two caption lines, so the masonry never moves. The caption becomes the credit and a link to the Commons page; the receipt chip and "Make this" go while the original shows.
 - **Originals are files we host** (media.centshot.ai), encoded per 18.12, never hotlinked.
 - **Labelled every time** (18.8): "Original: Mona Lisa, Leonardo da Vinci. Public domain, via Wikimedia Commons."
 - **Motion:** the slider's handle eases with the `gentle` spring; under reduced motion it starts at the midpoint and moves only on input.
-- **Built in the M3 media integration**, after gate 2: `original` in the manifest types and data, the strip on home, the toggle in `Feed`, and tests that every `original` has its credit, licence and renditions.
+- **Built** (2026-10-27, after gate 2): `OriginalPoster` (letterboxed, its label built in), `CompareSlider` taking an original as one side, the strip (`components/marketing/Reimagined.tsx`), the toggle in `Feed`, and tests that every icon has a credited, licensed original that is never upscaled or cropped.
 
 ### 18.16 Video (when the Wan modes are live)
 

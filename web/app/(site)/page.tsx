@@ -5,6 +5,7 @@ import { CodeBlock } from "@/components/docs/CodeBlock";
 import { DollarRiver } from "@/components/marketing/DollarRiver";
 import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
 import { PromptBox } from "@/components/marketing/PromptBox";
+import { Reimagined } from "@/components/marketing/Reimagined";
 import { Stage } from "@/components/marketing/Stage";
 import { Feed, MotionMedia, Poster } from "@/components/media";
 import { Container } from "@/components/site/Container";
@@ -13,7 +14,7 @@ import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatClipUsd, formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, allMedia, byCategory, clipsForShots, generationMicros, mediaById, stageShots, type MediaItem } from "@/lib/media";
+import { CATEGORIES, allMedia, byCategory, clipsForShots, generationMicros, mediaById, originalOf, stageShots, type MediaItem } from "@/lib/media";
 import { VIDEO_MODES } from "@/lib/pricing/video";
 import { modeCards } from "@/lib/studio/modes";
 import { presetById } from "@/lib/video/presets";
@@ -32,10 +33,15 @@ export const metadata: Metadata = videoMarketed()
 /** Prices and the market move on redeploy and re-verification, not per request. */
 export const revalidate = 3600;
 
+/**
+ * Reimagined gags (docs/frontend-rebuild-prompt.md, 18.14), each one SDXL
+ * draws in the default mode (docs/media/reimagined/lab.md), so a starter
+ * lands as its tile does.
+ */
 const STARTERS = [
-  { label: "lighthouse at dusk", prompt: "a lighthouse at dusk, dramatic sky, long exposure" },
-  { label: "snow leopard", prompt: "a snow leopard in falling snow, telephoto, shallow depth of field" },
-  { label: "night market", prompt: "a rain-slicked night market, neon reflections, 35mm, bokeh" },
+  { label: "Napoleon on an e-scooter", prompt: "Napoleon Bonaparte in his black bicorne hat and dark military coat, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, 35mm, deep black shadows, muted palette, 35mm film grain" },
+  { label: "The Thinker doing laundry", prompt: "Rodin's bronze statue The Thinker, chin resting on his hand, seated on a bench in an empty laundromat at night, watching one washing machine spin, cold fluorescent light, one mint green machine door, centered, 35mm, deep black shadows, muted palette, 35mm film grain" },
+  { label: "Beethoven on the decks", prompt: "Ludwig van Beethoven with wild swept grey hair, stern frown, dark coat and white cravat, DJing in a nightclub booth, hands on the mixer, cobalt-blue stage light through haze, crowd silhouettes, 35mm, deep black shadows, muted palette, 35mm film grain" },
 ];
 
 const studioLink = (prompt: string) => `/studio?${new URLSearchParams({ prompt, go: "1" })}`;
@@ -52,6 +58,9 @@ function SectionHead({ kicker, title, children }: { kicker: string; title: strin
 
 /** The four moves the home page shows (docs/video-launch-prompt.md, 7.1); /video has all of them. */
 const HOME_PRESETS = ["push-in", "orbit", "crane-up", "locked"] as const;
+
+/** The Reimagined strip (18.15): the strongest likenesses, beside their originals. */
+const REIMAGINED = ["e13", "e18", "e6", "e16"];
 
 /** "Four ways to make it": the section counts the modes there are, not the ones there were. */
 const COUNT_WORDS: Record<number, string> = { 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six" };
@@ -79,7 +88,12 @@ export default function HomePage() {
   const stageResolve = allMedia().find((item) => item.kind === "resolve" && item.filmstrip?.length) ?? null;
   const fastPair = allMedia().filter((item) => item.category === "compare");
   const comparePair = fastPair.length >= 2 ? ([fastPair[0], fastPair[1]] as [MediaItem, MediaItem]) : null;
-  const storyStill = mediaById("photoreal-003") ?? byCategory("photoreal", 1)[0] ?? null;
+  const storyStill = mediaById("e10") ?? byCategory("photoreal", 1)[0] ?? null;
+  const reimagined = REIMAGINED.flatMap((id) => {
+    const item = mediaById(id);
+    const original = item && originalOf(item);
+    return item && original ? [{ item, original }] : [];
+  });
 
   // "Make it move": a still and the clip it became, and four camera moves, each its loop once rendered.
   const animated = video
@@ -180,6 +194,17 @@ export default function HomePage() {
       ) : null}
 
       <Container>
+        {/* ----------------------------------------------------- reimagined */}
+        {reimagined.length > 0 ? (
+          <section className="pt-section">
+            <SectionHead kicker="Reimagined" title="Famous faces, wrong places.">
+              Each one rebuilt in words from a public-domain original, then made by our models from the prompt alone. Drag
+              to compare, or make your own.
+            </SectionHead>
+            <Reimagined pairs={reimagined} />
+          </section>
+        ) : null}
+
         {/* ------------------------------------------------------ the proof */}
         {fastComparison.market.length > 0 ? (
           <section className="pt-section">

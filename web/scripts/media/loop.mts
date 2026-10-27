@@ -37,6 +37,8 @@ const { positionals, values } = parseArgs({
     widths: { type: "string", default: "720" },
     /** The selected candidate: frames live in <work>/<shot>/c<n>/ (serverless/modal_media.py::loop). */
     candidate: { type: "string", default: "0" },
+    /** The public-domain icon it reimagines (scripts/media/icons.json), whose original is shown beside it. */
+    icon: { type: "string" },
   },
 });
 const id = positionals[0];
@@ -175,6 +177,7 @@ const item: MediaItem = {
   post: [],
   posters: posters.map(place).sort((a, b) => b.width - a.width),
   videos: videos.map(place),
+  ...(values.icon ? { icon: values.icon } : {}),
   createdAt: new Date().toISOString().slice(0, 10),
 };
 const manifestPath = join(WEB, values.manifest!);

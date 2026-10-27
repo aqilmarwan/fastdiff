@@ -16,7 +16,7 @@ import { join } from "node:path";
 
 import { AwsClient } from "aws4fetch";
 
-import type { MediaItem, Rendition } from "../../lib/media/types";
+import type { MediaItem, Original, Rendition } from "../../lib/media/types";
 import { WEB } from "./encode.mjs";
 
 const local = join(WEB, ".env.local");
@@ -98,6 +98,10 @@ export function manifestFiles(): Rendition[] {
     const all = [...item.posters, ...(item.videos ?? []), ...(item.filmstrip ?? []), ...(item.depthMap ? [item.depthMap] : [])];
     for (const file of all) files.set(file.path, file);
   }
+  // The icons' originals (lib/media/originals.json) are served beside the items: listed, so
+  // uploaded with them and never taken for strays by media:remove.
+  const originals = JSON.parse(readFileSync(join(WEB, "lib", "media", "originals.json"), "utf8")) as Original[];
+  for (const original of originals) for (const file of original.posters) files.set(file.path, file);
   return [...files.values()];
 }
 

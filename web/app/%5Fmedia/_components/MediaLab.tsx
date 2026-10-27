@@ -61,7 +61,7 @@ export function MediaLab({ stills, feed, pair, parallax, clips }: Props) {
         </div>
       </Section>
 
-      <Section title="Parallax" note="Hover with a mouse. Lab fixture: depth maps computed locally for existing stills.">
+      <Section title="Parallax" note="Hover with a mouse. Production stills with their depth maps (Depth Anything V2 Small).">
         {parallax.length ? (
           <div className="grid grid-cols-2 gap-3">
             {parallax.map((item) => (

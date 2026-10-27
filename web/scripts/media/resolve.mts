@@ -53,6 +53,8 @@ const { positionals, values } = parseArgs({
     upscaled: { type: "string" },
     /** Its depth map (pipelines/media_depth.py), for parallax. */
     depth: { type: "string" },
+    /** The public-domain icon it reimagines (scripts/media/icons.json), whose original is shown beside it. */
+    icon: { type: "string" },
   },
 });
 const capture = positionals[0];
@@ -172,7 +174,7 @@ if (values.depth) {
   depth = await depthRendition(join(staging, "depth.png"));
 }
 
-// Filmstrip: seven real steps, noise to image, for the scroll story (8.1, chapter 2).
+// Filmstrip: real steps, noise to image, for the scroll story (8.1, chapter 2).
 const filmstripFrames = join(work, values["filmstrip-look"] ?? values.look!);
 // Cropped to the story's frame when it asks for a shape: one crop for every
 // frame, taken from the finished image's most salient region, so the strip
@@ -187,7 +189,9 @@ const { info: salient } = await sharp(join(work, "final.png"))
   .toBuffer({ resolveWithObject: true });
 const region = { left: Math.abs(salient.cropOffsetLeft ?? 0), top: Math.abs(salient.cropOffsetTop ?? 0), ...crop };
 const filmstrip: (Rendition & { step: number })[] = [];
-for (const step of [0, 5, 10, 15, 20, 25, meta.steps]) {
+// Seven evenly spaced steps (0, 5, ... 30 for SDXL's thirty), fewer when the model takes fewer (FLUX's four).
+const filmstripSteps = [...new Set(Array.from({ length: 7 }, (_, k) => Math.round((k * meta.steps) / 6)))];
+for (const step of filmstripSteps) {
   const file = join(staging, `step-${String(step).padStart(2, "0")}.webp`);
   const width = Number(values["filmstrip-width"]);
   const height = Math.round((width * crop.height) / crop.width);
@@ -230,6 +234,7 @@ const item: MediaItem = {
   ...(depth ? { depthMap: place(depth) } : {}),
   swatch: await swatchOf(join(work, "final.png")),
   videos: videos.map(place),
+  ...(values.icon ? { icon: values.icon } : {}),
   filmstrip: filmstrip.map((frame) => ({ ...place(frame), step: frame.step })),
   createdAt: new Date().toISOString().slice(0, 10),
 };

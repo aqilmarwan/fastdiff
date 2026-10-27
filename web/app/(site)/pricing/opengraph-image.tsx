@@ -10,7 +10,7 @@ export const contentType = "image/png";
 
 export default async function Image() {
   const cheapest = Math.min(...MODES.map((mode) => mode.priceMicros));
-  const items = ["photoreal-003", "product-012", "photoreal-021", "product-006"].map(mediaById).filter((item) => item !== undefined);
+  const items = ["e16", "d4", "e12", "e2"].map(mediaById).filter((item) => item !== undefined);
   return ogCard({
     kicker: "Pricing",
     title: "Fractions of a cent an image.",

@@ -9,13 +9,12 @@ export const contentType = "image/png";
 
 /**
  * The models' card: both families' outputs side by side -- Sharp's lettering
- * first, then SDXL -- and the cheapest image on any of them. Sharp's stills
- * live on the media origin, so where only the site's own files can be read
- * the card falls through to the SDXL stills in git.
+ * first, then SDXL -- and the cheapest image on any of them. An item whose
+ * poster cannot be read where the card is built is skipped for the next.
  */
 export default async function Image() {
   const cheapest = Math.min(...MODES.map((mode) => mode.priceMicros));
-  const items = ["d1", "e4", "d3", "e6", "product-005", "photoreal-034", "product-001", "photoreal-024"]
+  const items = ["d1", "e6", "d3", "e4", "e10", "e3"]
     .map(mediaById)
     .filter((item) => item !== undefined);
   return ogCard({

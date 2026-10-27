@@ -1,6 +1,6 @@
 /**
  * A piece of marketing media: a real output of a model we sell, with its
- * receipt. Written by the production scripts (scripts/showcase, scripts/media),
+ * receipt. Written by the production scripts (scripts/media),
  * never typed in by hand. Spec: docs/frontend-rebuild-prompt.md, 18.9.
  *
  * One record covers a still and a clip alike, because a clip is many stills:
@@ -73,8 +73,9 @@ export type MediaItem = {
    * How it plays. "real-speed": a recording of one generation at the speed it
    * ran (Resolve). "frame-sequence": every frame its own generation, played at
    * `fps` (loops and morphs). "retimed:<factor>": a recording sped up or slowed.
+   * "stills": still images held on screen (a before-and-after social cut).
    */
-  timing?: "real-speed" | "frame-sequence" | `retimed:${number}`;
+  timing?: "real-speed" | "frame-sequence" | "stills" | `retimed:${number}`;
   /**
    * Resolve clips only: the clip's timeline in seconds -- a hold on pure noise
    * (`leadIn`), the generation itself at real speed (`run`, the measured GPU
@@ -99,5 +100,33 @@ export type MediaItem = {
    * first (pure noise) to last (the image), for the scroll story's filmstrip.
    */
   filmstrip?: (Rendition & { step: number })[];
+  /**
+   * The public-domain icon this item reimagines (scripts/media/icons.json), when
+   * it does one: its original is in lib/media/originals.json, shown beside the
+   * item and always labelled as not ours (18.15).
+   */
+  icon?: string;
   createdAt: string;
+};
+
+/**
+ * An icon's original: the real source image a Reimagined shot was rebuilt from
+ * in words (docs/frontend-rebuild-prompt.md, 18.13 and 18.15). Not made by us:
+ * it carries a credit and a licence, never a receipt, a mode or "Make this".
+ */
+export type Original = {
+  icon: string;
+  name: string;
+  kind: "artwork" | "person";
+  /** The work as credited: creator, title, date. */
+  work: string;
+  credit: string;
+  license: "Public domain" | "CC0";
+  /** Its file page on Wikimedia Commons. */
+  sourcePage: string;
+  /** The source's own size; posters are never cropped or upscaled. */
+  width: number;
+  height: number;
+  /** Largest first. */
+  posters: Rendition[];
 };

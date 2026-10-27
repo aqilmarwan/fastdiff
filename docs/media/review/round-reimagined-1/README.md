@@ -43,11 +43,16 @@ Recorded in `shots.json` under `revised`, and in `docs/media/shot-list.md`:
 - **Six prompts rewritten**, by the lab's rule (lead with the scene and the prop): A4-wide, E1, E9, E11 and E20, and E5 rewritten twice. The photo booth failed twice, because Napoleon reads as himself only as a full figure in a place, so E5 became the escalator. Their first candidates are kept in `.media-work/<shot>/superseded/`.
 - **More seeds for nine shots** whose prompts were right but whose seeds missed: A2 (both), D1 to D4, E13, E14 and E17.
 
-## After approval
+## Approved, and what was made of it
 
-M3, as in the first pass:
-- Resolve captures of the A and H picks, and Upscale 2x on the wide stage picks.
-- Encoding: posters, loops, and the originals (18.12).
-- The manifest, with each item's `original`.
-- The "Reimagined" strip and the feed's "Original" toggle (18.15).
-- Upload, then retiring the 142 old stills in the same change.
+Gate 2 approved on 2026-10-27. Encoded and uploaded (461 files, verified through media.centshot.ai):
+
+- **The manifest is rebuilt from this round alone:** the 142 first-pass stills and every first-pass Resolve, loop and social cut left it, and `scripts/showcase` with them. 62 items, each tied to its icon.
+- **Stage:** seven Resolves in the forming look (filmstrips in noise), the three wides with Upscale 2x posters, all with depth maps. The wide stage cycles A1, A2 and A3; phones add A4.
+- **Studio empty states:** C1, E8 and E14, the last on Sharp's four steps (the filmstrip now spaces its frames over any step count).
+- **Stills:** 38, with depth maps on the eight strongest feed stills.
+- **Loops:** F1, F3, F4 and F5. F3 is encoded at 480 px and F4 at 540 px: the material morphs carry film grain in every frame and do not fit the 350 KB feed budget at 720 px; feed tiles show at 288 CSS px.
+- **Social:** three Resolve cuts, two morphs, the typography reveal (square and tall), and a before-and-after per stage icon: the original, labelled and letterboxed, wipes to ours.
+- **Originals:** all twelve, fitted inside 640 and 1080 boxes, never cropped.
+
+The old files stay in the bucket until no live deployment points at them; then `pnpm media:remove --yes` takes them down.

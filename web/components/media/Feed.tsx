@@ -8,7 +8,9 @@
  * (MotionMedia, within the playback cap), a parallax still if it has a depth
  * map, otherwise a still -- and every tile resolves out of noise the first time
  * it scrolls in. Every tile carries its receipt, and opens the studio on its
- * prompt: browsing turns straight into making.
+ * prompt: browsing turns straight into making. A tile that reimagines an icon
+ * has an "Original" toggle (18.15): the real source image in the same box,
+ * labelled and credited, with no receipt and no "Make this", since it is not ours.
  *
  * Boxes take their shape from the manifest, so the masonry never reflows as
  * files land. CSS columns, no layout measurement in JavaScript.
@@ -18,12 +20,13 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { FOCUS_RING, PriceTag } from "@/components/ui";
-import { makeThisHref, type MediaItem } from "@/lib/media";
+import { makeThisHref, originalOf, type MediaItem } from "@/lib/media";
 import { microsToUsd, modeById } from "@/lib/pricing/config";
 import { videoModeById } from "@/lib/pricing/video";
 
 import { MotionMedia } from "./MotionMedia";
 import { NoiseReveal } from "./NoiseReveal";
+import { OriginalPoster } from "./OriginalPoster";
 import { Parallax } from "./Parallax";
 import { Poster } from "./Poster";
 
@@ -92,6 +95,8 @@ export function receiptLabel(item: MediaItem): { usd: number; note: string | nul
 }
 
 export function FeedTile({ item }: { item: MediaItem }) {
+  const original = originalOf(item);
+  const [showOriginal, setShowOriginal] = useState(false);
   const receipt = receiptLabel(item);
   const media = item.videos?.length ? (
     <MotionMedia item={item} sizes={SIZES} />
@@ -104,24 +109,64 @@ export function FeedTile({ item }: { item: MediaItem }) {
   );
 
   return (
-    <Link href={makeThisHref(item)} className={`group block ${FOCUS_RING}`} aria-label={`Make this: ${item.prompts[0]}`}>
-      <NoiseReveal className="overflow-hidden bg-panel">
-        <div className="transition-transform duration-(--duration-slow) ease-editorial group-hover:scale-[1.02]">{media}</div>
-        <span className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1.5">
-          {receipt.note ? <span className="bg-ink/80 px-1.5 py-0.5 text-xs tabular-nums text-fg">{receipt.note}</span> : null}
-          <PriceTag usd={receipt.usd} unit={item.kind === "clip" ? "clip" : "image"} />
-        </span>
-        <span className="pointer-events-none absolute top-2 right-2 bg-ink/80 px-2 py-0.5 text-xs text-fg opacity-0 transition-opacity duration-(--duration-fast) group-hover:opacity-100 group-focus-visible:opacity-100">
-          Make this
-        </span>
-      </NoiseReveal>
-      <p className="mt-2 line-clamp-2 text-sm text-muted transition-colors duration-(--duration-fast) group-hover:text-fg">
-        {item.prompts.join(" → ")}
-      </p>
-      <p className="mt-0.5 text-xs text-faint">
-        {(modeById(item.mode) ?? videoModeById(item.mode))?.label} · {item.kind === "still" ? `seed ${item.seeds[0]}` : kindLabel(item)}
-      </p>
-    </Link>
+    <div className="relative">
+      {original && showOriginal ? (
+        // The same box and the same two caption lines: the masonry never moves.
+        <figure>
+          <div className="overflow-hidden" style={{ aspectRatio: `${item.width} / ${item.height}` }}>
+            <OriginalPoster original={original} sizes={SIZES} />
+          </div>
+          <figcaption>
+            <p className="mt-2 line-clamp-2 text-sm text-muted">
+              <span className="text-fg">{original.name}</span>, the original: {original.work}
+            </p>
+            <p className="mt-0.5 text-xs text-faint">
+              <a
+                href={original.sourcePage}
+                target="_blank"
+                rel="noreferrer"
+                className={`underline underline-offset-2 hover:text-fg ${FOCUS_RING}`}
+              >
+                {original.license}, via Wikimedia Commons
+              </a>
+            </p>
+          </figcaption>
+        </figure>
+      ) : (
+        <Link href={makeThisHref(item)} className={`group block ${FOCUS_RING}`} aria-label={`Make this: ${item.prompts[0]}`}>
+          <NoiseReveal className="overflow-hidden bg-panel">
+            <div className="transition-transform duration-(--duration-slow) ease-editorial group-hover:scale-[1.02]">{media}</div>
+            <span className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1.5">
+              {receipt.note ? <span className="bg-ink/80 px-1.5 py-0.5 text-xs tabular-nums text-fg">{receipt.note}</span> : null}
+              <PriceTag usd={receipt.usd} unit={item.kind === "clip" ? "clip" : "image"} />
+            </span>
+            <span className="pointer-events-none absolute top-2 right-2 bg-ink/80 px-2 py-0.5 text-xs text-fg opacity-0 transition-opacity duration-(--duration-fast) group-hover:opacity-100 group-focus-visible:opacity-100">
+              Make this
+            </span>
+          </NoiseReveal>
+          <p className="mt-2 line-clamp-2 text-sm text-muted transition-colors duration-(--duration-fast) group-hover:text-fg">
+            {item.prompts.join(" → ")}
+          </p>
+          <p className="mt-0.5 text-xs text-faint">
+            {(modeById(item.mode) ?? videoModeById(item.mode))?.label} · {item.kind === "still" ? `seed ${item.seeds[0]}` : kindLabel(item)}
+          </p>
+        </Link>
+      )}
+      {original ? (
+        // Beside the link, not in it: a button inside a link is not a button.
+        <button
+          type="button"
+          aria-pressed={showOriginal}
+          aria-label={`Show the original: ${original.name}`}
+          onClick={() => setShowOriginal((shown) => !shown)}
+          className={`absolute top-2 left-2 px-2 py-0.5 text-xs transition-colors duration-(--duration-fast) ${FOCUS_RING} ${
+            showOriginal ? "bg-fg text-ink" : "bg-ink/80 text-fg hover:bg-ink"
+          }`}
+        >
+          Original
+        </button>
+      ) : null}
+    </div>
   );
 }
 

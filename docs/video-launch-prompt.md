@@ -684,23 +684,29 @@ four test scenes and does not ship.
 
 #### V-C: image to video, before and after (Cinema I2V, 5 clips)
 
-Approved stills from round 1 animated; the prompt describes **only the motion and the
-camera**, because the image already says what is there.
+Approved stills animated; the prompt describes **only the motion and the camera**, because
+the image already says what is there. Revised 2026-10-27: the first round's stills were
+retired for the Reimagined set (docs/frontend-rebuild-prompt.md, 18.16), so these animate
+its picks. Faces stay small or still, and a statue or a painted figure does not move while
+its world does.
 
-- **VC1, from E6 red fox (9:16):** "Static locked-off shot. The fox slowly turns its head
-  toward the camera, snowflakes keep falling through the cone of streetlight, its breath
-  fogs in the cold air."
-- **VC2, from E2 yuzu soda (9:16):** "A slow push-in. Fine bubbles stream up through the
-  glass, the garnish sways slightly, condensation slides down the outside."
-- **VC3, from B3 greenhouse (16:9):** "A slow push-in toward the watering can. Humid haze
-  drifts through the shafts of light, fern fronds sway gently, dust motes float."
-- **VC4, from E7 Iceland road (16:9):** "The aerial camera glides forward along the road. The
-  mint green camper van drives slowly along it, low cloud rolls over the black hills."
-- **VC5, from B2 watch movement (16:9):** "A static macro shot. The gears turn slowly and
-  evenly, the balance wheel oscillates, light glints across the brass as it moves."
+- **VC1, from E19 Beethoven DJing (9:16):** "A slow push-in. His hands work the mixer, the
+  cobalt stage light sweeps through the haze, the crowd silhouettes sway to the beat."
+- **VC2, from E20 Lincoln's morning run (9:16):** "The camera tracks backward as he runs
+  along the misty path toward it, coat tails swinging, low sun flaring through the trees."
+- **VC3, from E22 The Thinker on the train (16:9):** "Static locked-off shot. The carriage
+  rocks gently, commuters scroll their phones, lights streak past the windows; the bronze
+  statue does not move."
+- **VC4, from E21 The Scream's video call (16:9):** "Static locked-off shot. Rain runs down
+  the window, the small faces on the laptop screen shift and nod, the screaming figure stays
+  frozen."
+- **VC5, from B2 Beethoven's crate dig (16:9):** "A slow push-in. Records tip forward one by
+  one under his fingers, the cobalt sleeve slides into view, warm light glints across the
+  vinyl."
 
 Pass bar: the first frame matches the still; nothing the still did not have appears; the
-watch's gears turn consistently (the hardest test of the set, cut if it fails twice).
+statue in VC3 and the figure in VC4 stay still; VC5's records move one at a time (the
+hardest test of the set, cut if it fails twice).
 
 #### V-D: the feed's Video tab (Cinema, T2V, 8 clips, plus 1 stretch)
 
