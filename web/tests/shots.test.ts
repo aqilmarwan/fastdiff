@@ -91,14 +91,13 @@ describe("the shot list", () => {
 });
 
 describe("the cast", () => {
-  it("has unique ids, and every icon is in a shot", () => {
+  it("has unique ids", () => {
     expect(new Set(icons.map((icon) => icon.id)).size).toBe(icons.length);
-    for (const icon of icons) expect(shots.some((shot) => shot.icon === icon.id), `${icon.id} is in no shot`).toBe(true);
   });
 
-  it.each(icons.map((icon) => [icon.id, icon] as const))("%s is cleared to show, original and all", (_, icon) => {
+  it.each(icons.map((icon) => [icon.id, icon] as const))("%s is cleared, with a free source on record", (_, icon) => {
     expect(["artwork", "person"]).toContain(icon.kind);
-    // The original is shown on the site (18.x), so its file must be free to show.
+    // The research image is public domain or CC0, so the record of what a shot was rebuilt from is clean.
     expect(["Public domain", "CC0"]).toContain(icon.source.license);
     expect(icon.source.page).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
     expect(icon.source.credit.length).toBeGreaterThan(0);

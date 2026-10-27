@@ -12,7 +12,6 @@ export { MotionMedia } from "./MotionMedia";
 export { MotionPrefsOverride, setMotionPaused, useMotionPrefs, type MotionPrefs } from "./motion-prefs";
 export { MotionRoot } from "./MotionRoot";
 export { NoiseReveal } from "./NoiseReveal";
-export { OriginalPoster, originalLabel } from "./OriginalPoster";
 export { Parallax } from "./Parallax";
 export { PauseMotion } from "./PauseMotion";
 export { Poster } from "./Poster";

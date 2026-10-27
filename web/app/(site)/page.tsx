@@ -5,7 +5,6 @@ import { CodeBlock } from "@/components/docs/CodeBlock";
 import { DollarRiver } from "@/components/marketing/DollarRiver";
 import { HowItsCheaper } from "@/components/marketing/HowItsCheaper";
 import { PromptBox } from "@/components/marketing/PromptBox";
-import { Reimagined } from "@/components/marketing/Reimagined";
 import { Stage } from "@/components/marketing/Stage";
 import { Feed, MotionMedia, Poster } from "@/components/media";
 import { Container } from "@/components/site/Container";
@@ -14,7 +13,7 @@ import { BRAND } from "@/lib/brand";
 import { compareModes, savingForImage } from "@/lib/pricing/compare";
 import { DEFAULT_MODE, FREE, PLANS, effectivePriceMicros, imagesPerMonth, microsToUsd, modeById } from "@/lib/pricing/config";
 import { formatClipUsd, formatDay, formatPercent, formatSeconds, formatUsd } from "@/lib/pricing/format";
-import { CATEGORIES, allMedia, byCategory, clipsForShots, generationMicros, mediaById, originalOf, stageShots, type MediaItem } from "@/lib/media";
+import { CATEGORIES, allMedia, byCategory, clipsForShots, generationMicros, mediaById, stageShots, type MediaItem } from "@/lib/media";
 import { VIDEO_MODES } from "@/lib/pricing/video";
 import { modeCards } from "@/lib/studio/modes";
 import { presetById } from "@/lib/video/presets";
@@ -59,9 +58,6 @@ function SectionHead({ kicker, title, children }: { kicker: string; title: strin
 /** The four moves the home page shows (docs/video-launch-prompt.md, 7.1); /video has all of them. */
 const HOME_PRESETS = ["push-in", "orbit", "crane-up", "locked"] as const;
 
-/** The Reimagined strip (18.15): the strongest likenesses, beside their originals. */
-const REIMAGINED = ["e13", "e18", "e6", "e16"];
-
 /** "Four ways to make it": the section counts the modes there are, not the ones there were. */
 const COUNT_WORDS: Record<number, string> = { 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six" };
 
@@ -89,11 +85,6 @@ export default function HomePage() {
   const fastPair = allMedia().filter((item) => item.category === "compare");
   const comparePair = fastPair.length >= 2 ? ([fastPair[0], fastPair[1]] as [MediaItem, MediaItem]) : null;
   const storyStill = mediaById("e10") ?? byCategory("photoreal", 1)[0] ?? null;
-  const reimagined = REIMAGINED.flatMap((id) => {
-    const item = mediaById(id);
-    const original = item && originalOf(item);
-    return item && original ? [{ item, original }] : [];
-  });
 
   // "Make it move": a still and the clip it became, and four camera moves, each its loop once rendered.
   const animated = video
@@ -194,17 +185,6 @@ export default function HomePage() {
       ) : null}
 
       <Container>
-        {/* ----------------------------------------------------- reimagined */}
-        {reimagined.length > 0 ? (
-          <section className="pt-section">
-            <SectionHead kicker="Reimagined" title="Famous faces, wrong places.">
-              Each one rebuilt in words from a public-domain original, then made by our models from the prompt alone. Drag
-              to compare, or make your own.
-            </SectionHead>
-            <Reimagined pairs={reimagined} />
-          </section>
-        ) : null}
-
         {/* ------------------------------------------------------ the proof */}
         {fastComparison.market.length > 0 ? (
           <section className="pt-section">
