@@ -2195,6 +2195,57 @@ is what they were commissioned for** (decision 2 of the engine prompt,
 "benchmark first, then serve"). The next thing worth building is the Lightning
 4-step engine, because it is the only one of these numbers that can be sold.
 
+### Shipping: the three dead plans are gone, and Lightning is the path
+
+**The NaN plans are deleted.** `wan22-a14b-t2v-1280x720-81f-fp16-high_noise`,
+its low-noise twin and `hunyuanvideo15-720p-t2v-1280x720-121f-fp16` are off the
+engines volume. They rendered black video, and sitting beside the good plans
+under near-identical names they were a trap for any catalog written later. The
+seven that remain are every plan `verify_plan_numerics` passed. The graphs are
+still on `/onnx`, so an fp16 plan can be rebuilt - but it would need to be
+**strongly typed**, because a weakly-typed build of a bf16-native model is what
+produced the NaN in the first place.
+
+**Lightning, verified rather than cited.** `find_lightning_loras` read the Hub:
+
+| repo | licence | per-expert LoRAs |
+|---|---|---|
+| **`lightx2v/Wan2.2-Lightning`** | **apache-2.0** | T2V and I2V, high and low |
+| `Osrivers/Wan2.2-Lightning` | creativeml-openrail-m | mirrors |
+| `magespace/...-T2V-...-Diffusers` | none declared | - |
+
+Only the first is usable: gate item 5 wants the licence recorded, and the other
+two either carry the wrong one or none. The files confirm the shape that matters,
+`{high,low}_noise_model.safetensors` per task, so the fuse is **two targeted
+loads, not one** - the high-noise LoRA on both experts would render most of the
+trajectory with the wrong distillation and still produce a plausible clip.
+
+`fuse_lightning` therefore takes the target transformer explicitly
+(`load_lora_into_transformer` accepts one - read off diffusers, not assumed) and
+**refuses to continue if the fuse changed no weights**. That guard exists
+because diffusers reports a LoRA key-format mismatch as a *warning*: an unfused
+model renders correctly at 40 steps and only collapses at 4, where the step
+count would take the blame. It fingerprints sampled weights before and after and
+raises on a no-op. Two tests cover the accept and the refuse.
+
+**Why this is the only configuration worth building.** Lightning is 4 steps
+without CFG, so a clip is 4 transformer calls instead of 80:
+
+| | per clip | GPU at $4/hr | against the $0.10 line |
+|---|---|---|---|
+| 40-step FP8 engine (measured) | 733 s | $0.814 | **8.1x over** |
+| Lightning 4-step on FP8 (projected) | 49 s | **$0.054** | under |
+
+**The risk is motion, and it is not speculative.** Gate item 4 exists because
+dropping CFG cost HunyuanVideo 1.5 **49.7% of its on-screen motion**
+(t = -7.3, four paired seeds). Lightning drops CFG. Every lever this project has
+measured that skips work in the denoising loop cost motion roughly in proportion
+to what it skipped, and an arithmetic-exact speed-up cost none. So the expected
+outcome is a fast, cheap engine that has to clear a motion band to launch - and
+if 4 steps fails it, 8 steps is already over the line at $0.122. That is the
+decision the gate is designed to force, and it should be reached with a
+measurement rather than an argument.
+
 ### Still owed regardless
 
 * **The fp16 quality re-baseline**, which the estimate did not include because

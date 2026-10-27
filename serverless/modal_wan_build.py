@@ -487,6 +487,10 @@ render_image = (
         "sentencepiece>=0.2",
         "protobuf>=4.25",
         "ftfy",
+        # diffusers' load_lora_adapter imports peft lazily, so a missing peft
+        # surfaces only once a LoRA is actually loaded. Needed for the Lightning
+        # 4-step fuse.
+        "peft>=0.14",
         "pillow>=10.3",
         "opencv-python-headless",
         "numpy",
@@ -3724,3 +3728,238 @@ def verify_plan_numerics(plan: str = "", expert: str = "high_noise",
 
     print("[vnum] " + json.dumps(report, indent=2), flush=True)
     return report
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=900)
+def find_lightning_loras(query: str = "Wan2.2-Lightning") -> dict:
+    """Which Lightning distillation checkpoints exist, and under what licence.
+
+    CPU only, no weights downloaded. Decision 4 of docs/video-launch-prompt.md
+    makes distillation a launch precondition - an undistilled clip costs $0.814
+    against a $0.10 line - and decision 5 of its engine gate requires the
+    licence recorded, not assumed. lightx2v's Wan2.2-Lightning is cited there as
+    Apache-2.0 with 4-step LoRAs for the A14B T2V and I2V models, one per
+    expert; this checks that against the Hub rather than trusting the citation.
+
+    Lists the repo's files too, because "one LoRA per expert" is the detail that
+    decides whether the fuse step is one operation or two, and a wrong guess
+    there produces a model that renders with half its trajectory undistilled.
+    """
+    import json
+
+    from huggingface_hub import HfApi
+
+    api = HfApi()
+    out: dict = {"query": query, "models": []}
+    try:
+        found = list(api.list_models(search=query, limit=25))
+    except Exception as exc:  # noqa: BLE001 - a Hub outage is not a finding
+        return {"error": f"Hub search failed: {exc}"}
+
+    for m in found:
+        row = {"id": m.id, "likes": getattr(m, "likes", None),
+               "downloads": getattr(m, "downloads", None)}
+        try:
+            info = api.model_info(m.id, files_metadata=False)
+            row["license"] = (info.card_data or {}).get("license") \
+                if info.card_data else None
+            row["tags"] = [t for t in (info.tags or []) if "license" in t]
+            names = [s.rfilename for s in (info.siblings or [])]
+            row["n_files"] = len(names)
+            # The files that matter: per-expert LoRA weights.
+            row["lora_files"] = sorted(
+                n for n in names
+                if n.endswith((".safetensors", ".ckpt", ".pt"))
+                and ("lora" in n.lower() or "lightning" in n.lower()
+                     or "noise" in n.lower()))[:20]
+        except Exception as exc:  # noqa: BLE001
+            row["error"] = str(exc)[:200]
+        out["models"].append(row)
+        print(f"[light] {row['id']}  licence={row.get('license')}  "
+              f"files={row.get('n_files')}", flush=True)
+        for f in row.get("lora_files", [])[:8]:
+            print(f"[light]     {f}", flush=True)
+
+    print("[light] " + json.dumps(out, indent=2)[:3000], flush=True)
+    return out
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_wan_lora_api() -> dict:
+    """How a per-expert LoRA goes into Wan 2.2, read from diffusers' source.
+
+    CPU only, no weights. Wan 2.2 A14B has two transformers and Lightning ships
+    one LoRA per expert, so the fuse is two targeted loads rather than one. If
+    `load_lora_weights` has no way to say *which* transformer, loading it twice
+    would put the high-noise LoRA on both experts and render half the trajectory
+    with the wrong distillation - a failure that produces a plausible clip, which
+    is the species this phase has already been caught by.
+
+    Reports the signature and the component-targeting argument if one exists,
+    plus whether fuse_lora is available and what it takes.
+    """
+    import inspect
+    import json
+
+    out: dict = {}
+    try:
+        from diffusers import WanPipeline
+    except ImportError as exc:
+        return {"error": f"WanPipeline unavailable: {exc}"}
+
+    out["mro"] = [c.__name__ for c in WanPipeline.__mro__][:12]
+    out["lora_methods"] = sorted(
+        n for n in dir(WanPipeline)
+        if "lora" in n.lower() and not n.startswith("__"))
+
+    for name in ("load_lora_weights", "load_lora_into_transformer",
+                 "fuse_lora", "unfuse_lora", "lora_state_dict",
+                 "_maybe_expand_lora_state_dict"):
+        attr = getattr(WanPipeline, name, None)
+        if attr is None:
+            out[name] = {"error": "absent"}
+            continue
+        entry = {}
+        try:
+            entry["signature"] = str(inspect.signature(attr))
+        except (TypeError, ValueError) as exc:
+            entry["signature"] = f"unavailable: {exc}"
+        try:
+            src = inspect.getsource(attr)
+            entry["lines"] = len(src.splitlines())
+            # The one thing that decides the fuse: can the caller name a target?
+            for needle in ("transformer_2", "load_into_transformer",
+                           "components", "adapter_name", "target_module"):
+                if needle in src:
+                    entry.setdefault("mentions", []).append(needle)
+        except (OSError, TypeError):
+            pass
+        out[name] = entry
+        print(f"[lora] {name}{entry.get('signature', '')}", flush=True)
+        if entry.get("mentions"):
+            print(f"[lora]     mentions: {', '.join(entry['mentions'])}",
+                  flush=True)
+
+    print(f"[lora] lora methods on WanPipeline: {out['lora_methods']}",
+          flush=True)
+    print("[lora] " + json.dumps(out, indent=2)[:2500], flush=True)
+    return out
+
+
+@app.function(image=render_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/clips": clips},
+              memory=MAX_MEMORY_MIB, timeout=3600)
+def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
+                         task: str = "t2v", scale: float = 1.0,
+                         repo: str = WAN_CANDIDATES[0], prompt_index: int = 0,
+                         seed: int = 20261019, runs: int = 1,
+                         run_offset: int = 0, height: int = 720,
+                         width: int = 1280, frames: int = 81,
+                         gif: bool = True, fp32_vae: bool = True,
+                         tile_vae: bool = True) -> dict:
+    """Wan 2.2 with the Lightning 4-step LoRA fused, rendered without CFG.
+
+    The cheapest decisive test of the only configuration that can be sold.
+    Decision 4 of docs/video-launch-prompt.md requires a video mode to price
+    under the cheapest comparable seller; at 40 steps the measured engine is
+    $0.814 a clip against a $0.10 line, and Lightning's 4 steps without CFG is
+    4 transformer calls instead of 80.
+
+    Run in PyTorch before anything is exported, because the expensive path
+    (export, quantise, build, benchmark) is worth nothing if the LoRA does not
+    fuse or 4 steps does not hold up. `fuse_lightning` refuses to continue if
+    the fuse changed no weights.
+
+    No CFG is not a tuning choice: Lightning is distilled to run without it, so
+    guidance is pinned to 1.0 and the per-step call count drops to one. That is
+    where the 20x comes from, and it is also why the quality gate matters - on
+    this project every lever that skipped computation cost motion.
+    """
+    import json
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from render_timing import peak_vram_gb, reset_peak_vram, save_frames, timed_calls
+    from video_score import SCORING_PROMPTS
+
+    from video_engines import fuse_lightning
+
+    from diffusers import AutoencoderKLWan, WanPipeline
+
+    prompt = SCORING_PROMPTS[prompt_index]
+    print(f"[light] {repo}, Lightning {task} at scale {scale}", flush=True)
+    print(f"[light] {width}x{height}, {frames} frames, {steps} steps, "
+          f"seed {seed}, no CFG", flush=True)
+
+    load_start = time.perf_counter()
+    kwargs = {"torch_dtype": torch.bfloat16}
+    if fp32_vae:
+        kwargs["vae"] = AutoencoderKLWan.from_pretrained(
+            repo, subfolder="vae", torch_dtype=torch.float32)
+    pipe = WanPipeline.from_pretrained(repo, **kwargs)
+
+    fused = fuse_lightning(pipe, task=task, scale=scale)
+    for role, entry in fused["experts"].items():
+        print(f"[light] {role}: {entry['keys']} LoRA keys, "
+              f"{entry['moved']}/{entry['sampled']} sampled weights moved",
+              flush=True)
+
+    pipe.to("cuda")
+    if tile_vae and hasattr(pipe.vae, "enable_tiling"):
+        pipe.vae.enable_tiling()
+    load_seconds = time.perf_counter() - load_start
+    print(f"[light] loaded and fused in {load_seconds:.0f}s", flush=True)
+
+    out: dict = {"repo": repo, "task": task, "scale": scale, "steps": steps,
+                 "prompt": prompt, "height": height, "width": width,
+                 "frames": frames, "seed": seed, "fused": fused,
+                 "fp32_vae": fp32_vae, "vae_tiling": tile_vae,
+                 "load_seconds": round(load_seconds, 1), "runs": []}
+
+    for index in range(runs):
+        run = run_offset + index
+        where = f"/clips/wan/{tag}/run{run}"
+        reset_peak_vram()
+        targets = [("transformer_high_noise", pipe.transformer, "forward"),
+                   ("transformer_low_noise", pipe.transformer_2, "forward"),
+                   ("vae_decode", pipe.vae, "decode")]
+        start = time.perf_counter()
+        with timed_calls(targets) as timing:
+            result = pipe(prompt=prompt, height=height, width=width,
+                          num_frames=frames, num_inference_steps=steps,
+                          # Pinned, not tuned: Lightning is distilled without it.
+                          guidance_scale=1.0, guidance_scale_2=1.0,
+                          generator=torch.Generator("cuda").manual_seed(seed),
+                          output_type="np")
+        seconds = time.perf_counter() - start
+        video = result.frames[0]
+        save_frames(video, where)
+        if gif:
+            _write_gif(video, f"/clips/wan/{tag}/run{run}.gif")
+        clips.commit()
+
+        hi = timing.records.get("transformer_high_noise")
+        lo = timing.records.get("transformer_low_noise")
+        calls = (hi.calls if hi else 0) + (lo.calls if lo else 0)
+        row = {"run": run, "where": where, "seconds": round(seconds, 1),
+               "transformer_calls": calls,
+               "high_calls": hi.calls if hi else 0,
+               "low_calls": lo.calls if lo else 0,
+               "peak_vram_gb": round(peak_vram_gb(), 1),
+               "gpu_cost_usd_at_4_per_hour": round(seconds / 3600 * 4.0, 4)}
+        out["runs"].append(row)
+        print(f"[light] run{run}: {seconds:.0f}s, {calls} transformer calls "
+              f"({row['high_calls']} high + {row['low_calls']} low), "
+              f"{row['peak_vram_gb']:.1f} GB peak, "
+              f"${row['gpu_cost_usd_at_4_per_hour']:.4f} of GPU", flush=True)
+        if calls != steps:
+            print(f"[light] NOTE {calls} calls for {steps} steps - expected "
+                  f"one per step without CFG; if it is 2x, guidance did not "
+                  f"actually switch off and the price is double", flush=True)
+
+    print("[light] " + json.dumps(out, indent=2), flush=True)
+    return out

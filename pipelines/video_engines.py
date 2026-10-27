@@ -3847,3 +3847,86 @@ def _engine_config(spec: VideoSpec, dims: dict):
         precision=dims.get("precision"),
         experts=tuple(dims.get("experts") or spec.experts),
     )
+
+
+# lightx2v's Wan2.2-Lightning, Apache-2.0, confirmed on the Hub by
+# find_lightning_loras. One 4-step LoRA per expert, which is why the fuse is two
+# targeted loads and not one: putting the high-noise LoRA on both experts would
+# render most of the trajectory with the wrong distillation and still produce a
+# plausible clip.
+LIGHTNING_REPO = "lightx2v/Wan2.2-Lightning"
+LIGHTNING_DIRS = {
+    "t2v": "Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V1.1",
+    "i2v": "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1",
+}
+
+
+def weight_fingerprint(module, limit: int = 8) -> dict:
+    """A few weight checksums, for proving a fuse landed.
+
+    Deliberately a sum rather than a hash: a LoRA fuse is an additive update, so
+    a changed sum is positive evidence the weights moved, and an unchanged sum on
+    every sampled tensor is the signature of a no-op.
+    """
+    out = {}
+    for name, p in module.named_parameters():
+        if p.ndim >= 2 and "blocks.0." in name:
+            out[name] = float(p.detach().float().abs().sum())
+            if len(out) >= limit:
+                break
+    return out
+
+
+def fuse_lightning(pipe, task: str = "t2v", scale: float = 1.0,
+                   repo: str = LIGHTNING_REPO) -> dict:
+    """Fuse the per-expert Lightning LoRA into both Wan experts, and prove it.
+
+    `load_lora_into_transformer` takes the target transformer explicitly - read
+    off diffusers rather than assumed - so the high-noise LoRA goes to
+    `transformer` and the low-noise one to `transformer_2`.
+
+    Raises if a fuse did not change the sampled weights. A silently-failed LoRA
+    load is the dangerous case: the model still renders, correctly even, at 40
+    steps, and only falls apart at 4 - where the step count would take the
+    blame.
+    """
+    subdir = LIGHTNING_DIRS[task]
+    report: dict = {"repo": repo, "subdir": subdir, "scale": scale,
+                    "experts": {}}
+
+    targets = [("high_noise", pipe.transformer), ("low_noise", pipe.transformer_2)]
+    before = {role: weight_fingerprint(tf) for role, tf in targets}
+
+    for role, tf in targets:
+        weight_name = f"{subdir}/{role}_model.safetensors"
+        state = type(pipe).lora_state_dict(repo, weight_name=weight_name)
+        if isinstance(state, tuple):          # (state_dict, metadata)
+            state = state[0]
+        type(pipe).load_lora_into_transformer(
+            state, tf, adapter_name=f"lightning_{role}")
+        report["experts"][role] = {"weight_name": weight_name,
+                                   "keys": len(state)}
+        log.info("%s: loaded %d LoRA keys from %s", role, len(state),
+                 weight_name)
+
+    pipe.fuse_lora(components=["transformer", "transformer_2"],
+                   lora_scale=scale)
+
+    for role, tf in targets:
+        after = weight_fingerprint(tf)
+        moved = [k for k in before[role]
+                 if k in after and abs(after[k] - before[role][k]) > 1e-3]
+        entry = report["experts"][role]
+        entry["sampled"] = len(before[role])
+        entry["moved"] = len(moved)
+        if not moved:
+            raise RuntimeError(
+                f"{role}: fusing {entry['weight_name']} changed none of "
+                f"{len(before[role])} sampled weights. The LoRA did not land - "
+                f"most likely a key-format mismatch, which diffusers reports as "
+                f"a warning rather than an error. An unfused model still renders "
+                f"at 40 steps and only fails at 4, so this is checked here "
+                f"rather than discovered as bad quality.")
+        log.info("%s: %d of %d sampled weights moved", role, len(moved),
+                 len(before[role]))
+    return report
