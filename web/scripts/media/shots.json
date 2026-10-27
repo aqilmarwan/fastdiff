@@ -1,6 +1,6 @@
 {
   "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
-  "source": "docs/frontend-rebuild-prompt.md, section 18.5 (the mix, 2026-10-27): icons are one line of five; for approval at gate 1",
+  "source": "docs/frontend-rebuild-prompt.md, section 18.5 (the mix, 2026-10-27): icons are one line of five; approved at gate 1 on 2026-10-27",
   "shots": [
     {
       "id": "A1-vert",
@@ -95,10 +95,11 @@
       "width": 1536,
       "height": 640,
       "mode": "fast",
-      "candidates": 4,
+      "candidates": 8,
       "treatment": "resolve + upscale 2x + depth",
       "prompt": "a corgi airline pilot in a captain's hat and white shirt with epaulettes, at the controls in a dark cockpit at dusk, cobalt-blue instrument glow, corgi on the right third, dark cockpit on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "LA3: recognisable and funny in every mode"
+      "lab": "LA3: recognisable and funny in every mode",
+      "revised": "8 candidates: round 1's corgis sat left of centre, or shared the cockpit with a human pilot (gate 2 prep)"
     },
     {
       "id": "A4-vert",
@@ -373,8 +374,9 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "a sloth yoga instructor holding a calm tree pose on a mint green mat in a dark wooden studio, soft window light, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new; the animals formula proven (LA1-LA3)"
+      "prompt": "a real three-toed sloth, furry and slow, balancing in a calm tree pose on a mint green yoga mat in a dark wooden studio, its long claws raised, soft window light, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the animals formula proven (LA1-LA3)",
+      "revised": "the sloth leads, the job described, not named: 'sloth yoga instructor' drew human instructors in all four (gate 2 prep)"
     },
     {
       "id": "E7",
@@ -421,8 +423,9 @@
       "mode": "max",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "a penguin bellhop in a cobalt-blue uniform and pillbox hat pushing a brass luggage cart across a dark marble hotel lobby, warm chandelier light, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new; the animals formula proven (LA1-LA3)"
+      "prompt": "a small emperor penguin alone in an empty dark marble hotel lobby at night, wearing a tiny cobalt-blue bellhop jacket and pillbox hat, standing beside a brass luggage cart, warm chandelier light, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the animals formula proven (LA1-LA3)",
+      "revised": "the penguin alone, in an empty lobby: 'penguin bellhop' drew human bellhops, and 'a penguin wearing a bellhop jacket' drew one beside a human (gate 2 prep)"
     },
     {
       "id": "E10",
@@ -634,8 +637,9 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "a sofa made of soft white cumulus cloud floating a foot above the floor of a dark minimal living room, one mint green cushion, a warm floor lamp, interior product photography, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new; the cloud material proven (LP2)"
+      "prompt": "a three-seat sofa made entirely of soft white cumulus cloud, puffy cushions of cloud, hovering a foot above the floor of a dark minimal living room, one mint green throw, warm floor lamp, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the cloud material proven (LP2)",
+      "revised": "the cloud is the sofa's material, said twice: round 1 drew a cloud beside an ordinary sofa (gate 2 prep)"
     },
     {
       "id": "F1",

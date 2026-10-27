@@ -685,28 +685,25 @@ four test scenes and does not ship.
 #### V-C: image to video, before and after (Cinema I2V, 5 clips)
 
 Approved stills animated; the prompt describes **only the motion and the camera**, because
-the image already says what is there. Revised 2026-10-27: the first round's stills were
-retired for the Reimagined set (docs/frontend-rebuild-prompt.md, 18.16), so these animate
-its picks. Faces stay small or still, and a statue or a painted figure does not move while
-its world does.
+the image already says what is there. Revised 2026-10-27 for the media mix
+(docs/frontend-rebuild-prompt.md, 18.16): one clip per creative line, each from a gate-2
+select. Faces stay small or still.
 
-- **VC1, from E19 Beethoven DJing (9:16):** "A slow push-in. His hands work the mixer, the
-  cobalt stage light sweeps through the haze, the crowd silhouettes sway to the beat."
-- **VC2, from E20 Lincoln's morning run (9:16):** "The camera tracks backward as he runs
-  along the misty path toward it, coat tails swinging, low sun flaring through the trees."
-- **VC3, from E22 The Thinker on the train (16:9):** "Static locked-off shot. The carriage
-  rocks gently, commuters scroll their phones, lights streak past the windows; the bronze
-  statue does not move."
-- **VC4, from E21 The Scream's video call (16:9):** "Static locked-off shot. Rain runs down
-  the window, the small faces on the laptop screen shift and nod, the screaming figure stays
-  frozen."
-- **VC5, from B2 Beethoven's crate dig (16:9):** "A slow push-in. Records tip forward one by
-  one under his fingers, the cobalt sleeve slides into view, warm light glints across the
-  vinyl."
+- **VC1, from A3 Captain Corgi (9:16):** "Static locked-off shot. The instruments flicker,
+  dusk clouds slide past the windscreen, the corgi's ears twitch as it keeps its eyes on the
+  sky."
+- **VC2, from A2 Glacier perfume (9:16):** "A slow push-in. Meltwater runs down the ice bottle
+  and drips onto the black slate, the cobalt rim light glints across the ice."
+- **VC3, from A4 Pocket city (16:9):** "A slow aerial glide over the tiny city. Little cars
+  crawl along the glowing streets, windows flicker on, the tilt-shift blur holds."
+- **VC4, from E17 Sushi skyline (16:9):** "A slow push-in. The soy river ripples under the
+  little bridge, lights come on one by one in the sushi towers."
+- **VC5, from E13 Drive-thru (16:9):** "Static locked-off shot. She hands the paper bag
+  through the window with a faint smile, the neon menu flickers, headlights sweep past."
 
 Pass bar: the first frame matches the still; nothing the still did not have appears; the
-statue in VC3 and the figure in VC4 stay still; VC5's records move one at a time (the
-hardest test of the set, cut if it fails twice).
+corgi and the bottle stay put while their worlds move; VC3's traffic moves consistently
+along the streets (the hardest test of the set, cut if it fails twice).
 
 #### V-D: the feed's Video tab (Cinema, T2V, 8 clips, plus 1 stretch)
 

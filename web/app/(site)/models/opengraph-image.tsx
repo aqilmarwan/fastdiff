@@ -14,7 +14,7 @@ export const contentType = "image/png";
  */
 export default async function Image() {
   const cheapest = Math.min(...MODES.map((mode) => mode.priceMicros));
-  const items = ["d1", "e6", "d3", "e4", "e10", "e3"]
+  const items = ["d2", "d3", "e9", "e2", "e10", "e7"]
     .map(mediaById)
     .filter((item) => item !== undefined);
   return ogCard({

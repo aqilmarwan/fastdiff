@@ -184,9 +184,9 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "9:16",
-      "source": "e19",
+      "source": "A3-vert",
       "candidates": 3,
-      "prompt": "A slow push-in. His hands work the mixer, the cobalt stage light sweeps through the haze, the crowd silhouettes sway to the beat."
+      "prompt": "Static locked-off shot. The instruments flicker, dusk clouds slide past the windscreen, the corgi's ears twitch as it keeps its eyes on the sky."
     },
     {
       "id": "VC2",
@@ -195,9 +195,9 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "9:16",
-      "source": "e20",
+      "source": "A2-vert",
       "candidates": 3,
-      "prompt": "The camera tracks backward as he runs along the misty path toward it, coat tails swinging, low sun flaring through the trees."
+      "prompt": "A slow push-in. Meltwater runs down the ice bottle and drips onto the black slate, the cobalt rim light glints across the ice."
     },
     {
       "id": "VC3",
@@ -206,9 +206,10 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "16:9",
-      "source": "e22",
+      "source": "A4-wide",
       "candidates": 3,
-      "prompt": "Static locked-off shot. The carriage rocks gently, commuters scroll their phones, lights streak past the windows; the bronze statue does not move."
+      "prompt": "A slow aerial glide over the tiny city. Little cars crawl along the glowing streets, windows flicker on, the tilt-shift blur holds.",
+      "cutAfterFailures": 2
     },
     {
       "id": "VC4",
@@ -217,9 +218,9 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "16:9",
-      "source": "e21",
+      "source": "e17",
       "candidates": 3,
-      "prompt": "Static locked-off shot. Rain runs down the window, the small faces on the laptop screen shift and nod, the screaming figure stays frozen."
+      "prompt": "A slow push-in. The soy river ripples under the little bridge, lights come on one by one in the sushi towers."
     },
     {
       "id": "VC5",
@@ -228,10 +229,9 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "16:9",
-      "source": "b2-max",
+      "source": "e13",
       "candidates": 3,
-      "cutAfterFailures": 2,
-      "prompt": "A slow push-in. Records tip forward one by one under his fingers, the cobalt sleeve slides into view, warm light glints across the vinyl."
+      "prompt": "Static locked-off shot. She hands the paper bag through the window with a faint smile, the neon menu flickers, headlights sweep past."
     },
     {
       "id": "VD1",

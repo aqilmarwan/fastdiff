@@ -38,7 +38,7 @@ export default function MediaLabPage() {
         { id: "photoreal", label: "Photoreal", items: byCategory("photoreal", 12) },
       ]}
       pair={[mediaById("b1-fast"), mediaById("b1-max")].filter((item): item is MediaItem => Boolean(item))}
-      parallax={[mediaById("e6"), mediaById("e10")].filter((item): item is MediaItem => Boolean(item?.depthMap))}
+      parallax={[mediaById("e12"), mediaById("e15")].filter((item): item is MediaItem => Boolean(item?.depthMap))}
       clips={media.filter((item) => item.kind !== "still")}
     />
   );

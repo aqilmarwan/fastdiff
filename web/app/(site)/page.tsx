@@ -84,7 +84,7 @@ export default function HomePage() {
   const stageResolve = allMedia().find((item) => item.kind === "resolve" && item.filmstrip?.length) ?? null;
   const fastPair = allMedia().filter((item) => item.category === "compare");
   const comparePair = fastPair.length >= 2 ? ([fastPair[0], fastPair[1]] as [MediaItem, MediaItem]) : null;
-  const storyStill = mediaById("e10") ?? byCategory("photoreal", 1)[0] ?? null;
+  const storyStill = mediaById("e12") ?? byCategory("photoreal", 1)[0] ?? null;
 
   // "Make it move": a still and the clip it became, and four camera moves, each its loop once rendered.
   const animated = video

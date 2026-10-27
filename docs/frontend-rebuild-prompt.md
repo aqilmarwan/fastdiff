@@ -1016,7 +1016,7 @@ For every A select (both aspects) and the 8 strongest feed stills. No new render
 
 #### H. Studio empty-state Resolves (1:1, real speed)
 
-Three picks from different lines (chosen at gate 2), reproduced from their recorded seeds: the first thing a new visitor sees the studio make.
+Three picks from three lines, reproduced from their recorded seeds: C1 (The Thinker, icons), C2 (the cloud sneaker, products) and E8 (the cat sommelier, animals). The first thing a new visitor sees the studio make.
 
 #### K. Social and OG
 
@@ -1191,13 +1191,13 @@ No surface is one line. The approved icon picks hold the icon quarter; the other
 
 Clips follow the same lines, grade and guardrails, made on the served Wan engines so their receipts are real prices and times (`scripts/media/video-shots.json`, docs/video-launch-prompt.md 12). The first set, for its own gate, one per line:
 
-- **Captain Corgi** (animals; Cinema, image to video from A3's select): instruments flicker, dusk clouds slide past the windscreen; the corgi barely moves.
-- **Glacier perfume, melting** (products; Quick, image to video from A2's select): meltwater runs down and drips into the pool.
-- **Wave in a cup** (icons; Quick, image to video from F1's poster): the wave rises and breaks over the rim.
-- **Pocket city** (miniatures; Cinema, image to video from A4's select): tiny traffic moves through the streets, windows flicker on.
-- **Sushi skyline** (food; Quick, image to video from E17's select): the soy river ripples under the bridge, lights come on in the towers.
+- **Captain Corgi** (animals; Cinema, image to video from A3's tall select): instruments flicker, dusk clouds slide past the windscreen; the corgi barely moves.
+- **Glacier perfume, melting** (products; Cinema, image to video from A2's tall select): meltwater runs down and drips onto the slate.
+- **Pocket city** (miniatures; Cinema, image to video from A4's wide select): tiny traffic moves through the streets, windows flicker on.
+- **Sushi skyline** (food; Cinema, image to video from E17's select): the soy river ripples under the bridge, lights come on in the towers.
+- **Drive-thru** (icons; Cinema, image to video from E13's select): the Mona Lisa hands over the bag, faint smile.
 
-Image to video starts from our own selects, never from a source image, so every clip stays reproducible and ours. Motion keeps faces small or still: video flickers faces as loops do. `scripts/media/video-shots.json` (V-C, docs/video-launch-prompt.md) is pointed at these selects once gate 2 has approved them: until then its image-to-video shots name stills that exist.
+Image to video starts from our own selects, never from a source image, so every clip stays reproducible and ours. Motion keeps faces small or still: video flickers faces as loops do. `scripts/media/video-shots.json` (V-C, docs/video-launch-prompt.md) names these selects as its image-to-video sources (VC1 to VC5).
 
 ---
 

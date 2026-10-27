@@ -2,7 +2,7 @@
 
 Generated from `web/scripts/media/shots.json` by `pnpm media:shot-list`; do not edit by hand.
 The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18: five creative lines,
-the icons one of them. For approval at gate 1; nothing new is rendered until it is approved. The
+the icons one of them. Approved at gate 1 (2026-10-27); the renders come back as contact sheets. The
 lab behind it is docs/media/reimagined/lab.md. Shots marked "approved pick" keep a select that
 gate 2 already approved and are not rendered again.
 
@@ -10,13 +10,13 @@ Every SDXL shot uses the negative prompt: "text, letters, watermark, logo, signa
 
 | Group | Shots | Generations to render | At customer prices |
 |---|---|---|---|
-| A. Stage: hero Resolve shots | 8 | 24 | $0.03 |
+| A. Stage: hero Resolve shots | 8 | 28 | $0.04 |
 | B. Same-quality pairs (Fast against Max, same seed) | 3 | 16 | $0.03 |
 | C. Modes: one prompt, every mode | 2 | 9 | $0.01 |
 | D. Typography (Sharp, FLUX) | 4 | 27 | $0.05 |
 | E. Feed and model rows | 22 | 68 | $0.10 |
 | F. Motion loops | 5 | 1,056 | $1.48 |
-| **Total** | **44** | **1,200** | **$1.70** |
+| **Total** | **44** | **1,204** | **$1.71** |
 
 Customer prices are what the renders would cost a customer; the GPU cost is the container
 time in docs/media/production-log.md, against the pass's $50 cap.
@@ -79,13 +79,15 @@ Lab: LA3: recognisable and funny in every mode.
 
 ### A3-wide Captain Corgi
 
-21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
+21:9 at 1536x640 · fast · 8 candidates · resolve + upscale 2x + depth · for: home stage
 
 > a corgi airline pilot in a captain's hat and white shirt with epaulettes, at the controls in a dark cockpit at dusk, cobalt-blue instrument glow, corgi on the right third, dark cockpit on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
 
 Line: animals.
 
 Lab: LA3: recognisable and funny in every mode.
+
+Revised: 8 candidates: round 1's corgis sat left of centre, or shared the cockpit with a human pilot (gate 2 prep).
 
 ### A4-vert Pocket city
 
@@ -267,11 +269,13 @@ Lab: new; the material-twist formula proven (LP1-LP3).
 
 1:1 at 1024x1024 · fast · 4 candidates · still · for: feed, model rows
 
-> a sloth yoga instructor holding a calm tree pose on a mint green mat in a dark wooden studio, soft window light, centered, 50mm, deep black shadows, muted palette, 35mm film grain
+> a real three-toed sloth, furry and slow, balancing in a calm tree pose on a mint green yoga mat in a dark wooden studio, its long claws raised, soft window light, centered, 50mm, deep black shadows, muted palette, 35mm film grain
 
 Line: animals. Category: social.
 
 Lab: new; the animals formula proven (LA1-LA3).
+
+Revised: the sloth leads, the job described, not named: 'sloth yoga instructor' drew human instructors in all four (gate 2 prep).
 
 ### E7 Ski village
 
@@ -297,11 +301,13 @@ Lab: new; the animals formula proven (LA1-LA3).
 
 1:1 at 1024x1024 · max · 4 candidates · still · for: feed, model rows
 
-> a penguin bellhop in a cobalt-blue uniform and pillbox hat pushing a brass luggage cart across a dark marble hotel lobby, warm chandelier light, centered, 35mm, deep black shadows, muted palette, 35mm film grain
+> a small emperor penguin alone in an empty dark marble hotel lobby at night, wearing a tiny cobalt-blue bellhop jacket and pillbox hat, standing beside a brass luggage cart, warm chandelier light, centered, 35mm, deep black shadows, muted palette, 35mm film grain
 
 Line: animals. Category: social.
 
 Lab: new; the animals formula proven (LA1-LA3).
+
+Revised: the penguin alone, in an empty lobby: 'penguin bellhop' drew human bellhops, and 'a penguin wearing a bellhop jacket' drew one beside a human (gate 2 prep).
 
 ### E10 Leg day
 
@@ -437,11 +443,13 @@ Lab: new; the animals formula proven (LA1-LA3).
 
 16:9 at 1344x768 · fast · 4 candidates · still · for: feed
 
-> a sofa made of soft white cumulus cloud floating a foot above the floor of a dark minimal living room, one mint green cushion, a warm floor lamp, interior product photography, 35mm, deep black shadows, muted palette, 35mm film grain
+> a three-seat sofa made entirely of soft white cumulus cloud, puffy cushions of cloud, hovering a foot above the floor of a dark minimal living room, one mint green throw, warm floor lamp, 35mm, deep black shadows, muted palette, 35mm film grain
 
 Line: products. Category: product.
 
 Lab: new; the cloud material proven (LP2).
+
+Revised: the cloud is the sofa's material, said twice: round 1 drew a cloud beside an ordinary sofa (gate 2 prep).
 
 ## F. Motion loops
 

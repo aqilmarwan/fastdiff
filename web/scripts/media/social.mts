@@ -5,8 +5,8 @@
  *
  *   pnpm media:social [cut ids...]
  *
- * Three stage Resolves (9:16), two morph loops (F3 square, F4 letterboxed in
- * 9:16) and the typography reveal (D1's own four FLUX steps, square and
+ * Three stage Resolves from three lines (9:16), two morph loops (F3 square, F5
+ * letterboxed in 9:16) and the typography reveal (D1's own four FLUX steps, square and
  * letterboxed). A Resolve cut keeps its real timeline and draws its ticker
  * from ffmpeg's own clock, so the seconds and the price count exactly as the
  * site's do. Text is set in the brand's faces (app/_og, OFL), inside the
@@ -51,8 +51,8 @@ const CUTS: Cut[] = [
   { id: "social-a1", aspect: "9:16", fit: "cover", source: { kind: "resolve", capture: "A1-vert", look: "noise", item: "A1-vert" } },
   { id: "social-a2", aspect: "9:16", fit: "cover", source: { kind: "resolve", capture: "A2-vert", look: "noise", item: "A2-vert" } },
   { id: "social-a3", aspect: "9:16", fit: "cover", source: { kind: "resolve", capture: "A3-vert", look: "noise", item: "A3-vert" } },
-  { id: "social-f3", aspect: "1:1", fit: "cover", source: { kind: "loop", shot: "F3", candidate: "c1", item: "F3" } },
-  { id: "social-f4", aspect: "9:16", fit: "letterbox", source: { kind: "loop", shot: "F4", candidate: "c1", item: "F4" } },
+  { id: "social-f3", aspect: "1:1", fit: "cover", source: { kind: "loop", shot: "F3", candidate: "c0", item: "F3" } },
+  { id: "social-f5", aspect: "9:16", fit: "letterbox", source: { kind: "loop", shot: "F5", candidate: "c0", item: "F5" } },
   { id: "social-d1-square", aspect: "1:1", fit: "cover", source: { kind: "resolve", capture: "D1", look: "noise", item: "d1" } },
   { id: "social-d1", aspect: "9:16", fit: "letterbox", source: { kind: "resolve", capture: "D1", look: "noise", item: "d1" } },
 ];

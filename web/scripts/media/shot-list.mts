@@ -76,7 +76,7 @@ const lines: string[] = [
   "",
   "Generated from `web/scripts/media/shots.json` by `pnpm media:shot-list`; do not edit by hand.",
   "The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18: five creative lines,",
-  "the icons one of them. For approval at gate 1; nothing new is rendered until it is approved. The",
+  "the icons one of them. Approved at gate 1 (2026-10-27); the renders come back as contact sheets. The",
   "lab behind it is docs/media/reimagined/lab.md. Shots marked \"approved pick\" keep a select that",
   "gate 2 already approved and are not rendered again.",
   "",
