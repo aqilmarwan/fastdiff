@@ -1,23 +1,7 @@
 {
   "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
-  "source": "docs/frontend-rebuild-prompt.md, section 18.5 (Reimagined); approved at gate 1 on 2026-10-27",
+  "source": "docs/frontend-rebuild-prompt.md, section 18.5 (the mix, 2026-10-27): icons are one line of five; for approval at gate 1",
   "shots": [
-    {
-      "id": "A1-wide",
-      "group": "A",
-      "name": "Napoleon's commute",
-      "icon": "napoleon",
-      "category": null,
-      "surface": "home stage",
-      "aspect": "21:9",
-      "width": 1536,
-      "height": 640,
-      "mode": "fast",
-      "candidates": 4,
-      "treatment": "resolve + upscale 2x + depth",
-      "prompt": "Napoleon Bonaparte in his black bicorne hat and dark military coat, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, Napoleon on the right third, dark empty street on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L07: recognisable in every mode; new framing"
-    },
     {
       "id": "A1-vert",
       "group": "A",
@@ -32,47 +16,47 @@
       "candidates": 4,
       "treatment": "resolve + depth",
       "prompt": "Napoleon Bonaparte in his black bicorne hat and dark military coat, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, Napoleon in the lower third, dark sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L07: recognisable in every mode; new framing"
+      "lab": "L07: recognisable in every mode; new framing",
+      "line": "icons"
     },
     {
-      "id": "A2-wide",
+      "id": "A1-wide",
       "group": "A",
-      "name": "Lincoln's night bus",
-      "icon": "lincoln",
+      "name": "Napoleon's commute",
+      "icon": "napoleon",
       "category": null,
       "surface": "home stage",
       "aspect": "21:9",
       "width": 1536,
       "height": 640,
       "mode": "fast",
-      "candidates": 8,
+      "candidates": 4,
       "treatment": "resolve + upscale 2x + depth",
-      "prompt": "Abraham Lincoln with his chin beard, black top hat and frock coat, waiting alone at a rain-soaked bus stop at night, holding a takeaway coffee, the shelter's cobalt-blue light, Lincoln on the right third, dark empty road on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L08: recognisable in every SDXL mode; new scene",
-      "revised": "8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
+      "prompt": "Napoleon Bonaparte in his black bicorne hat and dark military coat, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, Napoleon on the right third, dark empty street on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
+      "lab": "L07: recognisable in every mode; new framing",
+      "line": "icons"
     },
     {
       "id": "A2-vert",
       "group": "A",
-      "name": "Lincoln's night bus",
-      "icon": "lincoln",
+      "name": "Glacier perfume",
+      "line": "products",
       "category": null,
       "surface": "home stage (phones)",
       "aspect": "9:16",
       "width": 768,
       "height": 1344,
       "mode": "fast",
-      "candidates": 8,
+      "candidates": 4,
       "treatment": "resolve + depth",
-      "prompt": "Abraham Lincoln with his chin beard, black top hat and frock coat, waiting alone at a rain-soaked bus stop at night, holding a takeaway coffee, the shelter's cobalt-blue light, Lincoln in the lower third, dark rain above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L08: recognisable in every SDXL mode; new scene",
-      "revised": "8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
+      "prompt": "a perfume bottle carved from clear glacier ice on wet black slate, meltwater beading down its sides, thin cobalt-blue rim light, luxury product photography, bottle in the lower third, empty black space above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LP1: SDXL draws the ice-filled bottle in every mode"
     },
     {
-      "id": "A3-wide",
+      "id": "A2-wide",
       "group": "A",
-      "name": "Beethoven's set",
-      "icon": "beethoven",
+      "name": "Glacier perfume",
+      "line": "products",
       "category": null,
       "surface": "home stage",
       "aspect": "21:9",
@@ -81,14 +65,14 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + upscale 2x + depth",
-      "prompt": "Ludwig van Beethoven with wild swept grey hair, stern frown, dark coat and white cravat, DJing in a nightclub booth, hands on the mixer, cobalt-blue stage light through haze, Beethoven on the right third, dark hazy club on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L12: recognisable in every mode; new framing"
+      "prompt": "a perfume bottle carved from clear glacier ice on wet black slate, meltwater beading down its sides, thin cobalt-blue rim light, luxury product photography, bottle on the right third, empty black space on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LP1: SDXL draws the ice-filled bottle in every mode"
     },
     {
       "id": "A3-vert",
       "group": "A",
-      "name": "Beethoven's set",
-      "icon": "beethoven",
+      "name": "Captain Corgi",
+      "line": "animals",
       "category": null,
       "surface": "home stage (phones)",
       "aspect": "9:16",
@@ -97,14 +81,14 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + depth",
-      "prompt": "Ludwig van Beethoven with wild swept grey hair, stern frown, dark coat and white cravat, DJing in a nightclub booth, hands on the mixer, cobalt-blue stage light through haze, Beethoven in the lower third, haze and darkness above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L12: recognisable in every mode; new framing"
+      "prompt": "a corgi airline pilot in a captain's hat and white shirt with epaulettes, at the controls in a dark cockpit at dusk, cobalt-blue instrument glow, corgi in the lower third, dusk sky through the windscreen above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LA3: recognisable and funny in every mode"
     },
     {
-      "id": "A4-wide",
+      "id": "A3-wide",
       "group": "A",
-      "name": "Cleopatra's road trip",
-      "icon": "cleopatra",
+      "name": "Captain Corgi",
+      "line": "animals",
       "category": null,
       "surface": "home stage",
       "aspect": "21:9",
@@ -113,15 +97,14 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + upscale 2x + depth",
-      "prompt": "Cleopatra, queen of ancient Egypt, gold headdress, at the wheel of a mint green vintage convertible, close side view, parked on a white salt flat at deep dusk under a dark indigo sky, car on the right third, empty dark horizon on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L09: recognisable by costume in every mode; new scene",
-      "revised": "Cleopatra at the wheel and seen close, dusk named plainly; round 1 drew the car alone in daylight (gate 2 prep)"
+      "prompt": "a corgi airline pilot in a captain's hat and white shirt with epaulettes, at the controls in a dark cockpit at dusk, cobalt-blue instrument glow, corgi on the right third, dark cockpit on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LA3: recognisable and funny in every mode"
     },
     {
       "id": "A4-vert",
       "group": "A",
-      "name": "Cleopatra's road trip",
-      "icon": "cleopatra",
+      "name": "Pocket city",
+      "line": "miniatures",
       "category": null,
       "surface": "home stage (phones)",
       "aspect": "9:16",
@@ -130,8 +113,24 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + depth",
-      "prompt": "Cleopatra, queen of ancient Egypt, gold headdress, black kohl eyeliner, driving a mint green vintage convertible across a white salt flat at deep dusk, water mirroring a dark indigo sky, car in the lower third, dark indigo sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L09: recognisable by costume in every mode; new scene"
+      "prompt": "a tilt-shift miniature city at night, tiny glowing towers and streets, cobalt-blue street lights, toy-like scale, shallow depth of field, the city in the lower third, dark haze above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LM3: SDXL draws the tilt-shift city well and drops the keyboard, so the stage uses the city alone"
+    },
+    {
+      "id": "A4-wide",
+      "group": "A",
+      "name": "Pocket city",
+      "line": "miniatures",
+      "category": null,
+      "surface": "home stage",
+      "aspect": "21:9",
+      "width": 1536,
+      "height": 640,
+      "mode": "fast",
+      "candidates": 4,
+      "treatment": "resolve + upscale 2x + depth",
+      "prompt": "a tilt-shift miniature city at night, tiny glowing towers and streets, cobalt-blue street lights, toy-like scale, shallow depth of field, the city on the right third, dark haze on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LM3: SDXL draws the tilt-shift city well and drops the keyboard, so the stage uses the city alone"
     },
     {
       "id": "B1",
@@ -147,13 +146,14 @@
       "candidates": 4,
       "treatment": "pair",
       "prompt": "Abraham Lincoln with his chin beard, black frock coat and bow tie, smiling for a corporate headshot in a glass-walled startup office, soft window key light, cobalt-blue lanyard, 85mm portrait, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L08 at 1:1: recognisable in every SDXL mode"
+      "lab": "L08 at 1:1: recognisable in every SDXL mode",
+      "line": "icons"
     },
     {
       "id": "B2",
       "group": "B",
-      "name": "Beethoven's crate dig",
-      "icon": "beethoven",
+      "name": "The night audit",
+      "line": "animals",
       "category": null,
       "surface": "compare slider",
       "aspect": "16:9",
@@ -162,14 +162,14 @@
       "mode": "fast+max",
       "candidates": 4,
       "treatment": "pair",
-      "prompt": "Ludwig van Beethoven with wild swept grey hair and white cravat, flipping through vinyl records in a dim record shop, one cobalt-blue record sleeve in his hands, warm practical light, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Beethoven proven (L12)"
+      "prompt": "a serious barn owl accountant at a cluttered wooden desk at night, calculator, ledgers and paper receipts, one mint green desk lamp, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LA2: SDXL draws the owl at his desk in every mode (the glasses dropped, so not asked for)"
     },
     {
       "id": "B3",
       "group": "B",
-      "name": "The Scream at the till",
-      "icon": "the-scream",
+      "name": "Jelly chair",
+      "line": "products",
       "category": null,
       "surface": "compare slider",
       "aspect": "16:9",
@@ -178,8 +178,8 @@
       "mode": "fast+max",
       "candidates": 4,
       "treatment": "pair",
-      "prompt": "the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, staring at a very long paper receipt at a supermarket self-checkout, harsh fluorescent light, one cobalt-blue checkout screen, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L04: SDXL draws a painted figure, recognisable in every mode"
+      "prompt": "a mid-century lounge chair made of wobbling translucent cobalt-blue jelly in an empty dark gallery, a single spotlight, furniture product photography, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LP3: SDXL draws the jelly chair in every mode"
     },
     {
       "id": "C1",
@@ -195,13 +195,14 @@
       "candidates": 4,
       "treatment": "every mode",
       "prompt": "Rodin's bronze statue The Thinker, chin resting on his hand, seated on a bench in an empty laundromat at night, watching one washing machine spin, cold fluorescent light, one mint green machine door, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L06: recognisable in all four modes"
+      "lab": "L06: recognisable in all four modes",
+      "line": "icons"
     },
     {
       "id": "C2",
       "group": "C",
-      "name": "Cleopatra's routine",
-      "icon": "cleopatra",
+      "name": "Cloud sneaker",
+      "line": "products",
       "category": null,
       "surface": "modes",
       "aspect": "1:1",
@@ -210,8 +211,8 @@
       "mode": "draft+fast+max+sharp",
       "candidates": 4,
       "treatment": "every mode",
-      "prompt": "Cleopatra, queen of ancient Egypt, gold headdress, heavy black kohl eyeliner, braided black hair, in a white linen robe applying face cream at a dark marble bathroom mirror, skincare advertisement, one mint green jar on the counter, soft window light, 85mm portrait, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L09b: recognisable in Fast and Sharp; reject any candidate with the robe off the shoulder"
+      "prompt": "a white running sneaker made of soft cumulus cloud, wisps drifting off its laces, floating above a black studio floor, one mint green sole, hard rim light, sneaker advertisement, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LP2: lands in all four modes"
     },
     {
       "id": "D1",
@@ -228,13 +229,14 @@
       "treatment": "typography",
       "prompt": "A concert poster on a matte black background. Ludwig van Beethoven, wild swept grey hair, stern frown, dark coat and white cravat, stands behind DJ decks under a single cobalt blue spotlight. Large bold condensed sans-serif capitals across the top read \"LUDWIG LIVE\". Small white capitals at the bottom read \"ONE NIGHT ONLY\". Clean grid layout, generous margins, high contrast, subtle print texture, professional graphic design.",
       "lab": "new; Beethoven proven in Sharp (L12)",
-      "revised": "9 candidates: round 1's letters were misspelled in every one (gate 2 prep)"
+      "revised": "9 candidates: round 1's letters were misspelled in every one (gate 2 prep)",
+      "line": "icons"
     },
     {
       "id": "D2",
       "group": "D",
-      "name": "Mona's",
-      "icon": "mona-lisa",
+      "name": "Cloud Soda",
+      "line": "products",
       "category": "product",
       "surface": "feed",
       "aspect": "1:1",
@@ -243,15 +245,14 @@
       "mode": "sharp",
       "candidates": 9,
       "treatment": "typography",
-      "prompt": "A small fast-food drive-thru at night, photographed straight on with a 35mm lens. A real woman dressed and posed exactly like the Mona Lisa, faint smile, dark veil over long dark hair, leans out of the window holding a paper bag. A glowing sign above her reads \"MONA'S\" in cobalt blue neon script. Wet asphalt reflects the light. Cinematic grade with deep, true blacks and a single cobalt accent; fine 35mm film grain.",
-      "lab": "new; Mona Lisa proven in Sharp (L01, L01b)",
-      "revised": "9 candidates: round 1's letters were misspelled in every one (gate 2 prep)"
+      "prompt": "Studio product photograph of a matte white aluminium can standing on wet black stone, soft white clouds spilling out of its open top and drifting upward. The label reads \"CLOUD SODA\" in bold black sans-serif capitals. A sharp cobalt rim light outlines the can against a pure black background. Advertising photography, crisp, shallow depth of field.",
+      "lab": "new; the can and its lettering proven on Sharp (D3, round 1); 9 candidates, as letters need them"
     },
     {
       "id": "D3",
       "group": "D",
-      "name": "Big Wave",
-      "icon": "great-wave",
+      "name": "Sushi City",
+      "line": "food",
       "category": "product",
       "surface": "feed",
       "aspect": "1:1",
@@ -260,33 +261,31 @@
       "mode": "sharp",
       "candidates": 9,
       "treatment": "typography",
-      "prompt": "Studio product photograph of a matte white aluminium can standing on wet black stone, wrapped in a print of Hokusai's Great Wave off Kanagawa, claw-like white foam on deep blue water. The label reads \"BIG WAVE\" in bold black sans-serif capitals. Cold droplets bead on the metal and a sharp cobalt rim light outlines the can against a pure black background. Advertising photography, crisp, shallow depth of field.",
-      "lab": "new; the Great Wave prints faithfully in every mode (L05)",
-      "revised": "9 candidates: round 1's letters were misspelled in every one (gate 2 prep)"
+      "prompt": "A restaurant poster on a matte black background. A city skyline built from sushi rolls and nigiri towers glows at blue hour above a soy sauce river with a tiny bridge. Large bold condensed sans-serif capitals across the top read \"SUSHI CITY\". Clean grid layout, generous margins, high contrast, subtle print texture. Cinematic grade with deep, true blacks and a single cobalt accent; fine 35mm film grain.",
+      "lab": "LF1: Sharp builds the sushi skyline; 9 candidates for the lettering"
     },
     {
       "id": "D4",
       "group": "D",
-      "name": "Thumbnail",
-      "icon": "the-scream",
+      "name": "Now Boarding",
+      "line": "animals",
       "category": "social",
-      "surface": "feed, social",
+      "surface": "feed",
       "aspect": "1:1",
       "width": 1024,
       "height": 1024,
       "mode": "sharp",
       "candidates": 9,
       "treatment": "typography",
-      "prompt": "A video thumbnail composition. On the right, the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, holds up a very long paper receipt. On the left, huge bold white sans-serif capitals read \"MY BILL??\". Dark charcoal background with a soft cobalt glow, strong rim light on the figure, high contrast, crisp, colours limited to blue, white and black.",
-      "lab": "new; The Scream proven in Sharp (L04)",
-      "revised": "9 candidates: round 1's letters were misspelled in every one (gate 2 prep)"
+      "prompt": "A travel poster on a matte black background. A corgi airline pilot in a captain's hat and white shirt with epaulettes smiles from a cockpit window at dusk. Large bold condensed sans-serif capitals across the top read \"NOW BOARDING\". Small white capitals at the bottom read \"WOOF AIR\". Clean grid layout, high contrast, subtle print texture, cobalt and white only.",
+      "lab": "LA3 on Sharp; 9 candidates for the lettering"
     },
     {
       "id": "E1",
       "group": "E",
-      "name": "Flat-pack",
-      "icon": "napoleon",
-      "category": "photoreal",
+      "name": "Morning shift",
+      "line": "animals",
+      "category": "social",
       "surface": "feed, model rows",
       "aspect": "1:1",
       "width": 1024,
@@ -294,15 +293,14 @@
       "mode": "draft",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "candid photograph of a modern living room floor covered in flat-pack furniture boards and screws, where Napoleon Bonaparte in his black bicorne hat and military coat sits puzzling over the instruction manual, one cobalt-blue allen key, warm lamp light, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Napoleon proven (L07)",
-      "revised": "the scene and the manual lead, as a photograph; round 1 drew period oil paintings with no flat-pack (gate 2 prep)"
+      "prompt": "a capybara in a tiny cobalt-blue apron pulling an espresso shot at a dark marble cafe bar, steam rising, warm practical light, centered, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LA1: every mode"
     },
     {
       "id": "E2",
       "group": "E",
-      "name": "House blend",
-      "icon": "beethoven",
+      "name": "Moss bag",
+      "line": "products",
       "category": "product",
       "surface": "feed, model rows",
       "aspect": "1:1",
@@ -311,15 +309,15 @@
       "mode": "draft",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Ludwig van Beethoven with wild swept grey hair and white cravat, holding up a matte cobalt-blue bag of coffee beans in a dark coffee roastery, coffee brand advertisement, warm window light, centered, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Beethoven proven (L12)"
+      "prompt": "a structured handbag made of soft living green moss with a polished brass clasp, on a black marble plinth, hard side light, luxury product photography, centered, 85mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the material-twist formula proven (LP1-LP3)"
     },
     {
       "id": "E3",
       "group": "E",
-      "name": "Snack break",
-      "icon": "the-thinker",
-      "category": "product",
+      "name": "Harbour town",
+      "line": "miniatures",
+      "category": "photoreal",
       "surface": "feed, model rows",
       "aspect": "1:1",
       "width": 1024,
@@ -327,14 +325,14 @@
       "mode": "draft",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Rodin's bronze statue The Thinker, chin resting on his hand, seated in front of a glowing vending machine in a dark office corridor, deciding on a snack, cold cobalt-blue machine light, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; The Thinker proven (L06)"
+      "prompt": "a tilt-shift miniature harbour town at dusk, tiny fishing boats, glowing windows, toy-like scale, one mint green lighthouse, shallow depth of field, centered, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; SDXL draws tilt-shift scenes (LM3)"
     },
     {
       "id": "E4",
       "group": "E",
-      "name": "Beard trim",
-      "icon": "lincoln",
+      "name": "Night swim",
+      "line": "animals",
       "category": "social",
       "surface": "feed, model rows",
       "aspect": "1:1",
@@ -343,63 +341,14 @@
       "mode": "draft",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Abraham Lincoln with his chin beard and black frock coat, in a modern barber's chair getting his beard trimmed, barber's hands with clippers, one mint green barber cape, warm practical light, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Lincoln proven (L08)"
+      "prompt": "a golden retriever lifeguard in a red cap sitting high in a lifeguard chair beside an empty floodlit pool at night, whistle around his neck, cobalt-blue water, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the animals formula proven (LA1-LA3)"
     },
     {
       "id": "E5",
       "group": "E",
-      "name": "Escalator",
-      "icon": "napoleon",
-      "category": "photoreal",
-      "surface": "feed, model rows",
-      "aspect": "1:1",
-      "width": 1024,
-      "height": 1024,
-      "mode": "fast",
-      "candidates": 4,
-      "treatment": "still",
-      "prompt": "candid photograph of a modern shopping mall at night, Napoleon Bonaparte in his black bicorne hat and dark military coat riding an escalator, one hand tucked into his coat, shoppers around him, cobalt-blue store lights, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Napoleon proven (L07)",
-      "revised": "a new gag, the photo booth dropped: twice SDXL drew formal portraits with no booth, and Napoleon reads as himself only as a full figure in a place (gate 2 prep)"
-    },
-    {
-      "id": "E6",
-      "group": "E",
-      "name": "Headshot",
-      "icon": "lincoln",
-      "category": "photoreal",
-      "surface": "feed, model rows",
-      "aspect": "1:1",
-      "width": 1024,
-      "height": 1024,
-      "mode": "fast",
-      "candidates": 4,
-      "treatment": "still",
-      "prompt": "Abraham Lincoln with his chin beard, black frock coat and bow tie, smiling for a corporate headshot in a glass-walled startup office, soft window key light, cobalt-blue lanyard, centered, 85mm portrait, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L08 as tested"
-    },
-    {
-      "id": "E7",
-      "group": "E",
-      "name": "Espresso orchestra",
-      "icon": "beethoven",
-      "category": "social",
-      "surface": "feed, model rows",
-      "aspect": "1:1",
-      "width": 1024,
-      "height": 1024,
-      "mode": "fast",
-      "candidates": 4,
-      "treatment": "still",
-      "prompt": "Ludwig van Beethoven with wild swept grey hair and white cravat, conducting a row of steaming espresso machines with a baton in a dark cafe, baristas watching, cobalt-blue espresso cups, warm tungsten light, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Beethoven proven (L12)"
-    },
-    {
-      "id": "E8",
-      "group": "E",
-      "name": "Skincare",
-      "icon": "cleopatra",
+      "name": "Galaxy watch",
+      "line": "products",
       "category": "product",
       "surface": "feed, model rows",
       "aspect": "1:1",
@@ -408,14 +357,62 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Cleopatra, queen of ancient Egypt, gold headdress, heavy black kohl eyeliner, braided black hair, in a white linen robe applying face cream at a dark marble bathroom mirror, skincare advertisement, one mint green jar on the counter, soft window light, 85mm portrait, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L09b as tested; distinct seed from C2"
+      "prompt": "a luxury wristwatch whose dial is a swirling spiral galaxy, on black velvet, a single hard cobalt-blue rim light, macro product photography, crisp detail, centered, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the material-twist formula proven (LP1-LP3)"
+    },
+    {
+      "id": "E6",
+      "group": "E",
+      "name": "Slow flow",
+      "line": "animals",
+      "category": "social",
+      "surface": "feed, model rows",
+      "aspect": "1:1",
+      "width": 1024,
+      "height": 1024,
+      "mode": "fast",
+      "candidates": 4,
+      "treatment": "still",
+      "prompt": "a sloth yoga instructor holding a calm tree pose on a mint green mat in a dark wooden studio, soft window light, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the animals formula proven (LA1-LA3)"
+    },
+    {
+      "id": "E7",
+      "group": "E",
+      "name": "Ski village",
+      "line": "miniatures",
+      "category": "photoreal",
+      "surface": "feed, model rows",
+      "aspect": "1:1",
+      "width": 1024,
+      "height": 1024,
+      "mode": "fast",
+      "candidates": 4,
+      "treatment": "still",
+      "prompt": "a tilt-shift miniature ski village at night, tiny chalets with glowing windows, a little chairlift, snow-dusted pines, one mint green gondola, toy-like scale, centered, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; SDXL draws the village, not the croissant (LM1), so the village alone"
+    },
+    {
+      "id": "E8",
+      "group": "E",
+      "name": "The sommelier",
+      "line": "animals",
+      "category": "photoreal",
+      "surface": "feed, model rows",
+      "aspect": "1:1",
+      "width": 1024,
+      "height": 1024,
+      "mode": "fast",
+      "candidates": 4,
+      "treatment": "still",
+      "prompt": "a grey cat sommelier in a tiny black waistcoat sniffing a glass of red wine in a candlelit stone cellar, wine racks behind, warm light, centered, 85mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the animals formula proven (LA1-LA3)"
     },
     {
       "id": "E9",
       "group": "E",
-      "name": "Front row",
-      "icon": "the-scream",
+      "name": "Lobby",
+      "line": "animals",
       "category": "social",
       "surface": "feed, model rows",
       "aspect": "1:1",
@@ -424,9 +421,8 @@
       "mode": "max",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "the front car of a rollercoaster at the top of the drop at night, cobalt-blue track lights, where the screaming figure from Edvard Munch's The Scream sits strapped in, hands pressed to cheeks, mouth open, candid photograph, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; The Scream proven (L04)",
-      "revised": "the rollercoaster leads; round 1 redrew the painting with no ride (gate 2 prep)"
+      "prompt": "a penguin bellhop in a cobalt-blue uniform and pillbox hat pushing a brass luggage cart across a dark marble hotel lobby, warm chandelier light, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the animals formula proven (LA1-LA3)"
     },
     {
       "id": "E10",
@@ -442,13 +438,14 @@
       "candidates": 4,
       "treatment": "still",
       "prompt": "Rodin's bronze statue The Thinker, chin resting on his hand, seated on a gym bench between sets, dumbbells at his feet, dark gym, one mint green dumbbell rack, hard overhead light, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; The Thinker proven (L06)"
+      "lab": "new gag; The Thinker proven (L06)",
+      "line": "icons"
     },
     {
       "id": "E11",
       "group": "E",
-      "name": "Lookbook",
-      "icon": "napoleon",
+      "name": "Ice chess",
+      "line": "products",
       "category": "product",
       "surface": "feed, model rows",
       "aspect": "1:1",
@@ -457,16 +454,15 @@
       "mode": "max",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "streetwear lookbook photograph against a concrete wall: Napoleon Bonaparte in his black bicorne hat wearing a modern glossy cobalt-blue puffer jacket, hard side light, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Napoleon proven (L07)",
-      "revised": "the lookbook and the puffer jacket lead; round 1 drew period uniforms (gate 2 prep)"
+      "prompt": "a chess set carved from clear blue ice on a black board, pieces melting slightly, droplets on the squares, hard rim light, luxury product photography, centered, macro, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the ice material proven (LP1)"
     },
     {
       "id": "E12",
       "group": "E",
-      "name": "Unboxing",
-      "icon": "lincoln",
-      "category": "product",
+      "name": "Fox on the case",
+      "line": "animals",
+      "category": "photoreal",
       "surface": "feed, model rows",
       "aspect": "1:1",
       "width": 1024,
@@ -474,8 +470,8 @@
       "mode": "max",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Abraham Lincoln with his chin beard and black frock coat, unboxing a new smartphone at a dark kitchen table, lifting the lid of a white box, one cobalt-blue phone, warm pendant light, centered, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Lincoln proven (L08)"
+      "prompt": "a red fox detective in a trench coat and fedora under a streetlamp in a rain-soaked alley at night, cobalt-blue neon reflections, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the animals formula proven (LA1-LA3)"
     },
     {
       "id": "E13",
@@ -492,30 +488,14 @@
       "treatment": "still",
       "prompt": "candid photograph of a real woman dressed and posed exactly like the Mona Lisa, faint smile, dark veil over long dark hair, leaning out of a fast-food drive-thru window at night handing over a paper bag, cobalt-blue neon menu glow, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
       "lab": "L01b: Sharp lands it; SDXL draws the painting",
-      "revised": "7 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
+      "revised": "7 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)",
+      "line": "icons"
     },
     {
       "id": "E14",
       "group": "E",
-      "name": "Earbud",
-      "icon": "pearl-earring",
-      "category": "product",
-      "surface": "feed, model rows",
-      "aspect": "1:1",
-      "width": 1024,
-      "height": 1024,
-      "mode": "sharp",
-      "candidates": 8,
-      "treatment": "still",
-      "prompt": "Vermeer's Girl with a Pearl Earring come to life, glancing over her shoulder, blue and yellow turban, a glossy white wireless earbud in her ear where the pearl should be, tech product photograph, dark studio, soft window light from the left, 85mm portrait, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L02b: only Sharp swaps the pearl for the earbud",
-      "revised": "8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
-    },
-    {
-      "id": "E15",
-      "group": "E",
-      "name": "Headset",
-      "icon": "nefertiti",
+      "name": "Croissant slopes",
+      "line": "miniatures",
       "category": "product",
       "surface": "feed, model rows",
       "aspect": "1:1",
@@ -524,8 +504,24 @@
       "mode": "sharp",
       "candidates": 3,
       "treatment": "still",
-      "prompt": "photograph of a real woman as Queen Nefertiti, tall flat-topped blue crown with a gold band, natural skin, a sleek white VR headset over her eyes, tech product photograph, dark studio, hard rim light, 85mm portrait, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L10b: only Sharp adds the headset; reject crowns with a cross-like ornament"
+      "prompt": "a miniature ski resort on top of a flaky croissant, tiny chairlift and snow-dusted pine trees, powdered sugar snow, one mint green chairlift cabin, tilt-shift macro photography, soft window light, centered, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LM1: only Sharp keeps the croissant"
+    },
+    {
+      "id": "E15",
+      "group": "E",
+      "name": "Teacup harbour",
+      "line": "miniatures",
+      "category": "photoreal",
+      "surface": "feed, model rows",
+      "aspect": "1:1",
+      "width": 1024,
+      "height": 1024,
+      "mode": "sharp",
+      "candidates": 3,
+      "treatment": "still",
+      "prompt": "a tiny fishing harbour inside a white porcelain teacup at night, miniature boats with lit windows on dark tea, a lighthouse on the rim, cobalt-blue moonlight, tilt-shift macro photography, centered, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LM2: only Sharp puts the harbour in the tea"
     },
     {
       "id": "E16",
@@ -541,30 +537,14 @@
       "candidates": 3,
       "treatment": "still",
       "prompt": "a discount store aisle under fluorescent light, where Mansa Musa, the medieval king of Mali, in a gold crown and gold robes, compares two price tags with a coupon in hand, one mint green price tag, candid photograph, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L11b: only Sharp keeps him in the store"
+      "lab": "L11b: only Sharp keeps him in the store",
+      "line": "icons"
     },
     {
       "id": "E17",
       "group": "E",
-      "name": "Espresso wave",
-      "icon": "great-wave",
-      "category": "product",
-      "surface": "feed, model rows",
-      "aspect": "1:1",
-      "width": 1024,
-      "height": 1024,
-      "mode": "sharp",
-      "candidates": 7,
-      "treatment": "still",
-      "prompt": "a tiny Great Wave off Kanagawa with Hokusai's claw-like white foam rising and curling out of a white espresso cup, spray in the air, black marble cafe counter, morning window light, cobalt-blue water, macro product photography, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L05b: only Sharp raises the wave out of the cup",
-      "revised": "7 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
-    },
-    {
-      "id": "E18",
-      "group": "E",
-      "name": "Listing photo",
-      "icon": "american-gothic",
+      "name": "Sushi skyline",
+      "line": "food",
       "category": "product",
       "surface": "feed, model rows",
       "aspect": "1:1",
@@ -573,8 +553,24 @@
       "mode": "sharp",
       "candidates": 3,
       "treatment": "still",
-      "prompt": "the American Gothic farmer couple come to life, bald farmer in round glasses gripping a pitchfork, his wife with a centre-parted bun beside him, posing stiffly for a real estate listing photo outside a black glass modernist house at dusk, mint green front door, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L03b: Sharp carries the pitchfork and glasses"
+      "prompt": "a city skyline made of sushi rolls and nigiri towers at blue hour, a soy sauce river with a tiny bridge, cobalt-blue sky, cinematic food photography, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LF1: only Sharp builds the skyline"
+    },
+    {
+      "id": "E18",
+      "group": "E",
+      "name": "Pancake range",
+      "line": "food",
+      "category": "product",
+      "surface": "feed, model rows",
+      "aspect": "1:1",
+      "width": 1024,
+      "height": 1024,
+      "mode": "sharp",
+      "candidates": 3,
+      "treatment": "still",
+      "prompt": "a mountain range made of a tall stack of fluffy pancakes at sunrise, maple syrup waterfalls pouring down the cliffs, butter snowcaps, a tiny hot-air balloon drifting past, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; Sharp builds food landscapes (LF1)"
     },
     {
       "id": "E19",
@@ -590,14 +586,15 @@
       "candidates": 4,
       "treatment": "still",
       "prompt": "Ludwig van Beethoven with wild swept grey hair, stern frown, dark coat and white cravat, DJing in a nightclub booth, hands on the mixer, cobalt-blue stage light through haze, crowd silhouettes, vertical shot, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L12 as tested, vertical"
+      "lab": "L12 as tested, vertical",
+      "line": "icons"
     },
     {
       "id": "E20",
       "group": "E",
-      "name": "Morning run",
-      "icon": "lincoln",
-      "category": "product",
+      "name": "High rise",
+      "line": "animals",
+      "category": "social",
       "surface": "feed",
       "aspect": "9:16",
       "width": 768,
@@ -605,31 +602,14 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "running shoe advertisement: Abraham Lincoln with his chin beard, black frock coat and top hat, running mid-stride through a misty park at dawn in bright mint green running shoes, low sun behind him, vertical shot, 50mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Lincoln proven (L08)",
-      "revised": "the ad and the running lead; round 1 had him walking in plain shoes (gate 2 prep)"
+      "prompt": "a giraffe window cleaner on a hanging platform outside a glass skyscraper at dusk, squeegee in mouth, city lights far below, cobalt-blue glass, vertical shot, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the animals formula proven (LA1-LA3)"
     },
     {
       "id": "E21",
       "group": "E",
-      "name": "Monday call",
-      "icon": "the-scream",
-      "category": "social",
-      "surface": "feed",
-      "aspect": "16:9",
-      "width": 1344,
-      "height": 768,
-      "mode": "fast",
-      "candidates": 4,
-      "treatment": "still",
-      "prompt": "the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, on a laptop video call in a dark home office, grid of tiny faces on the screen, cobalt-blue screen glow, rain on the window, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; The Scream proven (L04)"
-    },
-    {
-      "id": "E22",
-      "group": "E",
-      "name": "Rush hour",
-      "icon": "the-thinker",
+      "name": "Dessert pass",
+      "line": "animals",
       "category": "photoreal",
       "surface": "feed",
       "aspect": "16:9",
@@ -638,8 +618,24 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Rodin's bronze statue The Thinker, chin resting on his hand, seated in a crowded commuter train at night between tired passengers looking at phones, cold fluorescent light, one cobalt-blue seat, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; The Thinker proven (L06)"
+      "prompt": "a hedgehog in a white toque plating tiny desserts with tweezers in a dark restaurant kitchen, warm rim light, a cobalt enamel plate, shallow depth of field, 50mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the animals formula proven (LA1-LA3)"
+    },
+    {
+      "id": "E22",
+      "group": "E",
+      "name": "Cloud sofa",
+      "line": "products",
+      "category": "product",
+      "surface": "feed",
+      "aspect": "16:9",
+      "width": 1344,
+      "height": 768,
+      "mode": "fast",
+      "candidates": 4,
+      "treatment": "still",
+      "prompt": "a sofa made of soft white cumulus cloud floating a foot above the floor of a dark minimal living room, one mint green cushion, a warm floor lamp, interior product photography, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new; the cloud material proven (LP2)"
     },
     {
       "id": "F1",
@@ -655,29 +651,30 @@
       "candidates": 2,
       "treatment": "seed loop, radius 0.35",
       "prompt": "a tiny Great Wave off Kanagawa with Hokusai's claw-like white foam rising and curling out of a white espresso cup, spray in the air, black marble cafe counter, morning window light, cobalt-blue water, macro product photography, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
-      "lab": "E17's prompt; water and spray loop well"
+      "lab": "E17's prompt; water and spray loop well",
+      "line": "icons"
     },
     {
       "id": "F2",
       "group": "F",
-      "name": "Great Wave at dusk",
-      "icon": "great-wave",
+      "name": "Glacier perfume, melting",
+      "line": "products",
       "category": null,
       "surface": "motion",
-      "aspect": "16:9",
-      "width": 1344,
-      "height": 768,
+      "aspect": "1:1",
+      "width": 1024,
+      "height": 1024,
       "mode": "fast",
       "candidates": 2,
       "treatment": "seed loop, radius 0.12",
-      "prompt": "Hokusai's Great Wave off Kanagawa as a real ocean wave at dusk, towering cobalt-blue water, claw-like white foam, tiny snow-capped Mount Fuji in the distance, cinematic wide shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "untested: render 2 candidates first"
+      "prompt": "a perfume bottle carved from clear glacier ice on wet black slate, meltwater beading down its sides, thin cobalt-blue rim light, luxury product photography, centered, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LP1; water breathes well in a seed loop"
     },
     {
       "id": "F3",
       "group": "F",
-      "name": "The Thinker's materials",
-      "icon": "the-thinker",
+      "name": "Cake flavours",
+      "line": "food",
       "category": null,
       "surface": "motion",
       "aspect": "1:1",
@@ -686,20 +683,20 @@
       "mode": "fast",
       "candidates": 2,
       "treatment": "concept morph",
-      "prompt": "Rodin's statue The Thinker cast in dark bronze, chin resting on his hand, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain",
-      "lab": "The Thinker proven (L06); morph untested",
+      "prompt": "a tall layered strawberry cake floating among whipped cream clouds, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LF2: SDXL draws the floating layer cake among cream clouds; morph untested",
       "keys": [
-        "Rodin's statue The Thinker cast in dark bronze, chin resting on his hand, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain",
-        "Rodin's statue The Thinker cast in white marble, chin resting on his hand, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain",
-        "Rodin's statue The Thinker cast in clear glass, chin resting on his hand, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain",
-        "Rodin's statue The Thinker cast in matte cobalt ceramic, chin resting on his hand, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain"
+        "a tall layered strawberry cake floating among whipped cream clouds, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain",
+        "a tall layered matcha cake floating among whipped cream clouds, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain",
+        "a tall layered dark chocolate cake floating among whipped cream clouds, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain",
+        "a tall layered blueberry cake floating among whipped cream clouds, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain"
       ]
     },
     {
       "id": "F4",
       "group": "F",
-      "name": "Nefertiti's materials",
-      "icon": "nefertiti",
+      "name": "Jelly colourways",
+      "line": "products",
       "category": null,
       "surface": "motion",
       "aspect": "1:1",
@@ -708,20 +705,20 @@
       "mode": "fast",
       "candidates": 2,
       "treatment": "concept morph",
-      "prompt": "the bust of Queen Nefertiti in painted limestone, tall flat-topped crown, long elegant neck, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain",
-      "lab": "SDXL draws the bust well (L10); morph untested",
+      "prompt": "a mid-century lounge chair made of wobbling translucent cobalt-blue jelly in an empty dark gallery, a single spotlight, furniture product photography, centered, deep black shadows, muted palette, 35mm film grain",
+      "lab": "LP3: SDXL draws the jelly chair; morph untested",
       "keys": [
-        "the bust of Queen Nefertiti in painted limestone, tall flat-topped crown, long elegant neck, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain",
-        "the bust of Queen Nefertiti in polished gold, tall flat-topped crown, long elegant neck, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain",
-        "the bust of Queen Nefertiti in white marble, tall flat-topped crown, long elegant neck, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain",
-        "the bust of Queen Nefertiti in cobalt glass, tall flat-topped crown, long elegant neck, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain"
+        "a mid-century lounge chair made of wobbling translucent cobalt-blue jelly in an empty dark gallery, a single spotlight, furniture product photography, centered, deep black shadows, muted palette, 35mm film grain",
+        "a mid-century lounge chair made of wobbling translucent mint green jelly in an empty dark gallery, a single spotlight, furniture product photography, centered, deep black shadows, muted palette, 35mm film grain",
+        "a mid-century lounge chair made of wobbling translucent amber jelly in an empty dark gallery, a single spotlight, furniture product photography, centered, deep black shadows, muted palette, 35mm film grain",
+        "a mid-century lounge chair made of wobbling translucent clear jelly in an empty dark gallery, a single spotlight, furniture product photography, centered, deep black shadows, muted palette, 35mm film grain"
       ]
     },
     {
       "id": "F5",
       "group": "F",
-      "name": "Napoleon's day",
-      "icon": "napoleon",
+      "name": "Village seasons",
+      "line": "miniatures",
       "category": null,
       "surface": "motion",
       "aspect": "16:9",
@@ -730,12 +727,13 @@
       "mode": "fast",
       "candidates": 2,
       "treatment": "concept morph",
-      "prompt": "Napoleon Bonaparte in his black bicorne hat riding an electric kick scooter across a Paris bridge at noon under a clear sky, cinematic wide shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "Napoleon proven (L07); morph untested",
+      "prompt": "a tilt-shift miniature mountain village, tiny chalets and pines, in spring blossom, toy-like scale, cinematic wide shot, deep black shadows, muted palette, 35mm film grain",
+      "lab": "SDXL draws tilt-shift villages (E3, E7 formula); morph untested",
       "keys": [
-        "Napoleon Bonaparte in his black bicorne hat riding an electric kick scooter across a Paris bridge at noon under a clear sky, cinematic wide shot, deep black shadows, muted palette, 35mm film grain",
-        "Napoleon Bonaparte in his black bicorne hat riding an electric kick scooter across a Paris bridge at golden dusk, cinematic wide shot, deep black shadows, muted palette, 35mm film grain",
-        "Napoleon Bonaparte in his black bicorne hat riding an electric kick scooter across a Paris bridge at night with cobalt-blue street lamps, cinematic wide shot, deep black shadows, muted palette, 35mm film grain"
+        "a tilt-shift miniature mountain village, tiny chalets and pines, in spring blossom, toy-like scale, cinematic wide shot, deep black shadows, muted palette, 35mm film grain",
+        "a tilt-shift miniature mountain village, tiny chalets and pines, in summer green, toy-like scale, cinematic wide shot, deep black shadows, muted palette, 35mm film grain",
+        "a tilt-shift miniature mountain village, tiny chalets and pines, in golden autumn, toy-like scale, cinematic wide shot, deep black shadows, muted palette, 35mm film grain",
+        "a tilt-shift miniature mountain village, tiny chalets and pines, under fresh snow at night with glowing windows, toy-like scale, cinematic wide shot, deep black shadows, muted palette, 35mm film grain"
       ]
     }
   ]

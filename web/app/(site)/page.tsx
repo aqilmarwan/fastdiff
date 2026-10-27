@@ -33,14 +33,14 @@ export const metadata: Metadata = videoMarketed()
 export const revalidate = 3600;
 
 /**
- * Reimagined gags (docs/frontend-rebuild-prompt.md, 18.14), each one SDXL
- * draws in the default mode (docs/media/reimagined/lab.md), so a starter
- * lands as its tile does.
+ * One starter from each of three creative lines (docs/frontend-rebuild-prompt.md,
+ * 18.1 and 18.15), each one SDXL draws in the default mode
+ * (docs/media/reimagined/lab.md), so a starter lands as its tile does.
  */
 const STARTERS = [
+  { label: "a corgi airline pilot", prompt: "a corgi airline pilot in a captain's hat and white shirt with epaulettes, at the controls in a dark cockpit at dusk, cobalt-blue instrument glow, 35mm, deep black shadows, muted palette, 35mm film grain" },
+  { label: "a sneaker made of cloud", prompt: "a white running sneaker made of soft cumulus cloud, wisps drifting off its laces, floating above a black studio floor, one mint green sole, hard rim light, sneaker advertisement, centered, 50mm, deep black shadows, muted palette, 35mm film grain" },
   { label: "Napoleon on an e-scooter", prompt: "Napoleon Bonaparte in his black bicorne hat and dark military coat, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, 35mm, deep black shadows, muted palette, 35mm film grain" },
-  { label: "The Thinker doing laundry", prompt: "Rodin's bronze statue The Thinker, chin resting on his hand, seated on a bench in an empty laundromat at night, watching one washing machine spin, cold fluorescent light, one mint green machine door, centered, 35mm, deep black shadows, muted palette, 35mm film grain" },
-  { label: "Beethoven on the decks", prompt: "Ludwig van Beethoven with wild swept grey hair, stern frown, dark coat and white cravat, DJing in a nightclub booth, hands on the mixer, cobalt-blue stage light through haze, crowd silhouettes, 35mm, deep black shadows, muted palette, 35mm film grain" },
 ];
 
 const studioLink = (prompt: string) => `/studio?${new URLSearchParams({ prompt, go: "1" })}`;

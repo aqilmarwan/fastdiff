@@ -72,7 +72,8 @@ the hour is billed.
 | 2026-10-27 | icon lab, round 2: 7 rewritten prompts, Fast and Sharp x 3 seeds | 42 images, 1.3 warm GPU-min | $0.12 | $0.44 |
 | 2026-10-27 | gate 1 approved. Round 1: stills A-E (183 candidates, three engines in parallel) and loops F1-F5 (10 candidates, one container each) | 8.0 + 44.6 warm GPU-min, 17 containers | $3.56, with the row below (04:00 UTC hour) | $4.00 |
 | 2026-10-27 | round 2: six prompts revised and nine shots given more seeds after review, then E5 rewritten | 68 + 4 images, in the 8.0 above | (in the row above) | $4.00 |
-| 2026-10-27 | gate 2 approved. Resolve captures: 7 stage picks, 3 studio empty states and D1 for the typography cut (11 containers in parallel); Upscale 2x on the three wide stage picks | 12 one-shot containers | about $0.60 (est.) | about $4.60 |
+| 2026-10-27 | gate 2 approved. Resolve captures: 7 stage picks, 3 studio empty states and D1 for the typography cut (11 containers in parallel); Upscale 2x on the three wide stage picks | 12 one-shot containers | $0.13 (05:00 UTC hour) | $4.13 |
+| 2026-10-27 | lab, round 3: the four other lines (products, animals, miniatures, food), 3 prompts each x 4 modes x 2 seeds | 96 images, 3.0 warm GPU-min | about $0.30 (est.) | about $4.43 |
 
 ## Tools and licences (18.7)
 

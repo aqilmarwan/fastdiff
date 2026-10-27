@@ -1,36 +1,27 @@
 # Shot list
 
 Generated from `web/scripts/media/shots.json` by `pnpm media:shot-list`; do not edit by hand.
-The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18 (Reimagined). Approved
-at gate 1 (2026-10-27); the renders come back as contact sheets for the second gate. The icon
-lab behind it is docs/media/reimagined/lab.md.
+The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18: five creative lines,
+the icons one of them. For approval at gate 1; nothing new is rendered until it is approved. The
+lab behind it is docs/media/reimagined/lab.md. Shots marked "approved pick" keep a select that
+gate 2 already approved and are not rendered again.
 
 Every SDXL shot uses the negative prompt: "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated". FLUX (Sharp) takes none.
 
 | Group | Shots | Generations to render | At customer prices |
 |---|---|---|---|
-| A. Stage: hero Resolve shots | 8 | 40 | $0.06 |
-| B. Same-quality pairs (Fast against Max, same seed) | 3 | 24 | $0.04 |
-| C. Modes: one prompt, every mode | 2 | 18 | $0.03 |
-| D. Typography (Sharp, FLUX) | 4 | 36 | $0.07 |
-| E. Feed and model rows | 22 | 95 | $0.15 |
-| F. Motion loops | 5 | 1,176 | $1.74 |
-| **Total** | **44** | **1,389** | **$2.08** |
+| A. Stage: hero Resolve shots | 8 | 24 | $0.03 |
+| B. Same-quality pairs (Fast against Max, same seed) | 3 | 16 | $0.03 |
+| C. Modes: one prompt, every mode | 2 | 9 | $0.01 |
+| D. Typography (Sharp, FLUX) | 4 | 27 | $0.05 |
+| E. Feed and model rows | 22 | 68 | $0.10 |
+| F. Motion loops | 5 | 1,056 | $1.48 |
+| **Total** | **44** | **1,200** | **$1.70** |
 
 Customer prices are what the renders would cost a customer; the GPU cost is the container
 time in docs/media/production-log.md, against the pass's $50 cap.
 
 ## A. Stage: hero Resolve shots
-
-### A1-wide Napoleon's commute
-
-21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
-
-> Napoleon Bonaparte in his black bicorne hat and dark military coat, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, Napoleon on the right third, dark empty street on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
-
-Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain).
-
-Lab: L07: recognisable in every mode; new framing.
 
 ### A1-vert Napoleon's commute
 
@@ -38,75 +29,83 @@ Lab: L07: recognisable in every mode; new framing.
 
 > Napoleon Bonaparte in his black bicorne hat and dark military coat, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, Napoleon in the lower third, dark sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain).
+Line: icons.
+
+Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
 Lab: L07: recognisable in every mode; new framing.
 
-### A2-wide Lincoln's night bus
-
-21:9 at 1536x640 · fast · 8 candidates · resolve + upscale 2x + depth · for: home stage
-
-> Abraham Lincoln with his chin beard, black top hat and frock coat, waiting alone at a rain-soaked bus stop at night, holding a takeaway coffee, the shelter's cobalt-blue light, Lincoln on the right third, dark empty road on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
-
-Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain).
-
-Lab: L08: recognisable in every SDXL mode; new scene.
-
-Revised: 8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
-
-### A2-vert Lincoln's night bus
-
-9:16 at 768x1344 · fast · 8 candidates · resolve + depth · for: home stage (phones)
-
-> Abraham Lincoln with his chin beard, black top hat and frock coat, waiting alone at a rain-soaked bus stop at night, holding a takeaway coffee, the shelter's cobalt-blue light, Lincoln in the lower third, dark rain above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
-
-Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain).
-
-Lab: L08: recognisable in every SDXL mode; new scene.
-
-Revised: 8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
-
-### A3-wide Beethoven's set
+### A1-wide Napoleon's commute
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> Ludwig van Beethoven with wild swept grey hair, stern frown, dark coat and white cravat, DJing in a nightclub booth, hands on the mixer, cobalt-blue stage light through haze, Beethoven on the right third, dark hazy club on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
+> Napoleon Bonaparte in his black bicorne hat and dark military coat, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, Napoleon on the right third, dark empty street on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source](https://commons.wikimedia.org/wiki/File:Beethoven.jpg), Public domain).
+Line: icons.
 
-Lab: L12: recognisable in every mode; new framing.
+Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
-### A3-vert Beethoven's set
+Lab: L07: recognisable in every mode; new framing.
+
+### A2-vert Glacier perfume
 
 9:16 at 768x1344 · fast · 4 candidates · resolve + depth · for: home stage (phones)
 
-> Ludwig van Beethoven with wild swept grey hair, stern frown, dark coat and white cravat, DJing in a nightclub booth, hands on the mixer, cobalt-blue stage light through haze, Beethoven in the lower third, haze and darkness above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
+> a perfume bottle carved from clear glacier ice on wet black slate, meltwater beading down its sides, thin cobalt-blue rim light, luxury product photography, bottle in the lower third, empty black space above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source](https://commons.wikimedia.org/wiki/File:Beethoven.jpg), Public domain).
+Line: products.
 
-Lab: L12: recognisable in every mode; new framing.
+Lab: LP1: SDXL draws the ice-filled bottle in every mode.
 
-### A4-wide Cleopatra's road trip
+### A2-wide Glacier perfume
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> Cleopatra, queen of ancient Egypt, gold headdress, at the wheel of a mint green vintage convertible, close side view, parked on a white salt flat at deep dusk under a dark indigo sky, car on the right third, empty dark horizon on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
+> a perfume bottle carved from clear glacier ice on wet black slate, meltwater beading down its sides, thin cobalt-blue rim light, luxury product photography, bottle on the right third, empty black space on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Portrait head of Cleopatra VII, Altes Museum Berlin, 40-30 BC ([source](https://commons.wikimedia.org/wiki/File:Kleopatra-VII.-Altes-Museum-Berlin1.jpg), Public domain).
+Line: products.
 
-Lab: L09: recognisable by costume in every mode; new scene.
+Lab: LP1: SDXL draws the ice-filled bottle in every mode.
 
-Revised: Cleopatra at the wheel and seen close, dusk named plainly; round 1 drew the car alone in daylight (gate 2 prep).
-
-### A4-vert Cleopatra's road trip
+### A3-vert Captain Corgi
 
 9:16 at 768x1344 · fast · 4 candidates · resolve + depth · for: home stage (phones)
 
-> Cleopatra, queen of ancient Egypt, gold headdress, black kohl eyeliner, driving a mint green vintage convertible across a white salt flat at deep dusk, water mirroring a dark indigo sky, car in the lower third, dark indigo sky above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
+> a corgi airline pilot in a captain's hat and white shirt with epaulettes, at the controls in a dark cockpit at dusk, cobalt-blue instrument glow, corgi in the lower third, dusk sky through the windscreen above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Portrait head of Cleopatra VII, Altes Museum Berlin, 40-30 BC ([source](https://commons.wikimedia.org/wiki/File:Kleopatra-VII.-Altes-Museum-Berlin1.jpg), Public domain).
+Line: animals.
 
-Lab: L09: recognisable by costume in every mode; new scene.
+Lab: LA3: recognisable and funny in every mode.
+
+### A3-wide Captain Corgi
+
+21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
+
+> a corgi airline pilot in a captain's hat and white shirt with epaulettes, at the controls in a dark cockpit at dusk, cobalt-blue instrument glow, corgi on the right third, dark cockpit on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
+
+Line: animals.
+
+Lab: LA3: recognisable and funny in every mode.
+
+### A4-vert Pocket city
+
+9:16 at 768x1344 · fast · 4 candidates · resolve + depth · for: home stage (phones)
+
+> a tilt-shift miniature city at night, tiny glowing towers and streets, cobalt-blue street lights, toy-like scale, shallow depth of field, the city in the lower third, dark haze above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
+
+Line: miniatures.
+
+Lab: LM3: SDXL draws the tilt-shift city well and drops the keyboard, so the stage uses the city alone.
+
+### A4-wide Pocket city
+
+21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
+
+> a tilt-shift miniature city at night, tiny glowing towers and streets, cobalt-blue street lights, toy-like scale, shallow depth of field, the city on the right third, dark haze on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
+
+Line: miniatures.
+
+Lab: LM3: SDXL draws the tilt-shift city well and drops the keyboard, so the stage uses the city alone.
 
 ## B. Same-quality pairs (Fast against Max, same seed)
 
@@ -116,29 +115,31 @@ Lab: L09: recognisable by costume in every mode; new scene.
 
 > Abraham Lincoln with his chin beard, black frock coat and bow tie, smiling for a corporate headshot in a glass-walled startup office, soft window key light, cobalt-blue lanyard, 85mm portrait, shallow depth of field, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain).
+Line: icons.
+
+Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
 Lab: L08 at 1:1: recognisable in every SDXL mode.
 
-### B2 Beethoven's crate dig
+### B2 The night audit
 
 16:9 at 1344x768 · fast+max · 4 candidates · pair · for: compare slider
 
-> Ludwig van Beethoven with wild swept grey hair and white cravat, flipping through vinyl records in a dim record shop, one cobalt-blue record sleeve in his hands, warm practical light, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain
+> a serious barn owl accountant at a cluttered wooden desk at night, calculator, ledgers and paper receipts, one mint green desk lamp, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source](https://commons.wikimedia.org/wiki/File:Beethoven.jpg), Public domain).
+Line: animals.
 
-Lab: new gag; Beethoven proven (L12).
+Lab: LA2: SDXL draws the owl at his desk in every mode (the glasses dropped, so not asked for).
 
-### B3 The Scream at the till
+### B3 Jelly chair
 
 16:9 at 1344x768 · fast+max · 4 candidates · pair · for: compare slider
 
-> the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, staring at a very long paper receipt at a supermarket self-checkout, harsh fluorescent light, one cobalt-blue checkout screen, 35mm, deep black shadows, muted palette, 35mm film grain
+> a mid-century lounge chair made of wobbling translucent cobalt-blue jelly in an empty dark gallery, a single spotlight, furniture product photography, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Edvard Munch, The Scream, 1893 ([source](https://commons.wikimedia.org/wiki/File:Edvard_Munch,_1893,_The_Scream,_oil,_tempera_and_pastel_on_cardboard,_91_x_73_cm,_National_Gallery_of_Norway.jpg), Public domain).
+Line: products.
 
-Lab: L04: SDXL draws a painted figure, recognisable in every mode.
+Lab: LP3: SDXL draws the jelly chair in every mode.
 
 ## C. Modes: one prompt, every mode
 
@@ -148,19 +149,21 @@ Lab: L04: SDXL draws a painted figure, recognisable in every mode.
 
 > Rodin's bronze statue The Thinker, chin resting on his hand, seated on a bench in an empty laundromat at night, watching one washing machine spin, cold fluorescent light, one mint green machine door, centered, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Auguste Rodin, The Thinker, 1904 cast ([source](https://commons.wikimedia.org/wiki/File:The_Thinker,_Rodin.jpg), Public domain).
+Line: icons.
+
+Reimagines: Auguste Rodin, The Thinker, 1904 cast ([source](https://commons.wikimedia.org/wiki/File:The_Thinker,_Rodin.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
 Lab: L06: recognisable in all four modes.
 
-### C2 Cleopatra's routine
+### C2 Cloud sneaker
 
 1:1 at 1024x1024 · draft+fast+max+sharp · 4 candidates · every mode · for: modes
 
-> Cleopatra, queen of ancient Egypt, gold headdress, heavy black kohl eyeliner, braided black hair, in a white linen robe applying face cream at a dark marble bathroom mirror, skincare advertisement, one mint green jar on the counter, soft window light, 85mm portrait, deep black shadows, muted palette, 35mm film grain
+> a white running sneaker made of soft cumulus cloud, wisps drifting off its laces, floating above a black studio floor, one mint green sole, hard rim light, sneaker advertisement, centered, 50mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Portrait head of Cleopatra VII, Altes Museum Berlin, 40-30 BC ([source](https://commons.wikimedia.org/wiki/File:Kleopatra-VII.-Altes-Museum-Berlin1.jpg), Public domain).
+Line: products.
 
-Lab: L09b: recognisable in Fast and Sharp; reject any candidate with the robe off the shoulder.
+Lab: LP2: lands in all four modes.
 
 ## D. Typography (Sharp, FLUX)
 
@@ -170,145 +173,135 @@ Lab: L09b: recognisable in Fast and Sharp; reject any candidate with the robe of
 
 > A concert poster on a matte black background. Ludwig van Beethoven, wild swept grey hair, stern frown, dark coat and white cravat, stands behind DJ decks under a single cobalt blue spotlight. Large bold condensed sans-serif capitals across the top read "LUDWIG LIVE". Small white capitals at the bottom read "ONE NIGHT ONLY". Clean grid layout, generous margins, high contrast, subtle print texture, professional graphic design.
 
-Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source](https://commons.wikimedia.org/wiki/File:Beethoven.jpg), Public domain). Category: social.
+Line: icons. Category: social.
+
+Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source](https://commons.wikimedia.org/wiki/File:Beethoven.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
 Lab: new; Beethoven proven in Sharp (L12).
 
 Revised: 9 candidates: round 1's letters were misspelled in every one (gate 2 prep).
 
-### D2 Mona's
+### D2 Cloud Soda
 
 1:1 at 1024x1024 · sharp · 9 candidates · typography · for: feed
 
-> A small fast-food drive-thru at night, photographed straight on with a 35mm lens. A real woman dressed and posed exactly like the Mona Lisa, faint smile, dark veil over long dark hair, leans out of the window holding a paper bag. A glowing sign above her reads "MONA'S" in cobalt blue neon script. Wet asphalt reflects the light. Cinematic grade with deep, true blacks and a single cobalt accent; fine 35mm film grain.
+> Studio product photograph of a matte white aluminium can standing on wet black stone, soft white clouds spilling out of its open top and drifting upward. The label reads "CLOUD SODA" in bold black sans-serif capitals. A sharp cobalt rim light outlines the can against a pure black background. Advertising photography, crisp, shallow depth of field.
 
-Reimagines: Leonardo da Vinci, Mona Lisa, 1503-1506 ([source](https://commons.wikimedia.org/wiki/File:Mona_Lisa,_by_Leonardo_da_Vinci,_from_C2RMF_retouched.jpg), Public domain). Category: product.
+Line: products. Category: product.
 
-Lab: new; Mona Lisa proven in Sharp (L01, L01b).
+Lab: new; the can and its lettering proven on Sharp (D3, round 1); 9 candidates, as letters need them.
 
-Revised: 9 candidates: round 1's letters were misspelled in every one (gate 2 prep).
-
-### D3 Big Wave
+### D3 Sushi City
 
 1:1 at 1024x1024 · sharp · 9 candidates · typography · for: feed
 
-> Studio product photograph of a matte white aluminium can standing on wet black stone, wrapped in a print of Hokusai's Great Wave off Kanagawa, claw-like white foam on deep blue water. The label reads "BIG WAVE" in bold black sans-serif capitals. Cold droplets bead on the metal and a sharp cobalt rim light outlines the can against a pure black background. Advertising photography, crisp, shallow depth of field.
+> A restaurant poster on a matte black background. A city skyline built from sushi rolls and nigiri towers glows at blue hour above a soy sauce river with a tiny bridge. Large bold condensed sans-serif capitals across the top read "SUSHI CITY". Clean grid layout, generous margins, high contrast, subtle print texture. Cinematic grade with deep, true blacks and a single cobalt accent; fine 35mm film grain.
 
-Reimagines: Katsushika Hokusai, The Great Wave off Kanagawa, c. 1830-1832 ([source](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg), Public domain). Category: product.
+Line: food. Category: product.
 
-Lab: new; the Great Wave prints faithfully in every mode (L05).
+Lab: LF1: Sharp builds the sushi skyline; 9 candidates for the lettering.
 
-Revised: 9 candidates: round 1's letters were misspelled in every one (gate 2 prep).
+### D4 Now Boarding
 
-### D4 Thumbnail
+1:1 at 1024x1024 · sharp · 9 candidates · typography · for: feed
 
-1:1 at 1024x1024 · sharp · 9 candidates · typography · for: feed, social
+> A travel poster on a matte black background. A corgi airline pilot in a captain's hat and white shirt with epaulettes smiles from a cockpit window at dusk. Large bold condensed sans-serif capitals across the top read "NOW BOARDING". Small white capitals at the bottom read "WOOF AIR". Clean grid layout, high contrast, subtle print texture, cobalt and white only.
 
-> A video thumbnail composition. On the right, the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, holds up a very long paper receipt. On the left, huge bold white sans-serif capitals read "MY BILL??". Dark charcoal background with a soft cobalt glow, strong rim light on the figure, high contrast, crisp, colours limited to blue, white and black.
+Line: animals. Category: social.
 
-Reimagines: Edvard Munch, The Scream, 1893 ([source](https://commons.wikimedia.org/wiki/File:Edvard_Munch,_1893,_The_Scream,_oil,_tempera_and_pastel_on_cardboard,_91_x_73_cm,_National_Gallery_of_Norway.jpg), Public domain). Category: social.
-
-Lab: new; The Scream proven in Sharp (L04).
-
-Revised: 9 candidates: round 1's letters were misspelled in every one (gate 2 prep).
+Lab: LA3 on Sharp; 9 candidates for the lettering.
 
 ## E. Feed and model rows
 
-### E1 Flat-pack
+### E1 Morning shift
 
 1:1 at 1024x1024 · draft · 4 candidates · still · for: feed, model rows
 
-> candid photograph of a modern living room floor covered in flat-pack furniture boards and screws, where Napoleon Bonaparte in his black bicorne hat and military coat sits puzzling over the instruction manual, one cobalt-blue allen key, warm lamp light, centered, 35mm, deep black shadows, muted palette, 35mm film grain
+> a capybara in a tiny cobalt-blue apron pulling an espresso shot at a dark marble cafe bar, steam rising, warm practical light, centered, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain). Category: photoreal.
+Line: animals. Category: social.
 
-Lab: new gag; Napoleon proven (L07).
+Lab: LA1: every mode.
 
-Revised: the scene and the manual lead, as a photograph; round 1 drew period oil paintings with no flat-pack (gate 2 prep).
-
-### E2 House blend
+### E2 Moss bag
 
 1:1 at 1024x1024 · draft · 4 candidates · still · for: feed, model rows
 
-> Ludwig van Beethoven with wild swept grey hair and white cravat, holding up a matte cobalt-blue bag of coffee beans in a dark coffee roastery, coffee brand advertisement, warm window light, centered, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain
+> a structured handbag made of soft living green moss with a polished brass clasp, on a black marble plinth, hard side light, luxury product photography, centered, 85mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source](https://commons.wikimedia.org/wiki/File:Beethoven.jpg), Public domain). Category: product.
+Line: products. Category: product.
 
-Lab: new gag; Beethoven proven (L12).
+Lab: new; the material-twist formula proven (LP1-LP3).
 
-### E3 Snack break
-
-1:1 at 1024x1024 · draft · 4 candidates · still · for: feed, model rows
-
-> Rodin's bronze statue The Thinker, chin resting on his hand, seated in front of a glowing vending machine in a dark office corridor, deciding on a snack, cold cobalt-blue machine light, centered, 35mm, deep black shadows, muted palette, 35mm film grain
-
-Reimagines: Auguste Rodin, The Thinker, 1904 cast ([source](https://commons.wikimedia.org/wiki/File:The_Thinker,_Rodin.jpg), Public domain). Category: product.
-
-Lab: new gag; The Thinker proven (L06).
-
-### E4 Beard trim
+### E3 Harbour town
 
 1:1 at 1024x1024 · draft · 4 candidates · still · for: feed, model rows
 
-> Abraham Lincoln with his chin beard and black frock coat, in a modern barber's chair getting his beard trimmed, barber's hands with clippers, one mint green barber cape, warm practical light, centered, 50mm, deep black shadows, muted palette, 35mm film grain
+> a tilt-shift miniature harbour town at dusk, tiny fishing boats, glowing windows, toy-like scale, one mint green lighthouse, shallow depth of field, centered, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain). Category: social.
+Line: miniatures. Category: photoreal.
 
-Lab: new gag; Lincoln proven (L08).
+Lab: new; SDXL draws tilt-shift scenes (LM3).
 
-### E5 Escalator
+### E4 Night swim
 
-1:1 at 1024x1024 · fast · 4 candidates · still · for: feed, model rows
+1:1 at 1024x1024 · draft · 4 candidates · still · for: feed, model rows
 
-> candid photograph of a modern shopping mall at night, Napoleon Bonaparte in his black bicorne hat and dark military coat riding an escalator, one hand tucked into his coat, shoppers around him, cobalt-blue store lights, centered, 35mm, deep black shadows, muted palette, 35mm film grain
+> a golden retriever lifeguard in a red cap sitting high in a lifeguard chair beside an empty floodlit pool at night, whistle around his neck, cobalt-blue water, centered, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain). Category: photoreal.
+Line: animals. Category: social.
 
-Lab: new gag; Napoleon proven (L07).
+Lab: new; the animals formula proven (LA1-LA3).
 
-Revised: a new gag, the photo booth dropped: twice SDXL drew formal portraits with no booth, and Napoleon reads as himself only as a full figure in a place (gate 2 prep).
-
-### E6 Headshot
+### E5 Galaxy watch
 
 1:1 at 1024x1024 · fast · 4 candidates · still · for: feed, model rows
 
-> Abraham Lincoln with his chin beard, black frock coat and bow tie, smiling for a corporate headshot in a glass-walled startup office, soft window key light, cobalt-blue lanyard, centered, 85mm portrait, shallow depth of field, deep black shadows, muted palette, 35mm film grain
+> a luxury wristwatch whose dial is a swirling spiral galaxy, on black velvet, a single hard cobalt-blue rim light, macro product photography, crisp detail, centered, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain). Category: photoreal.
+Line: products. Category: product.
 
-Lab: L08 as tested.
+Lab: new; the material-twist formula proven (LP1-LP3).
 
-### E7 Espresso orchestra
-
-1:1 at 1024x1024 · fast · 4 candidates · still · for: feed, model rows
-
-> Ludwig van Beethoven with wild swept grey hair and white cravat, conducting a row of steaming espresso machines with a baton in a dark cafe, baristas watching, cobalt-blue espresso cups, warm tungsten light, centered, 35mm, deep black shadows, muted palette, 35mm film grain
-
-Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source](https://commons.wikimedia.org/wiki/File:Beethoven.jpg), Public domain). Category: social.
-
-Lab: new gag; Beethoven proven (L12).
-
-### E8 Skincare
+### E6 Slow flow
 
 1:1 at 1024x1024 · fast · 4 candidates · still · for: feed, model rows
 
-> Cleopatra, queen of ancient Egypt, gold headdress, heavy black kohl eyeliner, braided black hair, in a white linen robe applying face cream at a dark marble bathroom mirror, skincare advertisement, one mint green jar on the counter, soft window light, 85mm portrait, deep black shadows, muted palette, 35mm film grain
+> a sloth yoga instructor holding a calm tree pose on a mint green mat in a dark wooden studio, soft window light, centered, 50mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Portrait head of Cleopatra VII, Altes Museum Berlin, 40-30 BC ([source](https://commons.wikimedia.org/wiki/File:Kleopatra-VII.-Altes-Museum-Berlin1.jpg), Public domain). Category: product.
+Line: animals. Category: social.
 
-Lab: L09b as tested; distinct seed from C2.
+Lab: new; the animals formula proven (LA1-LA3).
 
-### E9 Front row
+### E7 Ski village
+
+1:1 at 1024x1024 · fast · 4 candidates · still · for: feed, model rows
+
+> a tilt-shift miniature ski village at night, tiny chalets with glowing windows, a little chairlift, snow-dusted pines, one mint green gondola, toy-like scale, centered, deep black shadows, muted palette, 35mm film grain
+
+Line: miniatures. Category: photoreal.
+
+Lab: new; SDXL draws the village, not the croissant (LM1), so the village alone.
+
+### E8 The sommelier
+
+1:1 at 1024x1024 · fast · 4 candidates · still · for: feed, model rows
+
+> a grey cat sommelier in a tiny black waistcoat sniffing a glass of red wine in a candlelit stone cellar, wine racks behind, warm light, centered, 85mm, deep black shadows, muted palette, 35mm film grain
+
+Line: animals. Category: photoreal.
+
+Lab: new; the animals formula proven (LA1-LA3).
+
+### E9 Lobby
 
 1:1 at 1024x1024 · max · 4 candidates · still · for: feed, model rows
 
-> the front car of a rollercoaster at the top of the drop at night, cobalt-blue track lights, where the screaming figure from Edvard Munch's The Scream sits strapped in, hands pressed to cheeks, mouth open, candid photograph, centered, 35mm, deep black shadows, muted palette, 35mm film grain
+> a penguin bellhop in a cobalt-blue uniform and pillbox hat pushing a brass luggage cart across a dark marble hotel lobby, warm chandelier light, centered, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Edvard Munch, The Scream, 1893 ([source](https://commons.wikimedia.org/wiki/File:Edvard_Munch,_1893,_The_Scream,_oil,_tempera_and_pastel_on_cardboard,_91_x_73_cm,_National_Gallery_of_Norway.jpg), Public domain). Category: social.
+Line: animals. Category: social.
 
-Lab: new gag; The Scream proven (L04).
-
-Revised: the rollercoaster leads; round 1 redrew the painting with no ride (gate 2 prep).
+Lab: new; the animals formula proven (LA1-LA3).
 
 ### E10 Leg day
 
@@ -316,31 +309,31 @@ Revised: the rollercoaster leads; round 1 redrew the painting with no ride (gate
 
 > Rodin's bronze statue The Thinker, chin resting on his hand, seated on a gym bench between sets, dumbbells at his feet, dark gym, one mint green dumbbell rack, hard overhead light, centered, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Auguste Rodin, The Thinker, 1904 cast ([source](https://commons.wikimedia.org/wiki/File:The_Thinker,_Rodin.jpg), Public domain). Category: photoreal.
+Line: icons. Category: photoreal.
+
+Reimagines: Auguste Rodin, The Thinker, 1904 cast ([source](https://commons.wikimedia.org/wiki/File:The_Thinker,_Rodin.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
 Lab: new gag; The Thinker proven (L06).
 
-### E11 Lookbook
+### E11 Ice chess
 
 1:1 at 1024x1024 · max · 4 candidates · still · for: feed, model rows
 
-> streetwear lookbook photograph against a concrete wall: Napoleon Bonaparte in his black bicorne hat wearing a modern glossy cobalt-blue puffer jacket, hard side light, centered, 50mm, deep black shadows, muted palette, 35mm film grain
+> a chess set carved from clear blue ice on a black board, pieces melting slightly, droplets on the squares, hard rim light, luxury product photography, centered, macro, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain). Category: product.
+Line: products. Category: product.
 
-Lab: new gag; Napoleon proven (L07).
+Lab: new; the ice material proven (LP1).
 
-Revised: the lookbook and the puffer jacket lead; round 1 drew period uniforms (gate 2 prep).
-
-### E12 Unboxing
+### E12 Fox on the case
 
 1:1 at 1024x1024 · max · 4 candidates · still · for: feed, model rows
 
-> Abraham Lincoln with his chin beard and black frock coat, unboxing a new smartphone at a dark kitchen table, lifting the lid of a white box, one cobalt-blue phone, warm pendant light, centered, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain
+> a red fox detective in a trench coat and fedora under a streetlamp in a rain-soaked alley at night, cobalt-blue neon reflections, centered, 50mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain). Category: product.
+Line: animals. Category: photoreal.
 
-Lab: new gag; Lincoln proven (L08).
+Lab: new; the animals formula proven (LA1-LA3).
 
 ### E13 Drive-thru
 
@@ -348,33 +341,33 @@ Lab: new gag; Lincoln proven (L08).
 
 > candid photograph of a real woman dressed and posed exactly like the Mona Lisa, faint smile, dark veil over long dark hair, leaning out of a fast-food drive-thru window at night handing over a paper bag, cobalt-blue neon menu glow, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Leonardo da Vinci, Mona Lisa, 1503-1506 ([source](https://commons.wikimedia.org/wiki/File:Mona_Lisa,_by_Leonardo_da_Vinci,_from_C2RMF_retouched.jpg), Public domain). Category: social.
+Line: icons. Category: social.
+
+Reimagines: Leonardo da Vinci, Mona Lisa, 1503-1506 ([source](https://commons.wikimedia.org/wiki/File:Mona_Lisa,_by_Leonardo_da_Vinci,_from_C2RMF_retouched.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
 Lab: L01b: Sharp lands it; SDXL draws the painting.
 
 Revised: 7 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
 
-### E14 Earbud
-
-1:1 at 1024x1024 · sharp · 8 candidates · still · for: feed, model rows
-
-> Vermeer's Girl with a Pearl Earring come to life, glancing over her shoulder, blue and yellow turban, a glossy white wireless earbud in her ear where the pearl should be, tech product photograph, dark studio, soft window light from the left, 85mm portrait, deep black shadows, muted palette, 35mm film grain
-
-Reimagines: Johannes Vermeer, Girl with a Pearl Earring, c. 1665 ([source](https://commons.wikimedia.org/wiki/File:1665_Girl_with_a_Pearl_Earring.jpg), Public domain). Category: product.
-
-Lab: L02b: only Sharp swaps the pearl for the earbud.
-
-Revised: 8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
-
-### E15 Headset
+### E14 Croissant slopes
 
 1:1 at 1024x1024 · sharp · 3 candidates · still · for: feed, model rows
 
-> photograph of a real woman as Queen Nefertiti, tall flat-topped blue crown with a gold band, natural skin, a sleek white VR headset over her eyes, tech product photograph, dark studio, hard rim light, 85mm portrait, deep black shadows, muted palette, 35mm film grain
+> a miniature ski resort on top of a flaky croissant, tiny chairlift and snow-dusted pine trees, powdered sugar snow, one mint green chairlift cabin, tilt-shift macro photography, soft window light, centered, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Thutmose, Bust of Nefertiti, c. 1345 BC ([source](https://commons.wikimedia.org/wiki/File:Nefertiti_Bust_Neues_Museum_Berlin.jpg), CC0). Category: product.
+Line: miniatures. Category: product.
 
-Lab: L10b: only Sharp adds the headset; reject crowns with a cross-like ornament.
+Lab: LM1: only Sharp keeps the croissant.
+
+### E15 Teacup harbour
+
+1:1 at 1024x1024 · sharp · 3 candidates · still · for: feed, model rows
+
+> a tiny fishing harbour inside a white porcelain teacup at night, miniature boats with lit windows on dark tea, a lighthouse on the rim, cobalt-blue moonlight, tilt-shift macro photography, centered, deep black shadows, muted palette, 35mm film grain
+
+Line: miniatures. Category: photoreal.
+
+Lab: LM2: only Sharp puts the harbour in the tea.
 
 ### E16 Coupon
 
@@ -382,31 +375,31 @@ Lab: L10b: only Sharp adds the headset; reject crowns with a cross-like ornament
 
 > a discount store aisle under fluorescent light, where Mansa Musa, the medieval king of Mali, in a gold crown and gold robes, compares two price tags with a coupon in hand, one mint green price tag, candid photograph, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Abraham Cresques (attributed), Catalan Atlas, sheet 6, 1375 ([source](https://commons.wikimedia.org/wiki/File:Catalan_Atlas_BNF_Sheet_6_Mansa_Musa.jpg), Public domain). Category: social.
+Line: icons. Category: social.
+
+Reimagines: Abraham Cresques (attributed), Catalan Atlas, sheet 6, 1375 ([source](https://commons.wikimedia.org/wiki/File:Catalan_Atlas_BNF_Sheet_6_Mansa_Musa.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
 Lab: L11b: only Sharp keeps him in the store.
 
-### E17 Espresso wave
-
-1:1 at 1024x1024 · sharp · 7 candidates · still · for: feed, model rows
-
-> a tiny Great Wave off Kanagawa with Hokusai's claw-like white foam rising and curling out of a white espresso cup, spray in the air, black marble cafe counter, morning window light, cobalt-blue water, macro product photography, shallow depth of field, deep black shadows, muted palette, 35mm film grain
-
-Reimagines: Katsushika Hokusai, The Great Wave off Kanagawa, c. 1830-1832 ([source](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg), Public domain). Category: product.
-
-Lab: L05b: only Sharp raises the wave out of the cup.
-
-Revised: 7 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
-
-### E18 Listing photo
+### E17 Sushi skyline
 
 1:1 at 1024x1024 · sharp · 3 candidates · still · for: feed, model rows
 
-> the American Gothic farmer couple come to life, bald farmer in round glasses gripping a pitchfork, his wife with a centre-parted bun beside him, posing stiffly for a real estate listing photo outside a black glass modernist house at dusk, mint green front door, 35mm, deep black shadows, muted palette, 35mm film grain
+> a city skyline made of sushi rolls and nigiri towers at blue hour, a soy sauce river with a tiny bridge, cobalt-blue sky, cinematic food photography, centered, 50mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Grant Wood, American Gothic, 1930 ([source](https://commons.wikimedia.org/wiki/File:Grant_Wood_-_American_Gothic_-_Google_Art_Project.jpg), Public domain). Category: product.
+Line: food. Category: product.
 
-Lab: L03b: Sharp carries the pitchfork and glasses.
+Lab: LF1: only Sharp builds the skyline.
+
+### E18 Pancake range
+
+1:1 at 1024x1024 · sharp · 3 candidates · still · for: feed, model rows
+
+> a mountain range made of a tall stack of fluffy pancakes at sunrise, maple syrup waterfalls pouring down the cliffs, butter snowcaps, a tiny hot-air balloon drifting past, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain
+
+Line: food. Category: product.
+
+Lab: new; Sharp builds food landscapes (LF1).
 
 ### E19 Headliner
 
@@ -414,41 +407,41 @@ Lab: L03b: Sharp carries the pitchfork and glasses.
 
 > Ludwig van Beethoven with wild swept grey hair, stern frown, dark coat and white cravat, DJing in a nightclub booth, hands on the mixer, cobalt-blue stage light through haze, crowd silhouettes, vertical shot, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source](https://commons.wikimedia.org/wiki/File:Beethoven.jpg), Public domain). Category: social.
+Line: icons. Category: social.
+
+Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source](https://commons.wikimedia.org/wiki/File:Beethoven.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
 Lab: L12 as tested, vertical.
 
-### E20 Morning run
+### E20 High rise
 
 9:16 at 768x1344 · fast · 4 candidates · still · for: feed
 
-> running shoe advertisement: Abraham Lincoln with his chin beard, black frock coat and top hat, running mid-stride through a misty park at dawn in bright mint green running shoes, low sun behind him, vertical shot, 50mm, deep black shadows, muted palette, 35mm film grain
+> a giraffe window cleaner on a hanging platform outside a glass skyscraper at dusk, squeegee in mouth, city lights far below, cobalt-blue glass, vertical shot, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain). Category: product.
+Line: animals. Category: social.
 
-Lab: new gag; Lincoln proven (L08).
+Lab: new; the animals formula proven (LA1-LA3).
 
-Revised: the ad and the running lead; round 1 had him walking in plain shoes (gate 2 prep).
-
-### E21 Monday call
+### E21 Dessert pass
 
 16:9 at 1344x768 · fast · 4 candidates · still · for: feed
 
-> the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, on a laptop video call in a dark home office, grid of tiny faces on the screen, cobalt-blue screen glow, rain on the window, 35mm, deep black shadows, muted palette, 35mm film grain
+> a hedgehog in a white toque plating tiny desserts with tweezers in a dark restaurant kitchen, warm rim light, a cobalt enamel plate, shallow depth of field, 50mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Edvard Munch, The Scream, 1893 ([source](https://commons.wikimedia.org/wiki/File:Edvard_Munch,_1893,_The_Scream,_oil,_tempera_and_pastel_on_cardboard,_91_x_73_cm,_National_Gallery_of_Norway.jpg), Public domain). Category: social.
+Line: animals. Category: photoreal.
 
-Lab: new gag; The Scream proven (L04).
+Lab: new; the animals formula proven (LA1-LA3).
 
-### E22 Rush hour
+### E22 Cloud sofa
 
 16:9 at 1344x768 · fast · 4 candidates · still · for: feed
 
-> Rodin's bronze statue The Thinker, chin resting on his hand, seated in a crowded commuter train at night between tired passengers looking at phones, cold fluorescent light, one cobalt-blue seat, 35mm, deep black shadows, muted palette, 35mm film grain
+> a sofa made of soft white cumulus cloud floating a foot above the floor of a dark minimal living room, one mint green cushion, a warm floor lamp, interior product photography, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Auguste Rodin, The Thinker, 1904 cast ([source](https://commons.wikimedia.org/wiki/File:The_Thinker,_Rodin.jpg), Public domain). Category: photoreal.
+Line: products. Category: product.
 
-Lab: new gag; The Thinker proven (L06).
+Lab: new; the cloud material proven (LP2).
 
 ## F. Motion loops
 
@@ -458,60 +451,63 @@ Lab: new gag; The Thinker proven (L06).
 
 > a tiny Great Wave off Kanagawa with Hokusai's claw-like white foam rising and curling out of a white espresso cup, spray in the air, black marble cafe counter, morning window light, cobalt-blue water, macro product photography, shallow depth of field, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Katsushika Hokusai, The Great Wave off Kanagawa, c. 1830-1832 ([source](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg), Public domain).
+Line: icons.
+
+Reimagines: Katsushika Hokusai, The Great Wave off Kanagawa, c. 1830-1832 ([source](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg), Public domain). Approved pick from round reimagined-1, not rendered again.
 
 Lab: E17's prompt; water and spray loop well.
 
-### F2 Great Wave at dusk
+### F2 Glacier perfume, melting
 
-16:9 at 1344x768 · fast · 2 candidates · seed loop, radius 0.12 · for: motion
+1:1 at 1024x1024 · fast · 2 candidates · seed loop, radius 0.12 · for: motion
 
-> Hokusai's Great Wave off Kanagawa as a real ocean wave at dusk, towering cobalt-blue water, claw-like white foam, tiny snow-capped Mount Fuji in the distance, cinematic wide shot, deep black shadows, muted palette, 35mm film grain
+> a perfume bottle carved from clear glacier ice on wet black slate, meltwater beading down its sides, thin cobalt-blue rim light, luxury product photography, centered, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Katsushika Hokusai, The Great Wave off Kanagawa, c. 1830-1832 ([source](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg), Public domain).
+Line: products.
 
-Lab: untested: render 2 candidates first.
+Lab: LP1; water breathes well in a seed loop.
 
-### F3 The Thinker's materials
-
-1:1 at 1024x1024 · fast · 2 candidates · concept morph · for: motion
-
-Keyframes, in order:
-
-- Rodin's statue The Thinker cast in dark bronze, chin resting on his hand, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain
-- Rodin's statue The Thinker cast in white marble, chin resting on his hand, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain
-- Rodin's statue The Thinker cast in clear glass, chin resting on his hand, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain
-- Rodin's statue The Thinker cast in matte cobalt ceramic, chin resting on his hand, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain
-
-Reimagines: Auguste Rodin, The Thinker, 1904 cast ([source](https://commons.wikimedia.org/wiki/File:The_Thinker,_Rodin.jpg), Public domain).
-
-Lab: The Thinker proven (L06); morph untested.
-
-### F4 Nefertiti's materials
+### F3 Cake flavours
 
 1:1 at 1024x1024 · fast · 2 candidates · concept morph · for: motion
 
 Keyframes, in order:
 
-- the bust of Queen Nefertiti in painted limestone, tall flat-topped crown, long elegant neck, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain
-- the bust of Queen Nefertiti in polished gold, tall flat-topped crown, long elegant neck, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain
-- the bust of Queen Nefertiti in white marble, tall flat-topped crown, long elegant neck, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain
-- the bust of Queen Nefertiti in cobalt glass, tall flat-topped crown, long elegant neck, on a black plinth, soft studio light, product photography, deep black shadows, muted palette, 35mm film grain
+- a tall layered strawberry cake floating among whipped cream clouds, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain
+- a tall layered matcha cake floating among whipped cream clouds, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain
+- a tall layered dark chocolate cake floating among whipped cream clouds, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain
+- a tall layered blueberry cake floating among whipped cream clouds, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Thutmose, Bust of Nefertiti, c. 1345 BC ([source](https://commons.wikimedia.org/wiki/File:Nefertiti_Bust_Neues_Museum_Berlin.jpg), CC0).
+Line: food.
 
-Lab: SDXL draws the bust well (L10); morph untested.
+Lab: LF2: SDXL draws the floating layer cake among cream clouds; morph untested.
 
-### F5 Napoleon's day
+### F4 Jelly colourways
+
+1:1 at 1024x1024 · fast · 2 candidates · concept morph · for: motion
+
+Keyframes, in order:
+
+- a mid-century lounge chair made of wobbling translucent cobalt-blue jelly in an empty dark gallery, a single spotlight, furniture product photography, centered, deep black shadows, muted palette, 35mm film grain
+- a mid-century lounge chair made of wobbling translucent mint green jelly in an empty dark gallery, a single spotlight, furniture product photography, centered, deep black shadows, muted palette, 35mm film grain
+- a mid-century lounge chair made of wobbling translucent amber jelly in an empty dark gallery, a single spotlight, furniture product photography, centered, deep black shadows, muted palette, 35mm film grain
+- a mid-century lounge chair made of wobbling translucent clear jelly in an empty dark gallery, a single spotlight, furniture product photography, centered, deep black shadows, muted palette, 35mm film grain
+
+Line: products.
+
+Lab: LP3: SDXL draws the jelly chair; morph untested.
+
+### F5 Village seasons
 
 16:9 at 1344x768 · fast · 2 candidates · concept morph · for: motion
 
 Keyframes, in order:
 
-- Napoleon Bonaparte in his black bicorne hat riding an electric kick scooter across a Paris bridge at noon under a clear sky, cinematic wide shot, deep black shadows, muted palette, 35mm film grain
-- Napoleon Bonaparte in his black bicorne hat riding an electric kick scooter across a Paris bridge at golden dusk, cinematic wide shot, deep black shadows, muted palette, 35mm film grain
-- Napoleon Bonaparte in his black bicorne hat riding an electric kick scooter across a Paris bridge at night with cobalt-blue street lamps, cinematic wide shot, deep black shadows, muted palette, 35mm film grain
+- a tilt-shift miniature mountain village, tiny chalets and pines, in spring blossom, toy-like scale, cinematic wide shot, deep black shadows, muted palette, 35mm film grain
+- a tilt-shift miniature mountain village, tiny chalets and pines, in summer green, toy-like scale, cinematic wide shot, deep black shadows, muted palette, 35mm film grain
+- a tilt-shift miniature mountain village, tiny chalets and pines, in golden autumn, toy-like scale, cinematic wide shot, deep black shadows, muted palette, 35mm film grain
+- a tilt-shift miniature mountain village, tiny chalets and pines, under fresh snow at night with glowing windows, toy-like scale, cinematic wide shot, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain).
+Line: miniatures.
 
-Lab: Napoleon proven (L07); morph untested.
+Lab: SDXL draws tilt-shift villages (E3, E7 formula); morph untested.

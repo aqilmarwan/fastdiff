@@ -1,5 +1,5 @@
 {
-  "source": "the icon lab before the Reimagined shot list (docs/frontend-rebuild-prompt.md, 18.6): does each icon read as itself, in every mode?",
+  "source": "the lab before each shot list (docs/frontend-rebuild-prompt.md, 18.6): the icons (L01-L12, rounds 1 and 2) and the other creative lines (LP products, LA animals, LM miniatures, LF food; round 3)",
   "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
   "shots": [
     {
@@ -179,6 +179,126 @@
       "height": 1024,
       "candidates": 3,
       "prompt": "a discount store aisle under fluorescent light, where Mansa Musa, the medieval king of Mali, in a gold crown and gold robes, compares two price tags with a coupon in hand, one mint green price tag, candid photograph, 35mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LP1",
+      "line": "products",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a perfume bottle carved from clear glacier ice, melting, meltwater spilling from its base as a tiny waterfall into a black pool, on wet black slate, thin cobalt-blue rim light, luxury product photography, centered, 85mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LP2",
+      "line": "products",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a white running sneaker made of soft cumulus cloud, wisps drifting off its laces, floating above a black studio floor, one mint green sole, hard rim light, sneaker advertisement, centered, 50mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LP3",
+      "line": "products",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a mid-century lounge chair made of wobbling translucent cobalt-blue jelly, catching the light, in an empty dark gallery, single spotlight, furniture product photography, centered, 35mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LA1",
+      "line": "animals",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a capybara barista in a tiny cobalt-blue apron pulling an espresso shot at a dark marble cafe bar, steam rising, warm practical light, centered, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LA2",
+      "line": "animals",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a serious barn owl accountant in round reading glasses at a cluttered wooden desk at night, calculator and paper receipts, one mint green desk lamp, centered, 85mm portrait, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LA3",
+      "line": "animals",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a corgi airline pilot in a captain's hat and white shirt with epaulettes, sitting in a cockpit at dusk, cobalt-blue instrument glow, centered, 35mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LM1",
+      "line": "miniatures",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a miniature ski resort on top of a flaky croissant, tiny chairlift and snow-dusted pine trees, powdered sugar snow, one mint green chairlift cabin, tilt-shift macro photography, soft window light, centered, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LM2",
+      "line": "miniatures",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a tiny fishing harbour inside a white porcelain teacup at night, miniature boats with lit windows on dark tea, a lighthouse on the rim, cobalt-blue moonlight, tilt-shift macro photography, centered, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LM3",
+      "line": "miniatures",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a miniature night city built across a mechanical keyboard, tiny glowing skyscrapers rising from the keys, cobalt-blue street lights, tilt-shift macro photography, centered, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LF1",
+      "line": "food",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a city skyline made of sushi rolls and nigiri towers at blue hour, a soy sauce river with a tiny bridge, cobalt-blue sky, cinematic food photography, centered, 50mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LF2",
+      "line": "food",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a small planet made of layered strawberry cake floating in black space, whipped cream clouds, a mint green macaron moon, cinematic food photography, centered, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "LF3",
+      "line": "food",
+      "round": 3,
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "a deep canyon carved through layered lasagne at golden hour, a tiny river of tomato sauce at the bottom, basil-leaf trees on the rim, aerial view, cinematic food photography, deep black shadows, muted palette, 35mm film grain"
     }
   ]
 }
