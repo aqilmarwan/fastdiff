@@ -2504,6 +2504,61 @@ Worth keeping because they were opposite and had the same cause.
    finding standing until the test returned. **A measurement is not refuted by a
    plausible story about it.**
 
+### Seko-V2.0 is the launch candidate: 13.7x for 23% of the motion
+
+Four variants, four paired seeds each, same prompt and seeds, against the bf16
+full-step reference. Cost is identical across all of them - four transformer
+calls, 62 to 64 s, about seven cents - so this is a pure quality comparison.
+
+| variant | motion_energy | paired t | jerk | warp_residual | flicker |
+|---|---|---|---|---|---|
+| **Seko-V2.0** | **-23.12%** | -4.81 | -49.24% | -16.44% (n.s.) | **-3.37% (n.s., 2/2)** |
+| 250928 | -61.30% | -11.47 | -76.61% | -33.11% | -21.31% |
+| Seko-V1.1 | -85.12% | -9.34 | -90.83% | -56.42% | -37.09% |
+
+**V2.0 retains 3.7x the motion of V1.1 at the same price**, and its profile is
+qualitatively different rather than merely better. Flicker is *unchanged* - two
+seeds up, two down, `t = -0.34` - and warp residual does not clear the
+threshold. That is what a clip which genuinely moves looks like. In every V1.1
+arm those two metrics "improved" by 26 to 56%, which was the signature of a
+clip that had stopped moving.
+
+**Set against every trade this project has measured:**
+
+| lever | speed | motion cost |
+|---|---|---|
+| trim padded text (arithmetic-exact) | 2.00x | -3.5%, n.s. |
+| **Lightning Seko-V2.0, 4 steps** | **13.7x** | **-23.1%** |
+| caching @ 0.020 | 1.43x | -31.9% |
+| CFG distillation | 1.96x | -49.7% |
+| Lightning Seko-V1.1, 4 steps | 13.7x | -85.1% |
+
+V2.0 is the best trade in the table. Phase 3 recorded caching as a shippable
+cost - "caching is real and it is not free: 1.43x for about a third of the
+on-screen motion" - and V2.0 keeps more motion than caching at nearly ten times
+the speed-up.
+
+**The price, for the record:** $0.069 a clip measured in PyTorch, and about
+$0.053 on the FP8 engine, against the $0.10 Cinema T2V line. The engine track's
+contribution is real but no longer decisive - V2.0 clears the line in PyTorch
+alone.
+
+**What is decided and what is not.** Measured: V2.0 is the only variant whose
+motion is in shippable territory, and the price clears. Not decided: whether
+-23.1% passes the gate's motion band. That band is the founder's to state, and
+gate item 4 also requires a by-eye review asking "does it move as much as the
+reference?" - which no metric settles and which this track cannot perform. The
+reference, V2.0 and V1.1 clips for seed 20261019 have been handed over for it.
+
+**How close this came to being missed.** The phase concluded "Cinema does not
+launch on Wan2.2-Lightning" after testing V1.1 alone, then spent four
+configurations and sixteen clips varying step count and sampler - neither of
+which mattered - while holding the checkpoint fixed. The answer was one
+directory name away the whole time. Rigour along the axes already in mind is
+the cheap kind; the useful question was "what else varies that I have not
+varied", and the fuse fingerprints were already answering it, since each
+variant moves a different set of sampled weights.
+
 ### Still owed regardless
 
 * **The fp16 quality re-baseline**, which the estimate did not include because
