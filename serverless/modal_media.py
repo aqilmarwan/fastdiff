@@ -457,6 +457,111 @@ def loop(shots: str, candidates: int = 2, out: str = "web/.media-work", steps: i
               f"{result['gpuSeconds']}s of GPU -> {target}")
 
 
+def _png(image_url: str) -> bytes:
+    import base64
+
+    return base64.b64decode(image_url.split(",", 1)[1])
+
+
+@app.function(image=media_image, gpu="L40S", volumes={"/engines": engines}, timeout=3600)
+def still_images(jobs: list, variant: str = "int8-base", negative_prompt: str = NEGATIVE) -> list:
+    """SDXL stills as the studio makes them: one engine, warm, a list of
+    {prompt, seed, steps, width, height}. Each comes back as PNG with its warm
+    GPU time, so a batch of candidates costs one cold start, not one each."""
+    sys.path.insert(0, "/root/inference")
+    from pipelines import Serving, TensorRTBackend
+    from schemas import GenerationParams, Variant
+
+    backend = TensorRTBackend(Path("/engines"), max_resident=1)
+    record = Variant.model_construct(id=variant, label=variant)
+    serving = Serving(engine=variant)
+    quiet = lambda _event: None  # noqa: E731
+    out = []
+    for index, job in enumerate(jobs):
+        params = GenerationParams(prompt=job["prompt"], negative_prompt=negative_prompt, variant_id=variant,
+                                  steps=job["steps"], guidance=6.5, seed=int(job["seed"]), width=job["width"],
+                                  height=job["height"])
+        if index == 0:
+            backend.generate(record, serving, params, quiet)  # cold load, not counted
+        result = backend.generate(record, serving, params, quiet)
+        out.append({"png": _png(result.image_url),
+                    "gpuSeconds": round((result.text_encode_ms + result.denoise_ms + result.vae_ms) / 1000.0, 3)})
+    return out
+
+
+@app.function(image=flux_media_image, gpu="L40S", volumes={"/engines": engines}, timeout=3600)
+def flux_still_images(jobs: list) -> list:
+    """FLUX.1-schnell stills as Sharp makes them: four steps, no guidance, no negative prompt."""
+    sys.path.insert(0, "/root/inference")
+    from flux_pipelines import FluxTensorRTBackend
+    from pipelines import Serving
+    from schemas import GenerationParams, Variant
+
+    backend = FluxTensorRTBackend(Path("/engines"), max_resident=1)
+    record = Variant.model_construct(id=FLUX_VARIANT, label=FLUX_VARIANT)
+    serving = Serving(engine=FLUX_ENGINE)
+    quiet = lambda _event: None  # noqa: E731
+    out = []
+    for index, job in enumerate(jobs):
+        params = GenerationParams(prompt=job["prompt"], negative_prompt="", variant_id=FLUX_VARIANT, steps=4,
+                                  guidance=0, seed=int(job["seed"]), width=job["width"], height=job["height"])
+        if index == 0:
+            backend.generate(record, serving, params, quiet)  # cold load, not counted
+        result = backend.generate(record, serving, params, quiet)
+        out.append({"png": _png(result.image_url),
+                    "gpuSeconds": round((result.text_encode_ms + result.denoise_ms + result.vae_ms) / 1000.0, 3)})
+    return out
+
+
+#: The studio's modes (web/lib/pricing/config.ts): engine and steps.
+MODES = {"draft": ("int8-base", 20), "fast": ("int8-base", 30), "max": ("fp16-base", 30), "sharp": (FLUX_VARIANT, 4)}
+
+
+@app.local_entrypoint()
+def stills(file: str = "web/scripts/media/shots.json", shots: str = "", modes: str = "", candidates: int = 0,
+           out: str = "web/.media-work") -> None:
+    """Render still candidates into <out>/<shot>/<mode>-<seed>.png (+ .json),
+    the files web/scripts/media/stills.mts makes through /v1, which then draws
+    the contact sheet from them. One container per engine, all at once; Draft
+    and Fast share the INT8 one.
+
+      modal run serverless/modal_media.py::stills --file web/scripts/media/lab.json
+    """
+    import json
+
+    spec = json.loads(Path(file).read_text())
+    chosen = [s for s in spec["shots"] if not shots or s["id"] in shots.split(",")]
+    negative = spec["negativePrompt"]
+    by_engine: dict = {}
+    for shot in chosen:
+        for mode in (modes or shot["mode"]).split("+"):
+            variant, steps = MODES[mode]
+            for n in range(candidates or shot["candidates"]):
+                seed = _seed(shot["id"], n)
+                target = Path(out) / shot["id"] / f"{mode}-{seed}.png"
+                if not target.exists():
+                    by_engine.setdefault(variant, []).append(
+                        {"shot": shot["id"], "mode": mode, "prompt": shot["prompt"], "seed": seed, "steps": steps,
+                         "width": shot["width"], "height": shot["height"], "target": str(target)})
+
+    calls = {variant: (flux_still_images.spawn(jobs) if variant == FLUX_VARIANT
+                       else still_images.spawn(jobs, variant=variant, negative_prompt=negative))
+             for variant, jobs in by_engine.items()}
+    for variant, call in calls.items():
+        sharp = variant == FLUX_VARIANT
+        for job, result in zip(by_engine[variant], call.get()):
+            target = Path(job["target"])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(result["png"])
+            target.with_suffix(".json").write_text(json.dumps({
+                "shot": job["shot"], "mode": job["mode"], "seed": job["seed"], "prompt": job["prompt"],
+                "negativePrompt": "" if sharp else negative, "variantId": variant, "steps": job["steps"],
+                "guidance": 0 if sharp else 6.5, "width": job["width"], "height": job["height"],
+                "gpuSeconds": result["gpuSeconds"],
+            }, indent=2))
+        print(f"{variant}: {len(by_engine[variant])} stills")
+
+
 @app.function(image=media_image, gpu="L40S", volumes={"/engines": engines}, timeout=1800)
 def upscale_images(images: list, variant: str = "int8-base") -> list:
     """Upscale 2x as the product sells it (decision 23, gate 2): the serving

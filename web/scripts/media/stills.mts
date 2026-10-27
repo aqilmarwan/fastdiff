@@ -2,12 +2,15 @@
  * Render candidates for shots in scripts/media/shots.json
  * (docs/frontend-rebuild-prompt.md, 18.5, 18.6 and 18.10).
  *
- *   INFERENCE_URLS=<sdxl>,<flux> pnpm media:stills A1-wide D1 E7 [--candidates 2] [--sheet lab]
+ *   INFERENCE_URLS=<sdxl>,<flux> pnpm media:stills A1-wide D1 E7 [--candidates 2] [--sheet lab] [--shots <file>]
+ *
+ * Candidates already in .media-work are not rendered again, so a batch made on
+ * Modal (serverless/modal_media.py::stills) is sheeted with no URLs at all.
  *
  * Every candidate goes through the same inference client the product uses, at
  * the shot's real size, with a seed derived from the shot id -- so a pick is
  * reproducible through /v1 exactly as rendered. Full-size PNGs land in
- * .media-work/<shot>/<seed>.png (out of git), with a contact sheet per run in
+ * .media-work/<shot>/<mode>-<seed>.png (out of git), with a contact sheet per run in
  * .media-work/sheets/, each tile labelled with its shot and seed.
  */
 
@@ -24,15 +27,21 @@ type Shot = { id: string; mode: string; width: number; height: number; candidate
 
 const WEB = join(import.meta.dirname, "..", "..");
 const WORK = join(WEB, ".media-work");
-const { shots, negativePrompt } = JSON.parse(readFileSync(join(import.meta.dirname, "shots.json"), "utf8")) as {
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    candidates: { type: "string" },
+    sheet: { type: "string", default: "candidates" },
+    mode: { type: "string" },
+    // Another list of shots in the same shape, e.g. scripts/media/lab.json.
+    shots: { type: "string", default: join(import.meta.dirname, "shots.json") },
+  },
+});
+
+const { shots, negativePrompt } = JSON.parse(readFileSync(values.shots, "utf8")) as {
   shots: Shot[];
   negativePrompt: string;
 };
-
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: { candidates: { type: "string" }, sheet: { type: "string", default: "candidates" }, mode: { type: "string" } },
-});
 
 /** A seed per shot and candidate: crc32 of "<id>:<n>", never 0 (0 would ask for a random one). */
 export function seedFor(id: string, n: number): number {

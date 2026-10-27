@@ -59,6 +59,16 @@ app is deployed but scales to zero (gate 2), its catalog is a quarter-CPU
 function that also scales to zero, and every media job is an ephemeral app
 that stops when its entrypoint returns.
 
+## The Reimagined pass (2026-10-27 on)
+
+A new pass with its own $50 cap (section 18.11 as revised); stop and report at
+$40. Billed figures are Modal's hourly report for the `centshot-media` app.
+
+| Date | Job | GPU | Billed | Running total |
+|---|---|---|---|---|
+| 2026-10-27 | icon lab, round 1: 12 icons x 4 modes x 2 seeds (docs/media/reimagined/lab.md), three engines in parallel | 96 images, 3.0 warm GPU-min | $0.31 | $0.31 |
+| 2026-10-27 | icon lab, round 2: 7 rewritten prompts, Fast and Sharp x 3 seeds | 42 images, 1.3 warm GPU-min | $0.12 | $0.44 |
+
 ## Tools and licences (18.7)
 
 | Tool | Version | Licence | Used for |

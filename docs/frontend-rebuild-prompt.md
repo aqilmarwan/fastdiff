@@ -806,56 +806,93 @@ A test (`tests/media-budget.test.ts`) reads the manifest and each surface's medi
 
 ---
 
-## 18. Media production bible (added 2026-10-16)
+## 18. Media production bible (added 2026-10-16; revised 2026-10-27: Reimagined)
 
-This section is the plan for every pixel of media in the pass: the look, the prompt grammar, the techniques, the **shot list with every prompt to run on the GPU**, the rules that keep it truthful, and the budget. M2 turns 18.5 into `docs/media/shot-list.md` for the founder's approval. Do not render a shot before that approval.
+This section is the plan for every pixel of media on the site: the idea, the cast, the look, the prompt grammar, the techniques, the **shot list with every prompt to run on the GPU**, the rules that keep it truthful, and the budget. `web/scripts/media/shots.json` is the shot list, and `docs/media/shot-list.md` is generated from it for the founder's approval. Do not render a shot before that approval.
 
-### 18.1 What we are making
+**What changed on 2026-10-27.** The first pass (gate 2, 2026-10-17) proved the models with generic subjects: lighthouses, perfume, ramen. This revision replaces every piece of it with one idea built to entertain and to sell (18.1). The founder's decisions, from four rounds of questions on 2026-10-27:
 
-About 40 new stills, about 9 motion loops, about 14 Resolve clips, depth maps for about 20 stills, and social and OG cuts. Together with the 142 existing stills, this gives the site:
+| Question | Decision |
+|---|---|
+| Whose faces | Public-domain icons only: famous artworks and long-dead historical figures. No living people, no celebrities, no studio characters. |
+| How a real image is used | As research, rebuilt in words. Text-to-image only, so "Make this" reproduces every frame. |
+| Tone | Absurd mashups, played deadpan in the house grade. |
+| Scope | Home stage, feed and model rows, motion loops, social and OG. Video when the Wan modes are live. |
+| The cast | Artworks and historical figures, global. |
+| The punchline | The image plus its prompt, written to read as the caption. No UI change for it. |
+| Use cases | Every gag is also something a paying customer makes (an ad, a product shot, a portrait, a poster). |
+| Guardrails | No religious figures; no tyrants or atrocities; never about a death; nothing sexual or demeaning. |
+| Originals | Shown beside ours: a "Reimagined" slider strip on home, an "Original" toggle in the feed (18.15). |
+| Order | An icon lab before the shot list (done: docs/media/reimagined/lab.md), then gate 1, then renders, then gate 2. |
+| Scale | About 40 shots plus loops, a new $50 cap. The 142 old stills are retired. |
 
-- a cinematic stage;
-- a story told with evidence;
-- a living feed in mixed aspect ratios;
-- model reels;
-- a typography showcase for FLUX.
+### 18.1 What we are making: Reimagined
 
-Range proves the models; the grade makes it feel authored.
+**A famous public-domain icon, rebuilt in words from a real source image, dropped into an unrelated modern scene and played completely straight.** Napoleon rides an e-scooter through Paris at blue hour. Rodin's Thinker sits in a laundromat watching one machine spin. The Scream stares at a supermarket receipt.
+
+- **Why it works.** A known face in the wrong place stops the scroll; the deadpan grade makes it look expensive; a visitor who laughs taps "Make this", and the studio opens with the exact prompt. The first pass proved the models; this one sells them.
+- **Every gag is also a use case.** Mona Lisa at a drive-thru is a fast-food ad. Lincoln's corporate headshot is a portrait. Nefertiti in a VR headset is a tech product shot. The joke entertains; the format shows what the tool is for.
+- **Text-to-image only.** The real image is research, not an input. We study it, name its cues in the prompt, and our own engines draw the result, so "Make this" reproduces every frame exactly and the receipts stay true (18.8). The studio sells no image-to-image for stills; the showcase never shows what a visitor cannot do.
+- **One recurring cast.** About twelve icons, each in several jobs across the site, like a campaign's cast. Recurrence builds recognition; variety comes from the situations.
+- **What the site gets:**
+  - a cinematic stage of four icons in wide scenes (A);
+  - honest comparisons (B, C) where the joke is constant and only the mode changes;
+  - a FLUX typography showcase with gag posters and packaging (D);
+  - a feed of 22 gags in mixed aspects, four per mode for the model rows (E);
+  - motion loops (F), Resolve clips (A, H), and social and OG cuts (K);
+  - a "Reimagined" before-and-after strip and feed toggles (18.15);
+  - video clips once the Wan modes are live (18.16).
 
 ### 18.2 The Centshot grade
 
-Every prompt carries this house look unless the shot list says otherwise:
+Every prompt carries this house look unless the shot list says otherwise. **It is the straight man of every joke**: the more seriously a gag is shot, the funnier it is, and the more premium the product looks.
 
 - **Light:** one motivated key light (window, rim, practical, sun), hard or soft. No flat, even lighting.
 - **Blacks:** deep, true blacks with detail kept in the midtones. The site's ink #0f0f0f should feel continuous with the frame's shadows.
-- **Colour:** a neutral or warm-neutral base with **one saturated accent per frame**, either cobalt (the brand primary, an electric blue) or mint (the money colour). Nature and food may carry their own true colours (a red fox, a pink tart), but never alongside a second invented accent.
+- **Colour:** a neutral or warm-neutral base with **one saturated accent per frame**, either cobalt (the brand primary, an electric blue) or mint (the money colour). An icon's own colours count as true colours (the Pearl Earring's turban, Nefertiti's crown, Mansa Musa's gold), never alongside a second invented accent.
 - **Lens language:** 35mm and 50mm for scenes, 85mm for portraits, macro for detail, "anamorphic wide" for 21:9. Shallow depth of field when there is a hero object.
-- **Texture:** fine 35mm grain allowed. No HDR halos, no oversharpening, no lens-flare cliches.
+- **Texture:** fine 35mm grain allowed. No HDR halos, no oversharpening, no lens-flare cliches. **No cartoon or painterly styles**, except where the icon is a painted figure SDXL can only draw as one (The Scream, 18.13).
 - **Safe zones:** they are part of the composition.
   - 21:9 and 16:9 stage shots keep the **left 40%** calm and dark for the headline and prompt box, with the subject on the right third.
   - 9:16 stage shots keep the **top 45%** calm, with the subject in the lower third.
   - Feed shots centre their subject with breathing room for the receipt chip at the bottom left.
-- **People:** always fictional, and the prompt says "fictional" (existing test). Diverse in age and ethnicity across the set. Natural skin, no beauty-filter look. No resemblance to real people, brands or logos. Generated text names only fictional brands.
+- **People:** either fictional, and the prompt says "fictional" (as before), **or a cleared icon from the cast (18.13), named in the prompt**. Nobody else: no living or recently dead person, no celebrity, no resemblance to a real person outside the cast. Natural skin, no beauty-filter look. Generated text names only fictional brands.
 
 ### 18.3 Prompt grammar per model
 
+**Which model draws which gag** (measured, docs/media/reimagined/lab.md):
+
+- **Draft, Fast and Max draw the same picture at the same seed.** Recognition depends on the model family, not on the mode.
+- **SDXL (Draft, Fast, Max) handles figure gags:** an icon it knows as a figure in a costume, in a scene. It keeps the scene and the likeness (Lincoln, Napoleon, Beethoven, The Thinker, Cleopatra).
+- **SDXL drops the prop the joke depends on** (the earbud, the VR headset, the coupon, the wave leaving the cup), and when the icon is a painting it paints the painting. **Prop gags go to Sharp (FLUX).**
+- **Sharp is square only (decision 21)**, so every wide or tall shot is an SDXL figure gag.
+
+**Naming an icon** (both models):
+
+- **Name it, then its cues.** The icon's name in plain words, then two or three visual cues from `cues` in `icons.json`: "Napoleon Bonaparte in his black bicorne hat and dark military coat". The cues carry recognition where there is no face to copy (Cleopatra, Nefertiti).
+- **A painted person is a person:** "a real woman dressed and posed exactly like the Mona Lisa", "Vermeer's Girl with a Pearl Earring come to life". "The Mona Lisa from Leonardo da Vinci's painting" gets a framed painting.
+- **A sculpture is a statue:** "Rodin's bronze statue The Thinker". It stays bronze, which is the joke.
+- **Lead with the scene when the icon would swallow it:** "a discount store aisle under fluorescent light, where Mansa Musa...".
+- **Dress the scene for the guardrails:** Cleopatra "in a white linen robe at a bathroom mirror", never in a bath.
+- **The prompt is the caption.** Each tile shows its prompt, so write it to be read: icon and situation first, in plain words a visitor enjoys; lens and grade words last.
+
 **SDXL (Draft, Fast, Max):**
-- **Length:** the CLIP text encoders read **77 tokens**, and the rest is silently dropped. Keep every SDXL prompt **at or under 55 words**. M2 adds a test that counts tokens with the real tokenizer and fails above 75.
-- **Order matters**, because early tokens weigh most. Write it as: subject and action, then setting, then accent and light, then placement, then lens and medium, then grade words.
-- **Negative prompt:** the shared one from `scripts/showcase/prompts.json` ("text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated").
+- **Length:** the CLIP text encoders read **77 tokens**, and the rest is silently dropped. Keep every SDXL prompt **at or under 55 words and 75 tokens**, start and end tokens included: tests/shots.test.ts counts them with CLIP's own tokenizer (tests/clip-tokens.ts) and fails above 75. Words are no proxy: 53 words came to 80 tokens in this pass.
+- **Order matters**, because early tokens weigh most: icon and cues, then the situation, then setting, then accent and light, then placement, then lens, then grade words.
+- **Negative prompt:** the shared one ("text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated").
 - **Settings:** guidance 6.5. Steps follow the mode.
-- **Never ask SDXL for legible text.** Product labels and signage go to FLUX.
+- **Never ask SDXL for legible text.** Signs, labels and posters go to FLUX.
 
 **FLUX.1-schnell (Sharp):**
-- **Length:** the T5 encoder reads **256 tokens** (CLIP still 77 for the pooled vector). Write **natural-language sentences, 60 to 150 words**: what is in the frame, where, made of what, lit how, shot how. Put the most important clause first; CLIP sees only the start.
+- **Length:** the T5 encoder reads **256 tokens** (CLIP still 77 for the pooled vector). Typography shots use **natural-language sentences, 60 to 150 words**: what is in the frame, where, made of what, lit how, shot how. Feed prop gags may use the SDXL form, which the lab proved works on FLUX too. Put the most important clause first; CLIP sees only the start.
 - **No guidance and no negative prompt** (guidance-distilled, 4 steps). Steer only by describing what you want.
-- **Text:** at most 3 short words per element, each in double quotes, with the typeface style and placement described ("bold condensed sans-serif capitals in the upper third"). Curation requires letter-perfect text.
+- **Text:** at most 3 short words per element, each in double quotes, with the typeface style and placement described. Curation requires letter-perfect text.
 
 **Grade suffix (SDXL short form):** "deep black shadows, muted palette, 35mm film grain". The FLUX form is a sentence: "Cinematic grade with deep, true blacks and a single [cobalt/mint] accent; fine 35mm film grain."
 
 ### 18.4 Motion techniques
 
-All of these run in `serverless/modal_media.py` (M2), using the **serving engines through `inference/` code**. Add an internal step hook to the SDXL and FLUX backends (`on_step(i, latents, noise_pred, sigma)`, not exposed over HTTP); live previews (decision 22) use the same hook.
+All of these run in `serverless/modal_media.py`, using the **serving engines through `inference/` code**. Stills for review run there too (`::stills`, one container per engine, all at once), or through `/v1` with `pnpm media:stills`; both write the same files.
 
 #### 18.4.1 Resolve clips (denoise capture)
 
@@ -868,21 +905,23 @@ All of these run in `serverless/modal_media.py` (M2), using the **serving engine
   - Render to a 60fps timeline by holding each frame until the next one's real timestamp.
   - Append a 3s hold on the final frame. Prepend a 600ms hold on frame 0.
 - **The ticker and price** are live DOM (17.4), never burned in, except in the offline social cuts.
+- A Resolve is the gag's reveal: noise, then Napoleon on his scooter. On the stage it plays before the caption appears.
 
 #### 18.4.2 Seed loops (variation breathing)
 
 - Fixed prompt, fixed mode. Initial noise travels a small circle around one seed's noise: `z(θ) = √(1−r²)·z_a + r·(cos θ·z_b + sin θ·z_c)` for θ from 0 to 2π. The loop is seamless by construction and every frame's noise stays unit variance.
-- **Radius 0.12 on SDXL, 0.35 on FLUX** (round 1, 2026-10-17). The full great circle between two seeds (r = 1) visits unrelated images, and even 0.35 reshapes an SDXL scene; FLUX's four steps follow the noise far less, so it needs the wider orbit to move at all.
+- **Radius 0.12 on SDXL, 0.35 on FLUX** (round 1, 2026-10-17).
 - 96 frames at 24fps (4s), one full generation per frame.
-- Pick subjects that morph gracefully: liquids, smoke, fog, fabric, grass, chrome, macro textures. Avoid faces and text, which flicker.
+- **Faces flicker; water, spray, smoke and fabric breathe.** Loop the icon's world, not its face: the Great Wave, never Lincoln's beard.
 - Reject loops with visible popping. The flash check (17.6) also applies.
 
 #### 18.4.3 Concept morphs (prompt interpolation)
 
-- Fixed initial noise. Interpolate the text conditioning (sequence embeddings and the pooled vector) linearly between 2 to 4 keyframe prompts that differ in one slot only (material, season, colourway, time of day).
-- **Evenly paced** (round 1): SDXL swings between prompts over a few percent of the blend, so evenly spaced weights make jump cuts. Render up to twice the frames kept, the extra ones where consecutive frames differ most, and keep frames at equal visual distance (`inference/morph.py`). Every render is charged and shown on the receipt.
+- Fixed initial noise. Interpolate the text conditioning (sequence embeddings and the pooled vector) linearly between 2 to 4 keyframe prompts that differ in one slot only.
+- **Evenly paced** (round 1): render up to twice the frames kept, the extra ones where consecutive frames differ most, and keep frames at equal visual distance (`inference/morph.py`). Every render is charged and shown on the receipt.
 - 24 frames per transition and a 12-frame hold on each key, then back to the first key, giving a seamless loop.
 - The keyframe prompts are shot-list entries, so each key image is also a reproducible still.
+- **For the cast, morph the material, not the person:** The Thinker in bronze, marble, glass and cobalt ceramic; the Nefertiti bust in limestone, gold, marble and glass. A sculpture changing material is the morph's natural subject, and it carries no face to flicker.
 
 #### 18.4.4 Depth parallax
 
@@ -892,110 +931,105 @@ All of these run in `serverless/modal_media.py` (M2), using the **serving engine
 
 #### 18.4.5 Upscale 2x (product feature, decision 23)
 
-- SDXL tiled img2img at 2x: 1024px tiles with 128px overlap, denoise strength 0.25 to 0.35 (tune in M1 for detail without hallucination), Max mode weights, and the same prompt as the source.
-- Its own price and receipt line.
-- Used for stage shots (21:9 to 3072x1280) and the top wide feed shots. Never upscale text-bearing FLUX shots, which drift letters; show them at native resolution.
-- **Measured in M1 (2026-10-16): the tiled img2img alone does not pass.** On the INT8 engine, a 1024px source upscaled to 2048 comes out softer than plain Lanczos at every strength from 0.1 to 0.35, and from 0.3 up it paints a second, ghost lighthouse into a tile. The VAE round trip is not the cause (37 to 40 dB, identical by eye); the denoise pass is. At low noise, SDXL smooths a 2x-zoomed tile toward a clean surface instead of adding detail, and at higher noise it redraws the tile. The proposed fix, for the founder at gate 1 (docs/media/gate-1.md): a learned 2x super-resolution stage first (Real-ESRGAN x2plus, BSD-3-Clause, served as a TensorRT engine), with the SDXL tile pass kept only if a sharpness and adherence gate shows it adds detail. Upscale is not sold, and no shot is upscaled, until that gate passes.
+- Real-ESRGAN x2plus served as a TensorRT engine, strength 0 (super-resolution alone), as gate 2 settled; its own price and receipt line.
+- Used for the 21:9 stage selects. Never upscale text-bearing FLUX shots, which would drift letters; show them at native resolution.
 
-### 18.5 The shot list (proposed; approve in M2)
+### 18.5 The shot list (for gate 1)
 
-Each shot lists aspect, model and mode, and candidates (seeds to render, default 4 for SDXL and 3 for FLUX). Seeds are derived, as today, from a crc32 of the shot id (plus a candidate index), and recorded. SDXL prompts are at or under 55 words.
+**The data is `web/scripts/media/shots.json`; the document is `docs/media/shot-list.md`**, generated by `pnpm media:shot-list` with every prompt, its icon and source, and what the lab showed for it. 44 shots: 1,345 generations, $2.00 at customer prices. Each shot records:
 
-#### A. Stage: hero Resolve shots (SDXL Fast, 21:9 at 1536x640 and 9:16 at 768x1344, 4 candidates each, Upscale 2x on the 21:9 select)
+- `icon`: the cast member it reimagines (18.13);
+- `category` for feed shots (product, photoreal, social);
+- `lab`: what the icon lab showed, or "new gag" where only the icon was proven.
 
-Render all five; the stage cycles the best four. The **vertical version** replaces the placement clause with the one given, and "anamorphic wide shot" with "vertical cinematic shot".
+Seeds are derived, as before, from a crc32 of the shot id plus a candidate index, and recorded. Candidates default to 4 for SDXL and 3 for Sharp; a prop gag Sharp landed 1 time in 3 in the lab gets 4.
 
-- **A1 Lighthouse** (continuity with today's hero): "a lone lighthouse on a black basalt sea stack at blue hour, its beam a single cobalt ray through drifting sea mist, silky long exposure water, lighthouse on the right third, vast empty dark sky on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain"
-  - Vertical placement: "lighthouse in the lower third, vast empty dark sky above".
-- **A2 Perfume**: "a matte black glass perfume bottle on wet black slate, a thin cobalt rim light tracing its edges, fine mist and water droplets, bottle on the right third, empty black space on the left, luxury product photography, anamorphic wide shot, deep black shadows, crisp reflections"
-  - Vertical placement: "bottle in the lower third, empty black space above".
-- **A3 Alley** (fictional person): "a fictional young woman in a cobalt raincoat walking through a rain-soaked Tokyo alley at night, neon reflections on wet asphalt, woman on the right third, empty dark street on the left, anamorphic wide shot, 50mm, shallow depth of field, deep black shadows, 35mm film grain"
-  - Vertical placement: "woman in the lower third, dark rainy alley above".
-- **A4 Salt flat**: "a mint green vintage convertible parked on a white salt flat at dusk, thin water mirroring a deep indigo sky, car on the right third, vast empty horizon on the left, anamorphic wide shot, minimal, cinematic, deep black shadows, 35mm film grain"
-  - Vertical placement: "car in the lower third, deep indigo sky above".
-- **A5 Ramen**: "a steaming bowl of black sesame ramen on a dark walnut counter, a single shaft of cool blue window light, steam curling upward, bowl on the right third, empty dark space on the left, anamorphic wide shot, cinematic food photography, deep black shadows, 35mm film grain"
-  - Vertical placement: "bowl in the lower third, rising steam and darkness above".
+#### A. Stage: hero Resolve shots (SDXL Fast; 21:9 at 1536x640 and 9:16 at 768x1344; 4 candidates; Upscale 2x on the 21:9 select)
+
+Four figure gags in wide, dark scenes, subject on the right third (wide) or lower third (tall). The stage cycles all four; the two aspects of a shot share their prompt except for placement and "anamorphic wide shot" / "vertical cinematic shot".
+
+- **A1 Napoleon's commute:** Napoleon on an electric kick scooter down an empty Paris street at blue hour, cobalt headlight, wet cobblestones.
+- **A2 Lincoln's night bus:** Lincoln in his top hat and frock coat at a rain-soaked bus stop at night, takeaway coffee in hand, the shelter's cobalt light.
+- **A3 Beethoven's set:** Beethoven DJing in a nightclub booth, cobalt stage light through haze.
+- **A4 Cleopatra's road trip:** Cleopatra in her gold headdress driving a mint green convertible across a white salt flat at deep dusk (continuity with the first pass's salt flat).
 
 #### B. Same-quality pairs (SDXL Fast **and** Max at the same seed, 16:9 at 1344x768, 4 seeds each)
 
-The compare slider pairs Fast against Max at the same seed. **Selection rule:** of the 4 seeds, show the pair with the **median** pixel difference, never the closest one. Label it with the gate's measured average CLIP (no per-image claims).
+The compare slider pairs Fast against Max at the same seed. **Selection rule, unchanged:** of the 4 seeds, show the pair with the **median** pixel difference, never the closest one, labelled with the gate's measured average CLIP.
 
-- **B1 Fisherman**: "close-up portrait of a fictional elderly fisherman with weathered skin and a grey wool cap, a cobalt knit scarf, soft overcast window light, 85mm, shallow depth of field, documentary photography, deep black shadows, 35mm film grain"
-- **B2 Watch movement**: "macro photograph of an open mechanical watch movement, brass gears and ruby jewel bearings, a single cool blue light from the left, pure black background, crisp fine detail, luxury product photography"
-- **B3 Greenhouse**: "a sunlit greenhouse full of ferns and monstera leaves, humid haze and shafts of light, a single cobalt watering can on a wooden bench, interior photography, deep black shadows, 35mm film grain"
+- **B1 Lincoln's headshot** (portrait detail: beard, skin, fabric).
+- **B2 Beethoven's crate dig** (texture: record sleeves, hair).
+- **B3 The Scream at the till** (painted figure against a photoreal store).
 
-#### C. Modes: same prompt, every mode (1:1, 1024x1024)
+#### C. Modes: one prompt, every mode (1:1)
 
-Pick the seed from 4 Fast candidates, then render that seed in Draft and Max. Sharp (FLUX) gets the **same prompt text** with its own 3 candidates. FLUX is a different model, so a shared seed means nothing; say so in the UI.
+Pick the seed from 4 Fast candidates, then render that seed in Draft and Max. Sharp gets the **same prompt text** with its own candidates, and the UI says that FLUX is a different model, so a shared seed means nothing.
 
-- **C1 Matcha**: "a glass of iced matcha latte on a pale stone counter, soft morning light, condensation on the glass, one mint green straw, minimal food photography, deep black shadows"
-- **C2 Chef**: "a fictional chef plating a dessert in a dark restaurant kitchen, warm rim light, a cobalt enamel plate, tweezers placing a mint leaf, shallow depth of field, cinematic food photography"
+- **C1 The Thinker's laundry:** proven in all four modes.
+- **C2 Cleopatra's routine:** the skincare ad; the rubric rejects any candidate whose robe slips.
 
-#### D. Typography (FLUX Sharp only; 1:1, since FLUX serves square only; 3 candidates; letter-perfect or rejected)
+#### D. Typography (Sharp only; 1:1; 3 candidates; letter-perfect or rejected)
 
-- **D1 Poster** (1:1): "A minimalist concert poster on a matte black background. Large bold condensed sans-serif capitals in the upper third read "LATE SHOW" in electric cobalt blue. Below, a single glowing mint green neon ring floats over a dark stage with faint haze. Small white capitals at the bottom read "FRIDAY 11PM". Clean grid layout, generous margins, high contrast, subtle print texture, professional graphic design."
-- **D2 Storefront** (1:1): "A narrow coffee shop storefront at night in the rain, photographed straight on with a 35mm lens. A hand-painted sign above the door reads "SMALL BATCH" in cream serif letters. Warm light spills from the window onto wet cobblestones, and a single cobalt blue bicycle leans against the brick wall. Cinematic grade with deep, true blacks; fine 35mm film grain."
-- **D3 Can** (1:1): "Studio product photograph of a matte black aluminium can standing on wet black stone. The label reads "STILL WILD" in clean white sans-serif capitals above a thin mint green stripe. Cold droplets bead on the metal and a sharp cobalt rim light outlines the can against a pure black background. Advertising photography, crisp, high detail, shallow depth of field."
-- **D4 Thumbnail** (1:1): "A video thumbnail composition. On the right, a fictional young creator with an astonished expression holds up a small glowing cobalt cube in one hand. On the left, huge bold white sans-serif capitals read "IT WORKED". Dark charcoal background with a soft cobalt glow, strong rim light on the person, high contrast, crisp, colours limited to blue, white and black."
+Gag posters and packaging: the lettering is a product a customer would make, not a caption.
 
-#### E. Living feed additions (mixed aspect, 4 candidates; SDXL Fast unless marked)
+- **D1 Ludwig Live:** a concert poster, Beethoven behind DJ decks, "LUDWIG LIVE" and "ONE NIGHT ONLY".
+- **D2 Mona's:** the drive-thru with a neon "MONA'S" sign.
+- **D3 Big Wave:** a drinks can wrapped in the Great Wave, "BIG WAVE".
+- **D4 Thumbnail:** The Scream holding a receipt, "MY BILL??".
 
-Twelve new stills break the square grid. The 142 existing squares remain the bulk of the feed.
+#### E. Feed and model rows (22 shots)
 
-- **E1** (9:16) "a fictional skateboarder mid ollie against a cobalt blue painted wall, harsh noon sun, long hard shadow, low angle, motion frozen, streetwear lookbook photography, minimal, deep shadows"
-- **E2** (9:16) "a tall glass of sparkling yuzu soda on a black bar top, rising bubbles, a single mint green garnish, backlit, dark moody drink photography, deep black shadows"
-- **E3** (9:16) "a fictional ballet dancer in a white leotard leaping across an empty concrete studio, a single shaft of cool blue light, dust in the air, motion, editorial photography, deep black shadows, 35mm film grain"
-- **E4** (1:1, **FLUX Sharp**, 3 candidates; square since FLUX serves square only) "Square street photograph of a fictional woman in a long cream coat standing perfectly still in the middle of a crowded Shibuya crosswalk at dusk, while the crowd blurs around her in motion. Neon signs glow cobalt and white above the street. Shot on 35mm with a slow shutter, shallow depth of field, natural skin texture. Cinematic grade with deep, true blacks; fine 35mm film grain."
-- **E5** (9:16) "a single cobalt blue ceramic vase with dried pampas grass on a black plinth, hard side light, a long shadow across a textured plaster wall, minimal interior product photography"
-- **E6** (9:16) "a red fox sitting in fresh snow at night under a single streetlamp, falling snowflakes caught in cool blue light, telephoto, wildlife photography, deep black shadows"
-- **E7** (16:9) "aerial view of a lone road winding through black volcanic hills in Iceland, a single mint green camper van on the road, low cloud, moody drone photography, deep black shadows"
-- **E8** (16:9) "a minimalist home office at night, a large monitor glowing with soft cobalt light, rain on the window, plants, a warm desk lamp, cinematic interior photography, deep shadows, 35mm film grain"
-- **E9** (16:9) "a fictional barista pouring latte art in a dark cafe, close on the hands and the cup, warm tungsten light, a cobalt enamel milk jug, shallow depth of field, cinematic photography"
-- **E10** (1:1, **FLUX Sharp**, 3 candidates; square since FLUX serves square only) "Cinematic square shot of a vintage roadside diner at night on an empty desert highway. Its neon sign spells "OPEN" in mint green, and a single cobalt blue pickup truck is parked outside. A starry sky above, a long-exposure light trail along the road. Cinematic grade with deep, true blacks; fine 35mm film grain."
-- **E11** (16:9) "a humpback whale breaching at blue hour, spray frozen in the air, dark ocean, a single distant boat, telephoto wildlife photography, deep black shadows"
-- **E12** (16:9) "overhead shot of a sushi platter on a black slate board, a cobalt ceramic soy dish, chopsticks, minimal composition, high contrast food photography, deep black shadows"
+Eighteen squares, **four or more per mode, from at least two categories each**, so every mode's row on /models (lib/media `modeStills`) shows four different gags made in that mode (tests/shots.test.ts holds this). Four more in 9:16 and 16:9 break the grid.
 
-#### F. Motion loops (Fast unless marked; 24fps)
+| Mode | Shots |
+|---|---|
+| Draft | E1 Flat-pack (Napoleon), E2 House blend (Beethoven), E3 Snack break (The Thinker), E4 Beard trim (Lincoln) |
+| Fast | E5 Passport photo (Napoleon), E6 Headshot (Lincoln), E7 Espresso orchestra (Beethoven), E8 Skincare (Cleopatra) |
+| Max | E9 Front row (The Scream), E10 Leg day (The Thinker), E11 Lookbook (Napoleon), E12 Unboxing (Lincoln) |
+| Sharp | E13 Drive-thru (Mona Lisa), E14 Earbud (Pearl Earring), E15 Headset (Nefertiti), E16 Coupon (Mansa Musa), E17 Espresso wave (Great Wave), E18 Listing photo (American Gothic) |
+| Fast, 9:16 and 16:9 | E19 Headliner (Beethoven), E20 Morning run (Lincoln), E21 Monday call (The Scream), E22 Rush hour (The Thinker) |
 
-Seed loops (18.4.2), 96 frames each:
-- **F1** (1:1) "macro photograph of cobalt blue ink clouds blooming in clear water, soft white light, pure black background, fine detail, abstract"
-- **F2** (16:9) "tall wild grass at dusk under a deep indigo sky, glowing fireflies, soft mint green light, shallow depth of field, cinematic, 35mm film grain"
-- **F3** (1:1) "a liquid chrome sculpture on a black pedestal, flowing organic shape, cobalt reflections, studio product render, pure black background"
-- **F4** (16:9) "low sea fog drifting between black basalt cliffs at dawn, pale cobalt light, cinematic wide shot, deep black shadows, 35mm film grain"
-- **F9** (1:1, **FLUX Sharp**, for the FLUX model reel) "A slow-drifting cloud of fine cobalt and white powder suspended in pure black space, lit hard from the left so every particle catches the light. Macro photography, crisp detail, deep true blacks."
+**Brand jokes about prices** (Mansa Musa's coupon, The Scream's receipt) fit a site named for cents. Keep them to about one shot in six.
 
-Concept morphs (18.4.3); each key is a shot-list still:
-- **F5 Materials** (1:1): "a {ceramic | clear glass | polished chrome | matte cobalt} coffee mug on a black table, soft studio light, product photography, deep black shadows"
-- **F6 Seasons** (16:9): "a lone tree on a gentle hill under a wide sky, {spring cherry blossom | lush summer leaves | golden autumn leaves | bare branches in fresh snow}, cinematic wide shot, 35mm film grain"
-- **F7 Skyline** (16:9): "a city skyline across a calm river {at noon under a clear sky | at golden dusk | at night with glowing windows and cobalt reflections}, cinematic wide shot, deep shadows"
-- **F8 Colourways** (1:1): "a running shoe floating above a plain studio floor, {white | cobalt blue | mint green | black} colourway, soft shadow, clean product photography"
+#### F. Motion loops (24fps)
+
+- **F1 Wave in a cup** (1:1, Sharp seed loop, radius 0.35, the FLUX model reel): E17's prompt; spray and water breathe.
+- **F2 Great Wave at dusk** (16:9, SDXL seed loop): the print as a real ocean wave, Fuji in the distance. Untested: render its 2 candidates first and drop it if SDXL paints a print.
+- **F3 The Thinker's materials** (1:1, concept morph): bronze, white marble, clear glass, matte cobalt ceramic.
+- **F4 Nefertiti's materials** (1:1, concept morph): painted limestone, polished gold, white marble, cobalt glass.
+- **F5 Napoleon's day** (16:9, concept morph): crossing a Paris bridge at noon, at golden dusk, at night under cobalt lamps.
 
 #### G. Depth maps
 
-For every A select (both aspects) and the 8 strongest feed stills from E plus the existing set. No new renders.
+For every A select (both aspects) and the 8 strongest feed stills. No new renders.
 
-#### H. Studio empty-state Resolves (1:1, Fast, real speed)
+#### H. Studio empty-state Resolves (1:1, real speed)
 
-C1's select, plus `product-001` and `photoreal-024` from the existing showcase, reproduced from their recorded seeds.
+C1's select, E14 and E8, reproduced from their recorded seeds: the first thing a new visitor sees the studio make is a gag.
 
 #### K. Social and OG
 
-- **Social:** 9:16 at 1080x1920 and 1:1 at 1080x1080, H.264, 6 to 8 seconds: three Resolve cuts (A selects, 9:16), two morph loops (F5, F6) and one typography reveal (D1, square, letterboxed for 9:16).
-  - Each has the receipt and the Centshot wordmark burned in as an end card, with platform UI safe areas respected (top 12%, bottom 20%).
-  - Overlays are SVG rendered with sharp; no stock fonts beyond the brand fonts.
-- **OG:** one `next/og` card per page (home, pricing, models, each model page) built from stills, with the receipt chip.
+- **Social:** 9:16 at 1080x1920 and 1:1 at 1080x1080, H.264, 6 to 8 seconds:
+  - three Resolve cuts from the A selects (9:16), each ending on the gag;
+  - two morph loops (F3, F4);
+  - one typography reveal (D1, square, letterboxed for 9:16);
+  - one **before-and-after cut** per stage icon: the original (credited) wipes to ours, then the receipt.
+  - Each has the receipt and the Centshot wordmark burned in as an end card, with platform UI safe areas respected (top 12%, bottom 20%). Overlays are SVG rendered with sharp; no stock fonts beyond the brand fonts.
+- **OG:** one `next/og` card per page (home, pricing, models, each model page) built from the selects, with the receipt chip.
 
-### 18.6 Prompt lab (before the M2 gate)
+### 18.6 Prompt lab (done, 2026-10-27)
 
-Before asking for approval, render **A1, D1 and E7** at 2 candidates each (about 10 images). Put them in the approval note, to show the grade and grammar work on our engines. Fix the grammar, not the founder's taste, if they don't.
+Every icon in the cast was rendered in a gag scene in all four modes, then the misses rewritten and rendered again: 138 images, $0.44 billed. Results, sheets and the rules they produced: `docs/media/reimagined/lab.md`. The grammar in 18.3 is what the lab measured. **A new icon joins the cast only after a lab row of its own** (every mode, 2 seeds, its source image first in the row).
 
 ### 18.7 Tools and licences
 
 - **Generation:** our own engines only.
+- **Sources:** Wikimedia Commons, public-domain or CC0 files only (18.13), fetched through the Commons API and recorded in `icons.json` with file, page, licence and credit.
 - **Depth:** Depth Anything V2 **Small** (Apache-2.0).
 - **Previews:** TAESD for SDXL and TAEF1 for FLUX (MIT).
+- **Upscale:** Real-ESRGAN x2plus (BSD-3-Clause).
 - **Encoding:** ffmpeg with libsvtav1 (BSD) and libx264, run on our machines (not distributed).
-- **Images:** sharp (Apache-2.0) for posters and overlays.
+- **Images:** sharp (Apache-2.0) for posters, originals and overlays.
 
 Record each tool, version and licence in `docs/media/production-log.md`. Anything else needs approval.
 
@@ -1003,66 +1037,76 @@ Record each tool, version and licence in `docs/media/production-log.md`. Anythin
 
 The receipt rules (5.3, 11.3) extend to media:
 
-- Every frame was made by a model we sell, through the serving engines, and the manifest says which.
+- Every generated frame was made by a model we sell, through the serving engines, and the manifest says which.
 - **Still receipts:** the mode price, GPU seconds, model, mode and seed. Upscaled stills add "Upscaled 2x" with its price.
 - **Clip receipts count every frame:** "96 frames · Fast · $0.134 · 3m 07s of GPU". Resolve clips say "real speed". Anything retimed says so ("shown at 1/2 speed").
 - **Camera moves** (parallax) are labelled "camera move added" in the details drawer.
 - **Comparisons are never cherry-picked:** the median rule (18.5 B), the same prompt for every mode, and published averages, not best cases.
+- **Originals are never ours, and always say so** (18.15): "Original: <work>, <creator>. Public domain, via Wikimedia Commons." An original carries no receipt, no mode and no "Make this", and never appears without its label.
+- **No implied endorsement.** Icons are shown as what they are, famous works and historical figures reimagined; no copy says or suggests that anyone, or any museum, uses or recommends Centshot.
 - **Reproducibility:**
-  - Stills are reproducible through `/v1` (wide sizes once their engines are live).
+  - Stills are reproducible through `/v1`.
   - Clips are reproducible with `modal_media.py` and the recorded seeds and prompts.
-  - The "Make this" link opens the studio with the exact settings.
+  - The "Make this" link opens the studio with the exact settings, and **every shot's prompt passes the studio's own prompt check** (tests/moderation.test.ts), so it runs.
 
 ### 18.9 Manifest v2
 
-`lib/media/manifest.json` (replacing `lib/showcase/manifest.json`; migrate the existing 142 stills plus the hero batch). One record per item:
+`lib/media/manifest.json`, one record per item, as before:
 
-- **Identity:** `id`, `kind` (`still | resolve | seed-loop | concept-morph | social-cut`), `surfaces[]`.
+- **Identity:** `id`, `kind` (`still | resolve | seed-loop | concept-morph | social-cut | clip`), `surfaces[]`, `category`.
 - **Generation:** `aspect`, `width`, `height`, `model`, `mode`, `variantId`, `steps`, `guidance`, `seeds[]`, `prompts[]`, `negativePrompt`.
 - **Clips:** `frames`, `fps`, `timing` (`real-speed | retimed:<factor>`).
 - **Cost:** `priceMicros` (the sum over frames) and `gpuSeconds`.
 - **Post-processing:** `post[]` (each `{op: "upscale-2x" | "camera-move" | "overlay", priceMicros?, tool}`).
 - **Files:** `renditions{}` (each with url, bytes, codec, width) and `posters{}`.
 - **Provenance:** `depthMap?`, `sha256`, `createdAt`.
+- **New, the original:** `original?` = `{ icon, work, credit, license, sourcePage, renditions{} }`, from `icons.json`, on every item that reimagines an icon. The original's renditions are AVIF and WebP at 640 and 1080 widths, on media.centshot.ai.
 
 Tests:
 - prices equal frames times the mode price;
-- every person prompt says "fictional";
+- **every person prompt says "fictional" or names the cleared icon its shot reimagines**;
+- **every icon's source is public domain or CC0 on Wikimedia Commons, credited, and outside the guardrail list** (tests/shots.test.ts);
+- every shot prompt passes the studio's prompt check;
+- four square stills per mode, from two categories or more;
 - SDXL prompts are at or under 75 CLIP tokens;
 - budgets (17.8);
 - every URL is on media.centshot.ai;
-- a smoke check that HEADs every rendition.
+- a smoke check that HEADs every rendition, originals included.
 
 ### 18.10 Curation and the two gates
 
-- **Contact sheets** (`docs/media/review/<round>/`): one sheet per shot group with candidates side by side, labelled with seed and CLIP score against the prompt. Recommended picks are marked with a one-line reason each.
+- **Contact sheets** (`docs/media/review/<round>/`): one sheet per shot group, **each row starting with the icon's original**, candidates side by side, labelled with seed and CLIP score against the prompt. Recommended picks are marked with a one-line reason each.
 - **Rubric.** Reject for any of:
-  - the subject is missing or wrong;
+  - **the icon does not read as itself** at feed size (the test: would a stranger name it?);
+  - the joke's prop or situation is missing (the earbud, the coupon, the laundromat);
+  - a guardrail broken in the pixels: a slipped robe, a religious symbol (Sharp sometimes draws Nefertiti's crown ornament as a cross), anything that mocks a body;
   - anatomy errors (hands, eyes, teeth);
-  - garbled text (any, for FLUX typography shots);
-  - grade violations (a second invented accent, lifted blacks);
+  - garbled text (any, for typography shots);
+  - grade violations (a second invented accent, lifted blacks, a cartoon style);
   - a cluttered safe zone;
   - upscale hallucinations;
-  - a real-person, brand or logo resemblance;
+  - a resemblance to a real person outside the cast, a brand or a logo;
   - flicker or popping in loops;
   - flash-check failures.
-- **Gate 1 (M2): the shot list.** The founder approves prompts, aspects, modes and treatments.
-- **Gate 2 (M3): the selects.** The founder approves the sheets before encoding and upload.
-- **Dropped shots** leave the shot list, the manifest and storage, as they did on 2026-10-14.
+- **Gate 1: the shot list.** The founder approves prompts, icons, aspects, modes and treatments.
+- **Gate 2: the selects.** The founder approves the sheets before encoding and upload.
+- **Retiring the first pass.** When the gate-2 selects are uploaded, the 142 old stills and the first pass's media leave the manifest and storage in the same change (`pnpm media:remove`), so no surface ever mixes the two sets.
+- **Dropped shots** leave the shot list, the manifest and storage.
 
-### 18.11 Budget ($50 cap, decision 31)
+### 18.11 Budget (a new $50 cap for the Reimagined pass)
 
 | Item | Estimate |
 |---|---|
-| Wide and vertical engines: SDXL INT8, SDXL fp16, FLUX bf16; VAE encoder; adherence gates | $14 |
-| Previews and Upscale development and measurement | $4 |
-| Prompt lab plus about 170 candidate stills | $3 |
-| Morph loops (about 1,000 frames) and Resolve captures | $4 |
-| Warm-container idle overhead across sessions | $10 |
-| Reserve (re-renders after review) | $15 |
+| Icon lab, two rounds (done) | $0.44 |
+| Stills: about 140 candidates across A to E, three engines in parallel | $2 |
+| Loops: about 1,200 frames, plus morph extras | $4 |
+| Resolve captures (A, H) and Upscale on the A selects | $2 |
+| Warm-container overhead across sessions | $8 |
+| Video clips (18.16), when the Wan modes are live | $10 |
+| Reserve (re-renders after review) | $23 |
 
-- Log every GPU job (minutes, cost, purpose) in `docs/media/production-log.md`. Stop and report at $40 spent.
-- Stop every Modal app as soon as its batch finishes.
+- Log every GPU job (images or minutes, cost, purpose) in `docs/media/production-log.md`, under the Reimagined pass. Stop and report at $40 spent.
+- Stop every Modal app as soon as its batch finishes (`modal run` apps stop on their own).
 
 ### 18.12 Encoding recipes
 
@@ -1070,7 +1114,79 @@ Tests:
 - **H.264:** `-c:v libx264 -preset slow -crf 21 -profile:v high -pix_fmt yuv420p -movflags +faststart`.
 - **Resolve clips:** render a 60fps timeline from the step frames with real-time holds (18.4.1), then encode as above.
 - **Posters:** AVIF at quality 55 (effort 6) plus WebP at quality 78, at 640, 1080, 1920 and 2880 widths. The first frame for loops, the final frame for Resolve.
-- **Verify every encode:** check duration, dimensions, loop seam (first and last frames within a PSNR threshold for seed loops), the flash check, and the budget, before upload.
+- **Originals:** from the Commons file, resized (never upscaled) to 640 and 1080 widths, AVIF and WebP as posters, with no crop: a before-and-after letterboxes the original to the generated frame's aspect rather than cut the work.
+- **Verify every encode:** duration, dimensions, loop seam (first and last frames within a PSNR threshold for seed loops), the flash check, and the budget, before upload.
+
+### 18.13 The cast
+
+The cast is `web/scripts/media/icons.json`: one record per icon with its `work`, its visual `cues`, and its `source` (Commons file and page, licence, credit). A shot may depict a real person only by naming an icon from that file.
+
+| Icon | Source | SDXL | Sharp |
+|---|---|---|---|
+| Mona Lisa | Leonardo, 1503-1506 | weak | yes |
+| Girl with a Pearl Earring | Vermeer, c. 1665 | costume only | yes |
+| American Gothic | Grant Wood, 1930 | weak | yes |
+| The Scream | Munch, 1893 | as a painted figure | yes |
+| The Great Wave off Kanagawa | Hokusai, c. 1831 | as a print | yes |
+| The Thinker | Rodin, 1904 cast | yes | yes |
+| Napoleon Bonaparte | Jacques-Louis David, 1812 | yes | yes |
+| Abraham Lincoln | Alexander Gardner, 1863 | yes | weaker |
+| Cleopatra | portrait head, Altes Museum, 40-30 BC | by costume | by costume |
+| Nefertiti | Thutmose's bust, c. 1345 BC | the bust only | yes |
+| Mansa Musa | Catalan Atlas, 1375 | not in a scene | yes |
+| Ludwig van Beethoven | Joseph Karl Stieler, 1820 | yes | yes |
+
+**Who qualifies.** Every one of these, checked and recorded per icon before it joins:
+
+- **Artworks** whose creator died more than 70 years ago **and** that are public domain in the US (published before 1931, as of 2026: American Gothic qualified on 1 January 2026).
+- **Historical figures** dead for more than 70 years whose likeness no estate or company still licenses. Out for that reason: Einstein, Marilyn Monroe, Elvis, Frida Kahlo, Charlie Chaplin.
+- **No heritage-code works.** Italy's Cultural Heritage Code makes commercial use of images of state-held works subject to the museum's permission, enforced for Michelangelo's David against GQ Italia (Florence, 2023). No David, no Birth of Venus, no Uffizi or Accademia works. The Thinker took David's place.
+- **A free source image.** The original is shown on the site (18.15), so the Commons file must be public domain or CC0. A photograph of a sculpture carries the photographer's licence: use one released as public domain or CC0 (Nefertiti: CC0, not the better-known CC BY-SA photo).
+- **Not on the prompt check's list** of real people (`lib/moderation/real-people.ts`), or "Make this" would be refused.
+- **A lab row first** (18.6).
+- **A global cast.** Not only Western icons: Hokusai, Nefertiti, Cleopatra and Mansa Musa sit beside the Mona Lisa and Lincoln. Add from Asia, Africa and the Americas first when the cast grows.
+
+**Guardrails.** Reject any icon, gag or pixel that breaks one:
+
+- **No religious figures:** no Jesus, Muhammad, Buddha, saints, or deities still worshipped, and no religious symbols in frame.
+- **No tyrants or atrocities:** no Hitler, Stalin or their like, and no jokes about wars, battles lost, genocides or slavery. Conquerors whose name stands for mass killing (Genghis Khan) are out.
+- **Never about a death:** nothing that references how a figure died (Lincoln's theatre, Cleopatra's asp).
+- **Nothing sexual or demeaning:** no suggestive scenes or wardrobe, no ridicule of bodies, height, disability or ethnicity (no "short Napoleon" jokes, no jokes about Beethoven's deafness). The joke is the situation, never the person. Nude statues are clothed or framed from the chest up.
+- **No living brands or logos** in frame.
+
+`tests/shots.test.ts` holds the mechanical part: every shot's icon is in the cast, named in its prompt; every source is public domain or CC0 on Commons and credited; no prompt or icon matches the guardrail name list. The rest is the rubric's (18.10).
+
+### 18.14 The gag formula
+
+`icon + its cues + one ordinary modern situation that is a customer use case + the house grade`
+
+- **Ordinary and specific beats fantastical:** a self-checkout, a passport photo booth, a laundromat, flat-pack furniture. It is funnier, and it is what customers make.
+- **Deadpan, never wacky.** Shot like a prestige ad or a film still. No exaggerated expressions beyond the icon's own (The Scream may scream).
+- **The use case is visible:** product in hand and lit like an ad (the coffee bag, the earbud, the skincare jar), or the format itself (a headshot, a lookbook, a listing photo, a poster).
+- **One accent, and it often is the product:** the cobalt lanyard, the mint green running shoes.
+- **One joke per frame.** If the gag needs explaining, it fails the rubric.
+
+### 18.15 Before and after: the originals on the site
+
+The reconstruction is the hook, so visitors see it.
+
+- **Home: a "Reimagined" strip** after the stage: 3 or 4 pairs, each a drag slider from the original to ours (`CompareSlider`'s interaction), with the icon's name, the original's credit line, and our receipt with "Make this". Picks at gate 2, one per icon, the strongest likeness.
+- **Feed: an "Original" toggle** on every tile whose item has an `original`. It swaps the tile to the source image in place (a button, keyboard-operable, `aria-pressed`), and the details drawer shows the credit and licence. The receipt chip hides while the original shows.
+- **Originals are files we host** (media.centshot.ai), encoded per 18.12, never hotlinked.
+- **Labelled every time** (18.8): "Original: Mona Lisa, Leonardo da Vinci. Public domain, via Wikimedia Commons."
+- **Motion:** the slider's handle eases with the `gentle` spring; under reduced motion it starts at the midpoint and moves only on input.
+- **Built in the M3 media integration**, after gate 2: `original` in the manifest types and data, the strip on home, the toggle in `Feed`, and tests that every `original` has its credit, licence and renditions.
+
+### 18.16 Video (when the Wan modes are live)
+
+Clips follow the same cast, grade and guardrails, made on the served Wan engines so their receipts are real prices and times (`scripts/media/video-shots.json`, docs/video-launch-prompt.md 12). The first set, for its own gate:
+
+- **Napoleon's commute** (Cinema, text to video, 16:9): the scooter glides past the camera.
+- **Wave in a cup** (Quick, image to video from E17's select): the wave rises and breaks over the rim.
+- **The Thinker's laundry** (Quick, image to video from C1's select): the machine spins; he does not move.
+- **Drive-thru** (Cinema, image to video from E13's select): the Mona Lisa hands over the bag, faint smile.
+
+Image to video starts from our own selects, never from a source image, so every clip stays reproducible and ours. Motion keeps faces small or still: video flickers faces as loops do.
 
 ---
 

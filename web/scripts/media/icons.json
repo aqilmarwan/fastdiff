@@ -1,0 +1,164 @@
+{
+  "source": "docs/frontend-rebuild-prompt.md, section 18 (the Reimagined revision); every file checked on Wikimedia Commons 2026-10-27",
+  "icons": [
+    {
+      "id": "mona-lisa",
+      "name": "Mona Lisa",
+      "kind": "artwork",
+      "work": "Leonardo da Vinci, Mona Lisa, 1503-1506",
+      "cues": "faint smile, folded hands, dark veil over long dark hair, dark dress",
+      "source": {
+        "file": "File:Mona Lisa, by Leonardo da Vinci, from C2RMF retouched.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Mona_Lisa,_by_Leonardo_da_Vinci,_from_C2RMF_retouched.jpg",
+        "license": "Public domain",
+        "credit": "Leonardo da Vinci, Musée du Louvre"
+      }
+    },
+    {
+      "id": "pearl-earring",
+      "name": "Girl with a Pearl Earring",
+      "kind": "artwork",
+      "work": "Johannes Vermeer, Girl with a Pearl Earring, c. 1665",
+      "cues": "blue and yellow turban, glance over the shoulder, parted lips, one pearl earring",
+      "source": {
+        "file": "File:1665 Girl with a Pearl Earring.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:1665_Girl_with_a_Pearl_Earring.jpg",
+        "license": "Public domain",
+        "credit": "Johannes Vermeer, Mauritshuis"
+      }
+    },
+    {
+      "id": "american-gothic",
+      "name": "American Gothic",
+      "kind": "artwork",
+      "work": "Grant Wood, American Gothic, 1930",
+      "cues": "stern farmer with round glasses and pitchfork, woman with a centre-parted bun and cameo brooch",
+      "source": {
+        "file": "File:Grant Wood - American Gothic - Google Art Project.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Grant_Wood_-_American_Gothic_-_Google_Art_Project.jpg",
+        "license": "Public domain",
+        "credit": "Grant Wood, Art Institute of Chicago"
+      },
+      "note": "Published 1930: public domain in the US since 1 January 2026, and in life-plus-70 countries since 2013."
+    },
+    {
+      "id": "the-scream",
+      "name": "The Scream",
+      "kind": "artwork",
+      "work": "Edvard Munch, The Scream, 1893",
+      "cues": "bald, skull-like face, hands pressed to cheeks, mouth open, swirling orange sky",
+      "source": {
+        "file": "File:Edvard Munch, 1893, The Scream, oil, tempera and pastel on cardboard, 91 x 73 cm, National Gallery of Norway.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Edvard_Munch,_1893,_The_Scream,_oil,_tempera_and_pastel_on_cardboard,_91_x_73_cm,_National_Gallery_of_Norway.jpg",
+        "license": "Public domain",
+        "credit": "Edvard Munch, National Museum of Norway"
+      }
+    },
+    {
+      "id": "great-wave",
+      "name": "The Great Wave off Kanagawa",
+      "kind": "artwork",
+      "work": "Katsushika Hokusai, The Great Wave off Kanagawa, c. 1830-1832",
+      "cues": "towering Prussian-blue wave, claw-like white foam, woodblock print lines",
+      "source": {
+        "file": "File:Tsunami by hokusai 19th century.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg",
+        "license": "Public domain",
+        "credit": "Katsushika Hokusai, Metropolitan Museum of Art"
+      }
+    },
+    {
+      "id": "the-thinker",
+      "name": "The Thinker",
+      "kind": "artwork",
+      "work": "Auguste Rodin, The Thinker, 1904 cast",
+      "cues": "seated dark bronze figure, chin resting on the back of one hand, elbow on knee",
+      "source": {
+        "file": "File:The Thinker, Rodin.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:The_Thinker,_Rodin.jpg",
+        "license": "Public domain",
+        "credit": "Auguste Rodin; photograph by AndrewHorne, released into the public domain"
+      },
+      "note": "Chosen over Michelangelo's David: Italy's Cultural Heritage Code makes commercial use of David's image subject to the museum's permission, enforced by the Florence court against GQ Italia in 2023."
+    },
+    {
+      "id": "napoleon",
+      "name": "Napoleon Bonaparte",
+      "kind": "person",
+      "work": "Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812",
+      "cues": "black bicorne hat, dark military coat with gold epaulettes, hand tucked into the waistcoat",
+      "source": {
+        "file": "File:Jacques-Louis David - The Emperor Napoleon in His Study at the Tuileries - Google Art Project.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg",
+        "license": "Public domain",
+        "credit": "Jacques-Louis David, National Gallery of Art"
+      }
+    },
+    {
+      "id": "lincoln",
+      "name": "Abraham Lincoln",
+      "kind": "person",
+      "work": "Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863",
+      "cues": "chin beard without a moustache, gaunt face, black frock coat, black bow tie",
+      "source": {
+        "file": "File:Abraham Lincoln O-77 matte collodion print.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg",
+        "license": "Public domain",
+        "credit": "Alexander Gardner; print in the Five College and Historic Deerfield Museum Collections"
+      }
+    },
+    {
+      "id": "cleopatra",
+      "name": "Cleopatra",
+      "kind": "person",
+      "work": "Portrait head of Cleopatra VII, Altes Museum Berlin, 40-30 BC",
+      "cues": "ancient Egyptian queen, gold headdress, heavy black kohl eyeliner, braided black hair",
+      "source": {
+        "file": "File:Kleopatra-VII.-Altes-Museum-Berlin1.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Kleopatra-VII.-Altes-Museum-Berlin1.jpg",
+        "license": "Public domain",
+        "credit": "Portrait of Cleopatra VII, Altes Museum Berlin; photograph by Louis le Grand, released into the public domain"
+      },
+      "note": "No authentic painted portrait survives; models know her by costume, so the cues carry the recognition."
+    },
+    {
+      "id": "nefertiti",
+      "name": "Nefertiti",
+      "kind": "person",
+      "work": "Thutmose, Bust of Nefertiti, c. 1345 BC",
+      "cues": "tall flat-topped blue crown with a gold band, long elegant neck, painted bust",
+      "source": {
+        "file": "File:Nefertiti Bust Neues Museum Berlin.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Nefertiti_Bust_Neues_Museum_Berlin.jpg",
+        "license": "CC0",
+        "credit": "Bust of Nefertiti, Neues Museum Berlin; photograph by Ywpark2003, CC0"
+      }
+    },
+    {
+      "id": "mansa-musa",
+      "name": "Mansa Musa",
+      "kind": "person",
+      "work": "Abraham Cresques (attributed), Catalan Atlas, sheet 6, 1375",
+      "cues": "medieval king of Mali, gold crown, gold sceptre, holding a gold nugget",
+      "source": {
+        "file": "File:Catalan Atlas BNF Sheet 6 Mansa Musa.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Catalan_Atlas_BNF_Sheet_6_Mansa_Musa.jpg",
+        "license": "Public domain",
+        "credit": "Catalan Atlas, attributed to Abraham Cresques, Bibliothèque nationale de France"
+      }
+    },
+    {
+      "id": "beethoven",
+      "name": "Ludwig van Beethoven",
+      "kind": "person",
+      "work": "Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820",
+      "cues": "wild swept grey hair, stern frown, dark coat, white cravat",
+      "source": {
+        "file": "File:Beethoven.jpg",
+        "page": "https://commons.wikimedia.org/wiki/File:Beethoven.jpg",
+        "license": "Public domain",
+        "credit": "Joseph Karl Stieler, Beethoven-Haus Bonn"
+      }
+    }
+  ]
+}
