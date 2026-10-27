@@ -2248,8 +2248,43 @@ measurement rather than an argument.
 
 ### The Lightning gate: the price passes, and the motion result was my bug
 
-> **RETRACTED 2026-10-27, same day.** The motion numbers below were measured
-> with the wrong sampler. Lightning's published workflow sets
+> **RETRACTION WITHDRAWN, same day, after testing it.** The motion numbers
+> below stand. The retraction immediately under this line was itself wrong, and
+> both errors are left in place because the sequence is the lesson.
+>
+> The hypothesis was that the wrong sampler caused the motion loss. It is
+> falsified. Re-rendered with Lightning's own settings - euler,
+> `FlowMatchEulerDiscreteScheduler` at shift 5.0, cfg 1 - the flow is
+> **identical**:
+>
+> | | full res | half | quarter |
+> |---|---|---|---|
+> | bf16 reference | 18.45 | 31.85 | 34.93 |
+> | Lightning, UniPC + shift 3.0 | 2.04 | 2.03 | 1.90 |
+> | **Lightning, euler + shift 5.0** | **2.05** | **2.13** | **2.05** |
+>
+> All three of Lightning's documented settings are now matched - cfg 1, euler at
+> shift 5.0, and the 2+2 expert split its step-2-of-4 rule implies - and the
+> motion is still about a ninth of the reference's. **So the motion loss is a
+> property of the 4-step distillation, not of my configuration**, and the
+> original gate verdict holds: Cinema does not launch at 4 steps.
+>
+> **Two errors, opposite directions, same cause.** The first was concluding from
+> a run whose sampler I had not read. The second was retracting a measured
+> result on the strength of a hypothesis I had not tested - and the right move,
+> which I had written down earlier in this session and did not follow, was to
+> name the confound, test it, and leave the finding standing until the test came
+> back. A measurement is not refuted by a plausible story about it.
+>
+> Also worth keeping: the model card's claim that the model "retains excellent
+> motion dynamics" at 4 steps does not hold on this prompt, seed set and
+> envelope. That is a disagreement with the authors, measured four ways, not a
+> reason to assume our setup is wrong a third time.
+
+---
+
+> **The superseded retraction, kept for the record.** The motion numbers below
+> were measured with the wrong sampler. Lightning's published workflow sets
 > `ModelSamplingSD3: 5.0` - a flow-match **shift of 5.0** - and samples with
 > **euler** on the `simple` schedule. This checkpoint ships
 > `UniPCMultistepScheduler` with **`flow_shift = 3.0`**, and I used the default
