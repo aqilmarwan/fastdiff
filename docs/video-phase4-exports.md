@@ -2246,6 +2246,83 @@ if 4 steps fails it, 8 steps is already over the line at $0.122. That is the
 decision the gate is designed to force, and it should be reached with a
 measurement rather than an argument.
 
+### The Lightning gate: the price passes, 4 steps fails on motion
+
+Measured 2026-10-27, four paired seeds against the bf16 full-step reference at
+the same seeds, 1280x720 / 81f.
+
+**The price is settled on a measurement rather than a projection.** Lightning
+4-step runs without CFG, which the render verified rather than assumed - 4
+transformer calls for 4 steps, 2 high-noise and 2 low-noise:
+
+| seed | seconds | GPU at $4/hr |
+|---|---|---|
+| 20261019 | 64 | $0.0711 |
+| 20261020 | 62 | $0.0688 |
+| 20261021 | 62 | $0.0689 |
+| 20261022 | 62 | $0.0690 |
+
+**$0.069 a clip against a $0.10 line**, in PyTorch, before the FP8 engine takes
+another quarter off. The launch doc projected 62 s and $0.068 by scaling the
+full-step run, which is within 2%.
+
+**And the quality gate fails, decisively, on the metric it was built to
+protect:**
+
+| metric | mean delta | relative | split | paired t |
+|---|---|---|---|---|
+| **motion_energy** | -9.6764 | **-86.15%** | **4 down / 0 up** | **-9.71** |
+| jerk | -7.5030 | -91.55% | 4 down / 0 up | -9.99 |
+| warp_residual | -4.1900 | -52.70% | 4 down / 0 up | -3.79 |
+| flicker | -1.2278 | -27.90% | 4 down / 0 up | -3.69 |
+
+Three degrees of freedom need `t = 3.18`. Motion energy clears it five-fold in
+the wrong direction.
+
+**Note what a careless reading would conclude.** Flicker, warp residual and
+jerk all fell, and on those metrics lower is better - three of four metrics
+"improved". They improved because the clip stopped moving. This is exactly the
+trade Phase 3 catalogued and exactly why `motion_energy` is reported and never
+scored, and why the launch gate requires it *scored* here.
+
+**Two checks that nearly sent this the wrong way, and the one that settled it.**
+Raw frame differences are *unchanged* - |f80-f0| is 67.9 for Lightning against
+58.7 for the reference - and the Lightning clip is **2 to 3x sharper**
+(laplacian variance 286/224/188 against 120/55/85). Neither is consistent with
+"a still clip", and on that basis the metric looked like an artifact of
+high-frequency detail defeating a coarse-to-fine tracker.
+
+Optical flow at three scales settles it:
+
+| | full res | half | quarter |
+|---|---|---|---|
+| bf16 reference | 18.45 | 31.85 | 34.93 |
+| Lightning 4-step | **2.04** | **2.03** | **1.90** |
+
+The reference's flow *rises* as the image is coarsened, which is what large
+displacements do. Lightning's is flat at about 2 px per frame at every scale. A
+tracking artifact would recover at coarse scale; this does not. **The motion
+loss is real** - 9 to 17x less coherent displacement - and the high pixel deltas
+are content that *changes without displacing*: sharp, churning texture on a
+nearly static shot. Measuring change and calling it motion is the mistake that
+check was for.
+
+**So Cinema does not launch at 4 steps** (decision 4, and gate item 4's motion
+band). The remaining question is whether more steps buy the motion back inside
+the price, and this is where the FP8 work changes the arithmetic the launch doc
+used:
+
+| Lightning steps | PyTorch | on the FP8 engine | against $0.10 |
+|---|---|---|---|
+| 4 | $0.069 | ~$0.053 | under, **fails motion** |
+| 6 | ~$0.098 | ~$0.073 | under |
+| 8 | $0.127 | **~$0.093** | **under** |
+
+The doc rejected 8 steps at $0.122, scaled from the PyTorch run. On the FP8
+engine it is about $0.093 - under the line. So the gate's question is no longer
+"4 steps or nothing"; it is how many steps restore the motion band while
+staying under ten cents, and FP8 is what buys those steps.
+
 ### Still owed regardless
 
 * **The fp16 quality re-baseline**, which the estimate did not include because
