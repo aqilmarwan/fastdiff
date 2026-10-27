@@ -3854,7 +3854,8 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
                          repo: str = WAN_CANDIDATES[0], prompt_index: int = 0,
                          seed: int = 20261019, seeds: str = "", runs: int = 1,
                          run_offset: int = 0, shift: float = 5.0,
-                         euler: bool = True, height: int = 720,
+                         euler: bool = True, subdir: str = "",
+                         height: int = 720,
                          width: int = 1280, frames: int = 81,
                          gif: bool = True, fp32_vae: bool = True,
                          tile_vae: bool = True) -> dict:
@@ -3903,7 +3904,7 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
             repo, subfolder="vae", torch_dtype=torch.float32)
     pipe = WanPipeline.from_pretrained(repo, **kwargs)
 
-    fused = fuse_lightning(pipe, task=task, scale=scale)
+    fused = fuse_lightning(pipe, task=task, scale=scale, subdir=subdir)
     for role, entry in fused["experts"].items():
         print(f"[light] {role}: {entry['keys']} LoRA keys, "
               f"{entry['moved']}/{entry['sampled']} sampled weights moved",
@@ -3935,7 +3936,7 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
     print(f"[light] loaded and fused in {load_seconds:.0f}s", flush=True)
 
     out: dict = {"repo": repo, "task": task, "scale": scale, "steps": steps,
-                 "shift": shift, "euler": euler,
+                 "subdir": fused["subdir"], "shift": shift, "euler": euler,
                  "scheduler": type(pipe.scheduler).__name__,
                  "prompt": prompt, "height": height, "width": width,
                  "frames": frames, "seed": seed, "fused": fused,
@@ -4295,4 +4296,77 @@ def read_lightning_workflow(
         out["all_types"] = types
         print(f"[wf] no sampler nodes matched; types present: {types}",
               flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=600)
+def list_lightning_variants() -> dict:
+    """Every Lightning variant with per-expert weights, and its workflow shift.
+
+    CPU only. The phase concluded "Cinema does not launch on Wan2.2-Lightning"
+    after testing one variant, Seko-V1.1. The repo carries several, and the
+    README ships a `v1.1-vs-250928.mp4` comparison, which implies they trade off
+    differently. A negative result about one checkpoint is not a negative result
+    about the family, and the difference is a few minutes of GPU per variant.
+    """
+    import json
+
+    from huggingface_hub import HfApi, hf_hub_download
+
+    repo = "lightx2v/Wan2.2-Lightning"
+    api = HfApi()
+    info = api.model_info(repo)
+    names = [s.rfilename for s in (info.siblings or [])]
+
+    variants: dict = {}
+    for n in names:
+        if "/" not in n:
+            continue
+        subdir, leaf = n.split("/", 1)
+        v = variants.setdefault(subdir, {"experts": [], "other": []})
+        if leaf.endswith(".safetensors"):
+            v["experts"].append(leaf)
+        else:
+            v["other"].append(leaf)
+
+    out: dict = {"repo": repo, "variants": {}}
+    for subdir in sorted(variants):
+        v = variants[subdir]
+        both = sorted(e for e in v["experts"]
+                      if "high_noise" in e or "low_noise" in e)
+        task = "i2v" if "I2V" in subdir else "t2v"
+        row = {"task": task, "expert_files": both,
+               "complete": len(both) >= 2, "other": v["other"][:4]}
+        # The shift its own workflow asks for, where one is published.
+        wf = [o for o in v["other"] if o.endswith("NativeComfy.json")]
+        if wf:
+            try:
+                path = hf_hub_download(repo, f"{subdir}/{wf[0]}")
+                with open(path, errors="replace") as fh:
+                    text = fh.read()
+                blob = json.loads(text)
+                seq = blob.get("nodes", []) if isinstance(blob, dict) else []
+                shifts, steps = [], []
+                for node in seq:
+                    t = str(node.get("type", ""))
+                    wv = node.get("widgets_values") or []
+                    if "ModelSamplingSD3" in t and wv:
+                        shifts.append(wv[0])
+                    if "KSampler" in t and len(wv) > 3:
+                        steps.append(wv[3])
+                row["workflow_shift"] = shifts[:1]
+                row["workflow_steps"] = steps[:1]
+            except Exception as exc:  # noqa: BLE001
+                row["workflow_error"] = str(exc)[:120]
+        out["variants"][subdir] = row
+        mark = "OK " if row["complete"] else "   "
+        print(f"[var] {mark}{subdir}", flush=True)
+        print(f"[var]      task {task}, experts {len(both)}, "
+              f"shift {row.get('workflow_shift')}, "
+              f"steps {row.get('workflow_steps')}", flush=True)
+
+    usable = [k for k, v in out["variants"].items()
+              if v["complete"] and v["task"] == "t2v"]
+    out["usable_t2v"] = usable
+    print(f"[var] usable T2V variants with both experts: {usable}", flush=True)
     return out

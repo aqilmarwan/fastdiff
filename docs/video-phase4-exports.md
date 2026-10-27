@@ -2390,7 +2390,38 @@ engine it is about $0.093 - under the line. So the gate's question is no longer
 "4 steps or nothing"; it is how many steps restore the motion band while
 staying under ten cents, and FP8 is what buys those steps.
 
-### Lightning: the final answer is a 2x2, and the price was never the constraint
+### The variant was the variable: Seko-V2.0 has 4.8x the motion of V1.1
+
+> **The 2x2 below tested the wrong axis.** It varied step count and sampler -
+> neither of which mattered - while holding the checkpoint fixed at
+> `Seko-V1.1`. The repo ships four usable 4-step T2V LoRAs, and they are not
+> alike:
+>
+> | variant | flow, full / half / quarter | share of reference | cost |
+> |---|---|---|---|
+> | bf16 reference, 40 steps | 18.45 / 31.85 / 34.93 | - | $0.97 |
+> | **Seko-V2.0** | **9.85 / 12.66 / 12.56** | **53%** | **$0.0707** |
+> | 250928 | 4.90 / 5.22 / 5.12 | 27% | $0.0709 |
+> | Seko-V1.1 | 2.05 / 2.13 / 2.05 | 11% | $0.0707 |
+>
+> **Seko-V2.0 carries 4.8x the motion of V1.1 at identical cost** - same four
+> transformer calls, same 64 s, same seven cents. So "Cinema does not launch on
+> Wan2.2-Lightning" was wrong as written: it was true of V1.1, which is one of
+> four checkpoints and not the newest.
+>
+> Four configurations of one LoRA turned out to be worth less than one
+> configuration of four LoRAs. The 2x2 was rigorous about the axes I had already
+> thought of, which is the easy kind of rigour - and the fingerprints should have
+> hinted at it, since each variant moves a different number of sampled weights
+> (V1.1 6/8 and 6/8, the others 5/8 and 7/8, 7/8 and 7/8). Different module
+> coverage means genuinely different LoRAs, not relabels.
+>
+> V2.0 at 53% of the reference's flow is in the territory Phase 3 measured for
+> CFG distillation (-49.7%), which was recorded as a real cost rather than a
+> disqualifying one. Whether it clears the gate's motion band is the paired test
+> below, not this single-clip flow.
+
+### The superseded 2x2: step count and sampler, neither of which mattered
 
 Four configurations, four paired seeds each, against the bf16 full-step
 reference at the same seeds. Sixteen clips.

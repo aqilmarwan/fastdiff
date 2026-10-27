@@ -3905,7 +3905,7 @@ def weight_fingerprint(module, limit: int = 8, block: str = "blocks.0.") -> dict
 
 
 def fuse_lightning(pipe, task: str = "t2v", scale: float = 1.0,
-                   repo: str = LIGHTNING_REPO) -> dict:
+                   repo: str = LIGHTNING_REPO, subdir: str = "") -> dict:
     """Fuse the per-expert Lightning LoRA into both Wan experts, and prove it.
 
     `load_lora_into_transformer` takes the target transformer explicitly - read
@@ -3917,7 +3917,11 @@ def fuse_lightning(pipe, task: str = "t2v", scale: float = 1.0,
     steps, and only falls apart at 4 - where the step count would take the
     blame.
     """
-    subdir = LIGHTNING_DIRS[task]
+    # `subdir` names the variant explicitly. The repo ships several 4-step T2V
+    # LoRAs (Seko-V1, V1.1, V2.0, 250928) and they do not behave alike - a
+    # negative result on one is not a negative result on the family, which this
+    # phase briefly asserted anyway.
+    subdir = subdir or LIGHTNING_DIRS[task]
     report: dict = {"repo": repo, "subdir": subdir, "scale": scale,
                     "experts": {}}
 
