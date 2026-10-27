@@ -3974,3 +3974,59 @@ def fuse_lightning(pipe, task: str = "t2v", scale: float = 1.0,
         log.info("%s: %d of %d sampled weights moved", role, len(moved),
                  len(before[role]))
     return report
+
+
+def fuse_lightning_expert(transformer, role: str, subdir: str,
+                          scale: float = 1.0, repo: str = LIGHTNING_REPO,
+                          limit: int = 8) -> dict:
+    """Fuse one expert's Lightning LoRA into a bare transformer.
+
+    The export and calibration stages load a single expert
+    (`from_pretrained(subfolder="transformer"|"transformer_2")`) rather than a
+    pipeline, so the pipeline-level `fuse_lightning` does not apply. The model
+    class carries `load_lora_adapter` and `fuse_lora` from `PeftAdapterMixin` -
+    checked against diffusers, not assumed - so one expert can be fused without
+    materialising the other, which matters when the other is 28 GB.
+
+    Same two guards as the pipeline path, for the same reason: a key-format
+    mismatch is a warning in diffusers, and an unfused model exports and
+    quantises perfectly well while producing a clip that is wrong only in ways
+    a step count would be blamed for.
+    """
+    from diffusers import WanPipeline
+
+    if role not in ("high_noise", "low_noise"):
+        raise ValueError(f"role must be high_noise or low_noise, got {role!r}")
+
+    weight_name = f"{subdir}/{role}_model.safetensors"
+    state = WanPipeline.lora_state_dict(repo, weight_name=weight_name)
+    if isinstance(state, tuple):
+        state = state[0]
+    raw = [k for k in state if k.startswith("diffusion_model.")]
+    if raw:
+        raise RuntimeError(
+            f"{role}: {len(raw)} of {len(state)} LoRA keys still carry the "
+            f"`diffusion_model.` prefix, so diffusers did not convert them to "
+            f"its own module naming. Loading them would match nothing and "
+            f"report success. First: {raw[0]}")
+
+    before = weight_fingerprint(transformer, limit=limit)
+    transformer.load_lora_adapter(state, adapter_name=f"lightning_{role}")
+    transformer.fuse_lora(lora_scale=scale)
+    after = weight_fingerprint(transformer, limit=limit)
+
+    moved = [k for k in before
+             if k in after and abs(after[k] - before[k]) > 1e-3]
+    report = {"repo": repo, "subdir": subdir, "role": role, "scale": scale,
+              "weight_name": weight_name, "keys": len(state),
+              "sampled": len(before), "moved": len(moved)}
+    if not moved:
+        raise RuntimeError(
+            f"{role}: fusing {weight_name} changed none of {len(before)} "
+            f"sampled weights. The LoRA did not land, and an unfused model "
+            f"exports and quantises without complaint - so this is checked "
+            f"here rather than discovered as a bad clip after several hours of "
+            f"pipeline.")
+    log.info("%s: fused %s, %d LoRA keys, %d of %d sampled weights moved",
+             role, subdir, len(state), len(moved), len(before))
+    return report

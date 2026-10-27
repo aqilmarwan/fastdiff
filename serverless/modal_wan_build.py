@@ -81,6 +81,10 @@ export_image = (
         # and the dynamo exporter cannot trace a quantised model at all.
         "nvidia-modelopt[onnx]>=0.46",
         "pulp",
+        # diffusers imports peft lazily inside load_lora_adapter, so a missing
+        # peft surfaces only once a LoRA is loaded. The Lightning fuse runs in
+        # both the export and the calibration stage, which use this image.
+        "peft>=0.14",
         "ftfy",
         extra_index_url="https://download.pytorch.org/whl/cu128",
     )
@@ -757,6 +761,7 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                          legacy: bool = False,
                          precision: str = "bf16",
                          optimize: bool = False,
+                         lightning: str = "", lora_scale: float = 1.0,
                          tag: str = "") -> dict:
     """The high-precision ONNX for one Wan expert. CPU, one expert per call.
 
@@ -818,6 +823,20 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
 
     tf = cls.from_pretrained(repo, subfolder=subfolder,
                              dtype=dtypes[precision]).eval()
+
+    # Lightning fused before anything is traced. The LoRA rewrites the weights
+    # the graph will carry, so fusing after export would quantise the base model
+    # and ship an engine that is not the model that passed the gate.
+    fused = None
+    if lightning:
+        from video_engines import fuse_lightning_expert
+
+        role = "high_noise" if expert == "high_noise" else "low_noise"
+        fused = fuse_lightning_expert(tf, role, lightning, scale=lora_scale)
+        print(f"[exp] fused {lightning} {role}: {fused['keys']} LoRA keys, "
+              f"{fused['moved']}/{fused['sampled']} sampled weights moved",
+              flush=True)
+
     n = sum(p.numel() for p in tf.parameters())
     # Measured, not asserted. "28.6 GB bf16" was this function's own arithmetic
     # and said nothing about what was actually loaded, while the export failed
@@ -849,6 +868,10 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                                       optimize=optimize)
     result["expert"] = expert
     result["subfolder"] = subfolder
+    # Recorded in the graph's own result so a later reader can tell a fused
+    # export from a base one without inferring it from the directory name.
+    result["lightning"] = lightning or None
+    result["lightning_fuse"] = fused
     result["params"] = n
     profiles = {k: [list(s) for s in v]
                 for k, v in video_profiles(spec, shape).items()}
@@ -2279,7 +2302,7 @@ def build_wan_plan(precision: str = "fp16",
                    keep_list: str = "conservative",
                    height: int = 720, width: int = 1280,
                    frames: int = 81, reference: str = "fp16",
-                   force: bool = False,
+                   force: bool = False, tag: str = "",
                    workspace_gib: int = 64) -> dict:
     """Build one TensorRT plan, and price it against its reference. Section 8.5.
 
@@ -2318,8 +2341,9 @@ def build_wan_plan(precision: str = "fp16",
     root, out = pathlib.Path("/onnx"), pathlib.Path("/engines")
 
     def directory(prec: str) -> pathlib.Path:
-        return root / (f"{stem}-fp8-{keep_list}-{expert}" if prec == "fp8"
-                       else f"{stem}-{prec}-{expert}")
+        suffix = f"-{tag}" if tag else ""
+        return root / (f"{stem}-fp8-{keep_list}-{expert}{suffix}"
+                       if prec == "fp8" else f"{stem}-{prec}-{expert}{suffix}")
 
     onnx_dir = directory(precision)
     if not (onnx_dir / "transformer.onnx").exists():
@@ -2560,7 +2584,8 @@ def inspect_amax_guard() -> dict:
               memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
 def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
                      precision: str = "fp16", samples: int = 8,
-                     force: bool = False) -> dict:
+                     lightning: str = "", lora_scale: float = 1.0,
+                     tag: str = "", force: bool = False) -> dict:
     """Per-module amax for one Wan expert, in PyTorch. The FP8 scales.
 
     Replaces the calibration half of a route that cannot run here. ModelOpt's
@@ -2600,7 +2625,14 @@ def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
 
     root = pathlib.Path("/onnx")
     calib_dir = root / f"{spec.name}-calibration"
-    out = root / f"{spec.name}-amax-{precision}-{expert}.json"
+    # Variant-scoped. Fusing Lightning rewrites every targeted weight, so its
+    # per-module amax is a different measurement from the base model's; writing
+    # both to one filename would silently quantise the fused graph with the
+    # base model's scales. That is the precise shape of error this phase has
+    # been bitten by repeatedly, and it would present as "the distillation does
+    # not survive quantisation".
+    suffix = f"-{tag}" if tag else ""
+    out = root / f"{spec.name}-amax-{precision}-{expert}{suffix}.json"
     if out.exists() and not force:
         print(f"[amax] already captured, reusing {out}", flush=True)
         return {**json.loads(out.read_text()), "reused": True}
@@ -2619,6 +2651,18 @@ def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
     cls = getattr(diffusers, cfg["_class_name"])
     tf = cls.from_pretrained(repo, subfolder=subfolder,
                              dtype=dtypes[precision]).to("cuda").eval()
+
+    # Fused before the forwards that measure amax, for the same reason the
+    # export fuses before tracing: these scales describe the weights the engine
+    # will carry, and the base model's weights are not those.
+    fused = None
+    if lightning:
+        from video_engines import fuse_lightning_expert
+
+        fused = fuse_lightning_expert(tf, expert, lightning, scale=lora_scale)
+        print(f"[amax] fused {lightning} {expert}: {fused['keys']} LoRA keys, "
+              f"{fused['moved']}/{fused['sampled']} sampled weights moved",
+              flush=True)
     print(f"[amax] {cfg['_class_name']} {expert} in {precision}, "
           f"{sum(p.numel() for p in tf.parameters()) / 1e9:.2f}B params",
           flush=True)
@@ -2650,7 +2694,7 @@ def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
 def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
                   height: int = 720, width: int = 1280, frames: int = 81,
                   precision: str = "fp16", force: bool = False,
-                  demote_fp32: bool = True) -> dict:
+                  tag: str = "", demote_fp32: bool = True) -> dict:
     """Write the FP8 graph from PyTorch-captured scales. CPU, no ModelOpt.
 
     The second half of the route that replaces the blocked one. The reference
@@ -2688,10 +2732,15 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
     subfolder = "transformer" if expert == "high_noise" else "transformer_2"
     shape = latent_shape(spec, height, width, frames)
     root = pathlib.Path("/onnx")
+    # `tag` carries a variant through every artifact: the source graph, the
+    # scales, and the FP8 output. The scales are the dangerous one - fusing
+    # Lightning rewrites the weights, so the base model's amax would quantise
+    # the fused graph with scales measured on different tensors, silently.
     stem = f"{spec.name}-{width}x{height}-{frames}f"
-    src_dir = root / f"{stem}-{precision}-{expert}"
-    out = root / f"{stem}-fp8-{keep_list}-{expert}"
-    amax_path = root / f"{spec.name}-amax-{precision}-{expert}.json"
+    suffix = f"-{tag}" if tag else ""
+    src_dir = root / f"{stem}-{precision}-{expert}{suffix}"
+    out = root / f"{stem}-fp8-{keep_list}-{expert}{suffix}"
+    amax_path = root / f"{spec.name}-amax-{precision}-{expert}{suffix}.json"
 
     if (out / "transformer.onnx").exists() and not force:
         print(f"[fp8] already written, reusing {out}", flush=True)
@@ -4369,4 +4418,48 @@ def list_lightning_variants() -> dict:
               if v["complete"] and v["task"] == "t2v"]
     out["usable_t2v"] = usable
     print(f"[var] usable T2V variants with both experts: {usable}", flush=True)
+    return out
+
+
+@app.function(image=probe_image, timeout=600)
+def inspect_transformer_lora_api() -> dict:
+    """Can a bare WanTransformer3DModel load and fuse a LoRA on its own?
+
+    CPU only, no weights. The export and calibration stages load one expert's
+    transformer directly (`from_pretrained(subfolder=...)`), not a pipeline, so
+    the pipeline-level fuse that is already tested does not apply. Either the
+    model class carries `load_lora_adapter` and `fuse_lora` from
+    PeftAdapterMixin, or those stages have to build a pipeline just to fuse -
+    which costs both experts' weights to quantise one.
+    """
+    import inspect
+    import json
+
+    try:
+        from diffusers import WanTransformer3DModel
+    except ImportError as exc:
+        return {"error": f"WanTransformer3DModel unavailable: {exc}"}
+
+    out: dict = {"mro": [c.__name__ for c in WanTransformer3DModel.__mro__][:10]}
+    out["lora_methods"] = sorted(
+        n for n in dir(WanTransformer3DModel)
+        if "lora" in n.lower() and not n.startswith("__"))
+    print(f"[tfl] mro: {out['mro']}", flush=True)
+    print(f"[tfl] lora methods: {out['lora_methods']}", flush=True)
+
+    for name in ("load_lora_adapter", "fuse_lora", "unload_lora",
+                 "set_adapters", "delete_adapters"):
+        fn = getattr(WanTransformer3DModel, name, None)
+        if fn is None:
+            out[name] = "absent"
+            print(f"[tfl] {name}: ABSENT", flush=True)
+            continue
+        try:
+            sig = str(inspect.signature(fn))
+        except (TypeError, ValueError) as exc:
+            sig = f"unavailable: {exc}"
+        out[name] = sig
+        print(f"[tfl] {name}{sig}", flush=True)
+
+    print("[tfl] " + json.dumps(out, indent=2)[:1200], flush=True)
     return out
