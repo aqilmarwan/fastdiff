@@ -877,7 +877,7 @@ Every prompt carries this house look unless the shot list says otherwise. **It i
 - **The prompt is the caption.** Each tile shows its prompt, so write it to be read: icon and situation first, in plain words a visitor enjoys; lens and grade words last.
 
 **SDXL (Draft, Fast, Max):**
-- **Length:** the CLIP text encoders read **77 tokens**, and the rest is silently dropped. Keep every SDXL prompt **at or under 55 words and 75 tokens**, start and end tokens included: tests/shots.test.ts counts them with CLIP's own tokenizer (tests/clip-tokens.ts) and fails above 75. Words are no proxy: 53 words came to 80 tokens in this pass.
+- **Length:** the CLIP text encoders read **77 tokens**, and the rest is silently dropped. Keep every SDXL prompt **at or under 55 words and 75 tokens** (77 positions with the start and end tokens). `web/tests/shots.test.ts` counts them in CI with a port of CLIP's tokenizer (`tests/clip-tokens.ts`); `pipelines/tests/test_shot_prompts.py` makes the same check with transformers, locally only: CI skips `pipelines/tests`, whose other tests need torch. Words are no proxy: 53 words came to 78 prompt tokens in this pass.
 - **Order matters**, because early tokens weigh most: icon and cues, then the situation, then setting, then accent and light, then placement, then lens, then grade words.
 - **Negative prompt:** the shared one ("text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated").
 - **Settings:** guidance 6.5. Steps follow the mode.

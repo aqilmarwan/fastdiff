@@ -60,8 +60,8 @@ describe("the shot list", () => {
       }
       if (icon) expect(named(prompt, icon), `${shot.id} does not name ${icon.name}`).toBe(true);
       expect(prompt, shot.id).not.toMatch(EXCLUDED);
-      // SDXL reads 77 positions and drops the rest silently; keep two spare (18.3).
-      if (shot.mode.split("+").some((mode) => mode !== "sharp")) expect(clipTokens(prompt), `${shot.id} CLIP tokens`).toBeLessThanOrEqual(75);
+      // SDXL reads 77 positions, 75 of them the prompt's, and drops the rest silently (18.3).
+      if (shot.mode.split("+").some((mode) => mode !== "sharp")) expect(clipTokens(prompt), `${shot.id} CLIP tokens`).toBeLessThanOrEqual(77);
     }
   });
 

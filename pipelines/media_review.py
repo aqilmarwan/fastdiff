@@ -6,6 +6,7 @@ from at gate 2. Runs on a laptop: CLIP on Apple's GPU (or CPU), ffmpeg locally.
 
     python pipelines/media_review.py score              # CLIP every still against its prompt
     python pipelines/media_review.py loops              # loop checks + preview clips
+    python pipelines/media_review.py originals          # each icon's source image, from Commons
     python pipelines/media_review.py sheets --round 1   # labelled sheets + README
 
 `score` writes each still's CLIP score into the .json beside it. `loops` writes
@@ -15,7 +16,9 @@ candidate. `sheets` reads both, plus picks.json -- the recommended pick per shot
 (a file stem, a seed, a loop candidate like "c1", or a list of them) and its
 one-line reason, written by whoever curated the round -- and draws
 docs/media/review/round-<n>/<group>.jpg with every candidate labelled with its
-seed and CLIP score and the picks marked.
+seed and CLIP score and the picks marked. A shot that reimagines an icon
+(scripts/media/icons.json) starts its row with the icon's original, fetched
+by `originals`, so likeness is judged against the real thing.
 """
 
 from __future__ import annotations
@@ -30,12 +33,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "web" / ".media-work"
 SHOTS = json.loads((ROOT / "web" / "scripts" / "media" / "shots.json").read_text())["shots"]
+ICONS = {icon["id"]: icon for icon in json.loads((ROOT / "web" / "scripts" / "media" / "icons.json").read_text())["icons"]}
+ORIGINALS = WORK / "originals"
 GROUPS = {
     "A": "Stage: hero Resolve shots",
     "B": "Same-quality pairs (Fast against Max, same seed)",
     "C": "Modes: one prompt, every mode",
     "D": "Typography (Sharp, FLUX)",
-    "E": "Living feed additions",
+    "E": "Feed and model rows",
     "F": "Motion loops",
 }
 
@@ -64,6 +69,28 @@ def score() -> None:
             meta["clipPrompt"] = meta["prompt"]
             meta_path.write_text(json.dumps(meta, indent=2))
             print(f"{shot['id']} {png.stem}: CLIP {meta['clip']}")
+
+
+def originals() -> None:
+    """Each icon's source file from Wikimedia Commons, 1600 px wide, into .media-work/originals/<icon>.jpg."""
+    import time
+    import urllib.parse
+    import urllib.request
+
+    ORIGINALS.mkdir(parents=True, exist_ok=True)
+    agent = {"User-Agent": "centshot-media-review/1.0 (https://centshot.ai)"}
+    for icon in ICONS.values():
+        target = ORIGINALS / f"{icon['id']}.jpg"
+        if target.exists():
+            continue
+        query = urllib.parse.urlencode({"action": "query", "format": "json", "prop": "imageinfo", "iiprop": "url",
+                                        "iiurlwidth": 1600, "titles": icon["source"]["file"]})
+        with urllib.request.urlopen(urllib.request.Request(f"https://commons.wikimedia.org/w/api.php?{query}", headers=agent)) as response:
+            [page] = json.load(response)["query"]["pages"].values()
+        with urllib.request.urlopen(urllib.request.Request(page["imageinfo"][0]["thumburl"], headers=agent)) as response:
+            target.write_bytes(response.read())
+        print(f"{icon['id']}: {target}")
+        time.sleep(0.5)  # Commons asks clients to keep requests serial and slow
 
 
 def pairs() -> dict:
@@ -148,6 +175,9 @@ def sheets(round_: int) -> None:
         rows = []
         for shot in (s for s in SHOTS if s["group"] == group):
             tiles = []
+            original = ORIGINALS / f"{shot.get('icon')}.jpg"
+            if shot.get("icon") and original.exists():
+                tiles.append((original, f"{shot['id']} · original", ICONS[shot["icon"]]["name"], False))
             if group == "F":
                 for candidate in sorted((WORK / shot["id"]).glob("c*")):
                     frames = sorted((candidate / "frames").glob("f_*.jpg"))
@@ -164,7 +194,7 @@ def sheets(round_: int) -> None:
                     chosen = chosen if isinstance(chosen, list) else [chosen]
                     picked = png.stem in chosen or seed in chosen
                     tiles.append((png, f"{shot['id']} · {mode} · {seed}", f"CLIP {meta.get('clip', '?')}", picked))
-            if tiles:
+            if any(not str(path).startswith(str(ORIGINALS)) for path, *_ in tiles):
                 rows.append(tiles)
         if not rows:
             continue
@@ -206,10 +236,12 @@ def sheets(round_: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("score", "pairs", "loops", "sheets"))
-    parser.add_argument("--round", type=int, default=1)
+    parser.add_argument("command", choices=("originals", "score", "pairs", "loops", "sheets"))
+    parser.add_argument("--round", default="1", help="names docs/media/review/round-<round>/")
     args = parser.parse_args()
-    if args.command == "score":
+    if args.command == "originals":
+        originals()
+    elif args.command == "score":
         score()
     elif args.command == "pairs":
         print(json.dumps(pairs(), indent=2))
