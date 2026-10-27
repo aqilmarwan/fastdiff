@@ -2246,7 +2246,39 @@ if 4 steps fails it, 8 steps is already over the line at $0.122. That is the
 decision the gate is designed to force, and it should be reached with a
 measurement rather than an argument.
 
-### The Lightning gate: the price passes, 4 steps fails on motion
+### The Lightning gate: the price passes, and the motion result was my bug
+
+> **RETRACTED 2026-10-27, same day.** The motion numbers below were measured
+> with the wrong sampler. Lightning's published workflow sets
+> `ModelSamplingSD3: 5.0` - a flow-match **shift of 5.0** - and samples with
+> **euler** on the `simple` schedule. This checkpoint ships
+> `UniPCMultistepScheduler` with **`flow_shift = 3.0`**, and I used the default
+> without reading either. At four steps the shift decides where every step
+> lands, so the wrong schedule under the wrong solver is enough on its own to
+> produce a sharp, nearly static clip.
+>
+> The model card states "despite the reduction to just 4 steps, the model
+> retains excellent motion dynamics". When a published claim and a measurement
+> disagree by 86%, the measurement's configuration is the thing to check first,
+> and I wrote the conclusion up instead.
+>
+> **Two signals in my own data said so and were read the wrong way.** The clip
+> was 2 to 3x *sharper* than the reference, which is not what an
+> under-converged sample looks like. And 8 steps moved the flow from 2.04 to
+> 2.12 - a genuine step-count problem would have moved. Both pointed at "the
+> sampler is in the wrong regime"; both were read as "the distillation is bad".
+>
+> A second setting is still unverified: Lightning switches experts at **step 2
+> of 4**, a fixed half, while diffusers switches on `boundary_ratio` 0.875 by
+> timestep. The 4-step run gave 2+2 by luck and the 8-step run gave 3+5, which
+> does not match Lightning's rule. If the corrected run still shows low motion,
+> that boundary is the next thing to fix - not the next conclusion to draw.
+>
+> **What stands from this section:** the price measurements, which do not depend
+> on the sampler being right - $0.069 a clip at 4 steps and $0.127 at 8, both
+> measured. What is withdrawn: every motion number and the inference that
+> Cinema cannot launch at 4 steps.
+
 
 Measured 2026-10-27, four paired seeds against the bf16 full-step reference at
 the same seeds, 1280x720 / 81f.

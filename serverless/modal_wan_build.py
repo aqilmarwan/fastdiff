@@ -3853,7 +3853,8 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
                          task: str = "t2v", scale: float = 1.0,
                          repo: str = WAN_CANDIDATES[0], prompt_index: int = 0,
                          seed: int = 20261019, seeds: str = "", runs: int = 1,
-                         run_offset: int = 0, height: int = 720,
+                         run_offset: int = 0, shift: float = 5.0,
+                         euler: bool = True, height: int = 720,
                          width: int = 1280, frames: int = 81,
                          gif: bool = True, fp32_vae: bool = True,
                          tile_vae: bool = True) -> dict:
@@ -3908,6 +3909,25 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
               f"{entry['moved']}/{entry['sampled']} sampled weights moved",
               flush=True)
 
+    # The sampler Lightning was distilled for, read off its published workflow
+    # rather than assumed. `ModelSamplingSD3: 5.0` is the flow-match shift and
+    # the workflow samples with `euler` on the `simple` schedule; this
+    # checkpoint ships UniPCMultistepScheduler with flow_shift 3.0. The shift
+    # decides where every step lands, so at four steps the wrong one is the
+    # difference between a moving clip and a sharp static one - which is exactly
+    # what the first run of this measured, at 86% less motion energy, before
+    # any of these values had been checked.
+    scheduler_before = type(pipe.scheduler).__name__
+    if euler:
+        from diffusers import FlowMatchEulerDiscreteScheduler
+
+        pipe.scheduler = FlowMatchEulerDiscreteScheduler(
+            num_train_timesteps=1000, shift=shift, use_dynamic_shifting=False)
+    elif shift:
+        pipe.scheduler.config.flow_shift = shift
+    print(f"[light] scheduler {scheduler_before} -> "
+          f"{type(pipe.scheduler).__name__}, shift {shift}", flush=True)
+
     pipe.to("cuda")
     if tile_vae and hasattr(pipe.vae, "enable_tiling"):
         pipe.vae.enable_tiling()
@@ -3915,6 +3935,8 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
     print(f"[light] loaded and fused in {load_seconds:.0f}s", flush=True)
 
     out: dict = {"repo": repo, "task": task, "scale": scale, "steps": steps,
+                 "shift": shift, "euler": euler,
+                 "scheduler": type(pipe.scheduler).__name__,
                  "prompt": prompt, "height": height, "width": width,
                  "frames": frames, "seed": seed, "fused": fused,
                  "fp32_vae": fp32_vae, "vae_tiling": tile_vae,
@@ -4116,4 +4138,161 @@ def inspect_wan_lora_converter() -> dict:
         out["mixin_error"] = str(exc)[:200]
 
     print("[conv] " + json.dumps(out, indent=2)[:2000], flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=600,
+              volumes={"/cache/hf": hf_cache})
+def read_wan_scheduler_config(repo: str = WAN_CANDIDATES[0]) -> dict:
+    """What shift does this checkpoint's scheduler default to?
+
+    Lightning's own workflow sets `ModelSamplingSD3` to 5.0, which is the
+    flow-match shift, and the shift determines the whole sigma schedule. At four
+    steps a wrong schedule puts every step in the wrong place, which would
+    produce a sharp but nearly static clip - the exact symptom measured. This
+    reads the default rather than assuming it matches.
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import read_config
+
+    out: dict = {"repo": repo}
+    for sub in ("scheduler/scheduler_config.json", "model_index.json"):
+        try:
+            cfg = read_config(repo, sub)
+        except Exception as exc:  # noqa: BLE001
+            out[sub] = f"unavailable: {exc}"
+            continue
+        if sub.startswith("scheduler"):
+            out["scheduler"] = cfg
+            for k in ("_class_name", "shift", "use_dynamic_shifting",
+                      "base_shift", "max_shift", "num_train_timesteps",
+                      "flow_shift"):
+                if k in cfg:
+                    print(f"[sched] {k} = {cfg[k]}", flush=True)
+        else:
+            out["pipeline_class"] = cfg.get("_class_name")
+            out["boundary_ratio"] = cfg.get("boundary_ratio")
+            print(f"[sched] pipeline {cfg.get('_class_name')}, "
+                  f"boundary_ratio {cfg.get('boundary_ratio')}", flush=True)
+    print("[sched] " + json.dumps(out.get("scheduler", {}), indent=2)[:900],
+          flush=True)
+    print("[sched] Lightning's workflow uses shift 5.0, euler, the `simple` "
+          "sigma schedule, cfg 1, and switches experts at step 2 of 4 "
+          "(a fixed half, not a sigma boundary)", flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=600)
+def read_lightning_card() -> dict:
+    """What inference settings does Lightning actually require?
+
+    CPU only, no weights. The 4-step and 8-step clips both come back at about
+    2 px of flow per frame against the reference's 18 to 35, so the step count
+    is not what costs the motion. Before concluding it is the CFG-free
+    distillation, check the setting that would produce the same symptom and has
+    not been verified: a flow-match scheduler's `shift`. Wan 2.2 and the
+    Lightning LoRAs may expect a specific sigma schedule, and sampling the
+    wrong one puts every step in the wrong place.
+
+    This session has already paid twice for assuming a config rather than
+    reading it, so the card and any config files are read before the conclusion
+    is written.
+    """
+    import json
+
+    from huggingface_hub import HfApi, hf_hub_download
+
+    api = HfApi()
+    repo = "lightx2v/Wan2.2-Lightning"
+    out: dict = {"repo": repo}
+    try:
+        info = api.model_info(repo)
+        names = [s.rfilename for s in (info.siblings or [])]
+        out["files"] = [n for n in names if not n.endswith(".safetensors")]
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"model_info failed: {exc}"}
+
+    print(f"[card] non-weight files: {out['files']}", flush=True)
+
+    for candidate in ("README.md",):
+        if candidate not in out["files"]:
+            continue
+        try:
+            path = hf_hub_download(repo, candidate)
+            with open(path, errors="replace") as fh:
+                text = fh.read()
+        except Exception as exc:  # noqa: BLE001
+            out[candidate] = f"download failed: {exc}"
+            continue
+        # The lines that carry inference settings.
+        keep = [ln.strip() for ln in text.splitlines()
+                if any(k in ln.lower() for k in
+                       ("shift", "guidance", "cfg", "step", "scheduler",
+                        "flow", "sigma", "lora_scale", "strength"))]
+        out["card_settings"] = keep[:40]
+        print(f"[card] {len(keep)} setting-bearing lines in {candidate}:",
+              flush=True)
+        for ln in keep[:40]:
+            print(f"[card]   {ln[:150]}", flush=True)
+
+    print("[card] " + json.dumps({k: v for k, v in out.items()
+                                  if k != "card_settings"}, indent=2)[:800],
+          flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=600)
+def read_lightning_workflow(
+        subdir: str = "Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V1.1") -> dict:
+    """The sampler settings Lightning's own workflow uses.
+
+    The model card claims "the model retains excellent motion dynamics" at 4
+    steps, and this phase measured 86% less motion energy. One of those is
+    wrong, and the likeliest explanation is that the sampler is not configured
+    the way the distillation expects - shift, sigma schedule, the boundary at
+    which Wan 2.2 switches experts, or the guidance value - none of which were
+    read before the first render.
+
+    The published ComfyUI workflow is the authoritative record of those values,
+    so it is read rather than inferred.
+    """
+    import json
+
+    from huggingface_hub import hf_hub_download
+
+    repo = "lightx2v/Wan2.2-Lightning"
+    name = f"{subdir}/{subdir}-NativeComfy.json"
+    try:
+        path = hf_hub_download(repo, name)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"{name}: {exc}"}
+    with open(path, errors="replace") as fh:
+        wf = json.load(fh)
+
+    nodes = wf.get("nodes", wf) if isinstance(wf, dict) else wf
+    interesting = ("KSampler", "Sampler", "Sigmas", "Scheduler", "ModelSampling",
+                   "CFG", "Guid", "Shift", "LoraLoader", "Boundary", "Steps")
+    out: dict = {"workflow": name, "nodes": []}
+    seq = nodes if isinstance(nodes, list) else nodes.get("nodes", [])
+    for n in seq:
+        if not isinstance(n, dict):
+            continue
+        t = str(n.get("type") or n.get("class_type") or "")
+        if not any(k.lower() in t.lower() for k in interesting):
+            continue
+        row = {"type": t,
+               "widgets": n.get("widgets_values") or n.get("inputs")}
+        out["nodes"].append(row)
+        print(f"[wf] {t}: {json.dumps(row['widgets'])[:220]}", flush=True)
+
+    if not out["nodes"]:
+        # Fall back to dumping any node type present, so the shape is visible.
+        types = sorted({str(n.get("type") or n.get("class_type"))
+                        for n in seq if isinstance(n, dict)})
+        out["all_types"] = types
+        print(f"[wf] no sampler nodes matched; types present: {types}",
+              flush=True)
     return out
