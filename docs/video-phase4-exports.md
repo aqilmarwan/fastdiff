@@ -2020,10 +2020,23 @@ difference is which object the denoising loop calls:
 | transformer, per call | 12,848 / 12,755 ms | **10,789 / 10,765 ms** |
 | per clip | 1,036.5 s | **884 s** |
 
-So **PyTorch bf16 -> TensorRT bf16 is 1.19x per call and 1.17x per clip**, and
-this is the like-for-like figure: same dtype on both sides, same envelope, same
+The seed study below rendered the reference four times, which gives a better
+baseline than this one clip:
+
+| seed | high-noise | low-noise | per clip |
+|---|---|---|---|
+| 20261019 | 12,848 | 12,755 | 1,036.5 s |
+| 20261020 | 12,725 | 12,686 | 1,030.2 s |
+| 20261021 | 12,722 | 12,635 | 1,027.7 s |
+| 20261022 | 12,523 | 12,444 | 1,011.6 s |
+| **mean** | **12,705** | **12,630** | **1,026.5 s** |
+
+So **PyTorch bf16 -> TensorRT bf16 is 1.18x per call and 1.16x per clip**,
+against a four-seed mean rather than a single draw - the same correction this
+document keeps having to make. Same dtype on both sides, same envelope, same
 container configuration. The 1.17x quoted earlier against an fp16 PyTorch
-baseline was within 2% of it.
+baseline is within 1% of it, and the cross-container spread on the reference
+is 3.2%, which is itself larger than the difference between those two figures.
 
 The clip is real - not the black frames the fp16 engine produced - and its
 frame statistics are indistinguishable from the reference's. The temporal
