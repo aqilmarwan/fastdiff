@@ -1178,15 +1178,39 @@ anything about FP8: these models may not be buildable as single TensorRT
 engines at 720p and five seconds, which reopens the envelope rather than the
 method.
 
-## Measured: FP8 does not pay on video, and the plan-size ratio does not predict speed
+## Measured: FP8 pays on both video models, against a baseline that computes
 
-| engine | plan | plan ratio | **median ms** | vs fp16 |
-|---|---|---|---|---|
-| Wan high-noise fp16 | 28.61 GB | - | 9250.8 | - |
-| Wan high-noise fp8 | 14.60 GB | 0.5102 | 9177.0 | **1.008x** |
-| HunyuanVideo 1.5 fp16 | 16.61 GB | - | 8924.0 | - |
-| Hunyuan fp8 conservative | 11.09 GB | 0.6680 | 9503.9 | **0.939x** |
-| Hunyuan fp8 aggressive | 8.41 GB | 0.5064 | 9505.2 | **0.939x** |
+**This section replaces one titled "FP8 does not pay on video, and the
+plan-size ratio does not predict speed". That conclusion was drawn against fp16
+engines whose output is 100% NaN** (see the correction at the top). Re-measured
+against bf16 plans that were each verified finite first:
+
+| engine | plan | plan ratio | **median ms** | vs bf16 | old, vs NaN fp16 |
+|---|---|---|---|---|---|
+| Wan high-noise bf16 | 28.60 GB | - | 10788.9 | - | - |
+| Wan low-noise bf16 | 28.60 GB | - | 10764.7 | - | - |
+| **Wan high-noise fp8** | 14.54 GB | 0.5082 | **9001.6** | **1.199x** | 1.021x |
+| HunyuanVideo 1.5 bf16 | 16.62 GB | - | 10079.0 | - | - |
+| **Hunyuan fp8 aggressive** | 8.38 GB | 0.5046 | **9219.3** | **1.093x** | 0.939x |
+| **Hunyuan fp8 conservative** | 11.09 GB | 0.6680 | **9284.4** | **1.086x** | 0.939x |
+
+Both fp16 plans were **refused** by the benchmark rather than timed, which is
+the guard working:
+
+    [bench] ...-fp16: REFUSED - output 'noise_pred' has 4838400 NaN, 0 inf,
+    4838400 unique value(s). The engine runs and computes nothing; timing it
+    would produce a reproducible meaningless number.
+
+Wan's two bf16 experts agree to 0.22%, which is the internal check that the
+harness is stable - they are architecturally identical and differ only in
+weights.
+
+**Why the sign flipped.** The dead fp16 engines were *faster* than the valid
+bf16 ones (Hunyuan 8800.5 against 10079.0), because a weakly-typed fp16 build
+selects fp16 attention kernels - and those are exactly the kernels that
+overflow. So the broken baseline was not merely wrong, it was **flattering**,
+and it made FP8 look like a loss by about the same margin that FP8 actually
+wins. A fast, reproducible, wrong denominator is the worst kind.
 
 Transformer forward only, median of 20 after 3 warmups. Phase 2 priced the
 transformer at 99.5% of Hunyuan's wall clock and 98.6% of Wan's, so this is
@@ -1196,35 +1220,48 @@ very nearly the whole generation.
 container the spread over 20 iterations is under 0.4%. *Across* containers it is
 wider, and how much wider is a property of the model rather than of the harness:
 
-| plan | repeat fp16 medians | cross-container range |
+| plan | repeat medians | cross-container range |
 |---|---|---|
-| Hunyuan fp16 | 8924.0 / 8860.5 / 8800.5 | **1.4%** |
-| Wan high-noise fp16 | 9250.8 / 9290.8 | **0.43%** |
+| Hunyuan fp16 (NaN engine) | 8924.0 / 8860.5 / 8800.5 | **1.4%** |
+| Wan high-noise fp16 (NaN engine) | 9250.8 / 9290.8 | **0.43%** |
+| Hunyuan fp8 aggressive | 9302.2 / 9219.3 | **0.90%** |
+| Wan high-noise fp8 | 9096.4 / 9001.6 | **1.05%** |
+
+The first two rows were measured on engines that compute nothing, but they
+remain valid as measurements of *timing* noise: container placement does not
+care what the kernels produce. The last two are the same spread on engines that
+do compute, and they agree - about 1%.
 
 So there is no single threshold to apply. The rule this phase ended up using:
-**compare fp8 against the fp16 median measured in the same container**, and
-treat a gap as real only if it exceeds that model's own observed repeat range.
+**compare against a reference median measured in the same container**, and treat
+a gap as real only if it exceeds that model's own observed repeat range.
 `benchmark_video_plans` times every plan in one container for exactly this
 reason, and the three Hunyuan fp16 runs are why the rule exists - an earlier
 draft of this section called a 0.8% Wan result a "gain" on the strength of two
 numbers from two different containers.
 
-**The plan halved and the engine barely moved.** These are the first-build
-numbers; section "Stripping the fp32" below re-measures them after demoting the
-graph's fp32 declarations, which is the fairest version of the comparison. Final
-figures, same-container:
+**The plan halved and the engine did get faster.** Three engines within 0.01 of
+the same plan ratio, all measured against references verified finite:
 
-| engine | plan ratio | speedup |
-|---|---|---|
-| FLUX.2 (image) | 0.51 | **1.35x** |
-| Wan 2.2 high-noise | 0.5082 | **1.021x** |
-| Hunyuan aggressive | 0.5046 | **0.946x** |
+| engine | plan ratio | attention share | speedup |
+|---|---|---|---|
+| FLUX.2 (image) | 0.51 | lower | **1.35x** |
+| Wan 2.2 high-noise | 0.5082 | 72% | **1.199x** |
+| Hunyuan aggressive | 0.5046 | 90% | **1.093x** |
 
-Three engines within 0.01 of the same plan ratio, returning a real 1.35x, a real
-but negligible 2.1%, and a real 5.4% loss.
+**The share predicts plan size to within 0.34% and predicts speed with a
+discount set by the attention share.** Not "not at all" - that was this
+document's conclusion for one day, and it was an artifact of three NaN
+denominators. The ordering is exactly what Amdahl predicts: the more of the
+model's time is attention, the less a weight-only format buys. FLUX.2 at the
+same plan ratio gets 1.35x, Wan at 72% attention gets 1.199x, Hunyuan at 90%
+gets 1.093x.
 
-**The share predicts plan size to within 0.34% and predicts speed not at all
-once the model is attention-dominated.** `docs/fp8-when-it-pays.md` needs
+`docs/fp8-when-it-pays.md` therefore needs a discount term rather than a
+boundary: the plan-size ratio gives the ceiling, and the attention share says
+how much of it is reachable. Phase 2's instinct was still right in kind - "a
+1.35x on the linear part of an 1.87 exponent is a small number" - it was just
+not as small as a dead baseline made it look. `docs/fp8-when-it-pays.md` needs
 that boundary stated: it is a reliable plan-size model and a reliable *image*
 speed model, and neither of those makes it a video speed model.
 
@@ -1359,24 +1396,38 @@ TensorRT a fused attention pattern instead of a decomposition. That is a
 plausible route to a faster *fp16* engine; it is not a route to making FP8 pay,
 because the thing FP8 shrinks is not what the clock is spending.
 
-### The real win was TensorRT, not the precision
+### TensorRT wins, and by less than the NaN engines claimed
 
-| | PyTorch, Phase 2 | TensorRT fp16 | gain |
+The fp16 figures this section used to quote - 1.31x and 2.03x - came from
+engines that compute nothing. Re-measured against bf16 plans verified finite,
+with a PyTorch baseline taken in the **same envelope and the same container
+configuration** as the engines (the quality-gate reference renders, rather than
+Phase 2's separate run):
+
+| | PyTorch, this envelope | TensorRT bf16 | gain |
 |---|---|---|---|
-| Wan high-noise | 12,106 ms | 9,251 ms | **1.31x** |
-| Hunyuan, trimmed | ~18,088 ms | 8,924 ms | **2.03x** |
+| Wan high-noise | 12,664 ms (fp16) | 10,789 ms | **1.17x** |
+| Wan low-noise | 12,582 ms (fp16) | 10,765 ms | **1.17x** |
+| Hunyuan, trimmed | ~18,088 ms (Phase 3) | 10,079 ms | **1.79x** |
 
-And it pays most where PyTorch was worst. Phase 2 measured Hunyuan at 17% of
-an H200 (34% after the attention-mask trim) against Wan's 54%; that headroom is
-what TensorRT recovered.
+The Wan baseline is the per-call median from the five-container floor render at
+1280x720/81f/40 steps, so it is a like-for-like comparison in everything but
+the dtype of the reference (PyTorch fp16 against a bf16 engine; Phase 2's bf16
+PyTorch figure of 12,106 ms is 4.6% away, and using it instead gives 1.12x).
+The Hunyuan baseline is still Phase 3's trimmed estimate and is the weakest
+number here - it is owed a same-envelope PyTorch render.
 
-It also partly inverts Phase 2's headline. Per transformer call Hunyuan is now
-*faster* than Wan - 8,924 ms against 9,251 - having been 1.5x slower in
-PyTorch. Per clip the ordering holds, since Hunyuan runs 50 steps over 111,600
-tokens against Wan's 40 over 75,600 (~892 s against ~740 s), but "model choice
-is worth 3.7x" (1.86x after the trim) becomes about **1.21x** once both run as
-engines. Most of what Phase 2 attributed to architecture was a PyTorch
-utilisation problem.
+TensorRT still pays most where PyTorch was worst, which is the shape Phase 2
+predicted: Hunyuan ran at 17% of an H200 (34% after the trim) against Wan's
+54%, and that headroom is what the engine recovers.
+
+**Phase 2's headline still partly inverts, by a smaller margin.** Per
+transformer call Hunyuan is now faster than Wan - 10,079 ms against 10,789 -
+having been 1.5x slower in PyTorch. Per clip Wan still wins, since Hunyuan runs
+100 calls against Wan's 80 (1,008 s against 863 s), so "model choice is worth
+3.7x" (1.86x after the trim) becomes about **1.17x** once both run as engines.
+Most of what Phase 2 attributed to architecture was a PyTorch utilisation
+problem, and that conclusion survives the correction intact.
 
 ### What would be worth trying next
 
