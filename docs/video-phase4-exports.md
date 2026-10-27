@@ -2390,6 +2390,89 @@ engine it is about $0.093 - under the line. So the gate's question is no longer
 "4 steps or nothing"; it is how many steps restore the motion band while
 staying under ten cents, and FP8 is what buys those steps.
 
+### Lightning: the final answer is a 2x2, and the price was never the constraint
+
+Four configurations, four paired seeds each, against the bf16 full-step
+reference at the same seeds. Sixteen clips.
+
+| steps | sampler | motion_energy | paired t | clip cost |
+|---|---|---|---|---|
+| 4 | UniPC, shift 3.0 (default) | -86.15% | -9.71 | $0.069 |
+| 4 | **euler, shift 5.0 (Lightning's own)** | **-85.12%** | **-9.34** | $0.070 |
+| 8 | UniPC, shift 3.0 | -86.07% | -9.24 | $0.127 |
+| 8 | **euler, shift 5.0** | **-84.88%** | **-9.04** | $0.123 |
+
+Three degrees of freedom need `t = 3.18`. Every corner clears it three-fold in
+the wrong direction, 4 of 4 seeds in every arm, and the whole 2x2 spans **1.3
+percentage points**. Doubling the steps does nothing. Using Lightning's own
+sampler does nothing.
+
+**So the motion loss is a property of the distillation.** Not of the step
+count, not of the sigma schedule, not of the solver, and not of the engine -
+these are PyTorch renders, so TensorRT and FP8 are not involved at all.
+
+**The price was never the binding constraint.** Both step counts clear the
+$0.10 Cinema T2V line, and on the FP8 engine 8 steps lands near $0.093. The
+engine track delivered the cost; what fails is the distilled model's motion.
+
+### The rule that predicted this, now confirmed at an extreme
+
+Phase 3 measured three levers and drew a rule from them. Lightning is a fourth
+point, five times further out than any of the others, and it holds:
+
+| lever | transformer calls skipped | motion cost |
+|---|---|---|
+| trim padded text (arithmetic-exact) | 0% | -3.5%, n.s. |
+| caching @ 0.020 | 34% | -31.9% |
+| CFG distillation | 50% | -49.7% |
+| **Wan2.2-Lightning 4-step** | **95%** (4 calls against 80) | **-85%** |
+
+"Every optimisation that skips computation in the denoising loop costs motion,
+roughly in proportion to how much it skips. The one that skips nothing costs
+nothing." Lightning skips 95% of the calls and costs 85% of the motion.
+
+Phase 3 also predicted the failure mode precisely: *"its quality gate must watch
+`motion_energy` or it will read a quantised model's stillness as an improvement
+in temporal stability."* In all four arms, flicker, jerk and warp residual
+**improved** - by up to 93% - because the clip stopped moving. A gate scoring
+those three would have passed every corner of this 2x2.
+
+### What this means for the launch
+
+Decision 4 of `docs/video-launch-prompt.md` says a mode that cannot be priced
+under the cheapest comparable does not launch. The inverse case is now the live
+one: Cinema **can** be priced under market and cannot meet the motion band.
+
+- **Cinema does not launch on Wan2.2-Lightning**, at any step count or sampler
+  setting tested. This is the gate's "report and stop, with the numbers".
+- **The blocker is the distilled checkpoint**, so it is not addressable from the
+  engine track. The levers left are a different distillation, more steps than 8
+  (which exits the price line without evidence the motion returns, since 4 to 8
+  moved it 1.3 points), or launching Cinema undistilled above market, which
+  decision 4 forbids.
+- **The model card's claim does not hold here.** "Despite the reduction to just
+  4 steps, the model retains excellent motion dynamics" is contradicted on this
+  prompt, these four seeds and this envelope, by sixteen clips across four
+  configurations. Recorded as a disagreement with the authors rather than a
+  reason to keep assuming our setup is wrong - that assumption was tested twice
+  and cost three GPU runs.
+
+### Two errors in reaching this, both mine
+
+Worth keeping because they were opposite and had the same cause.
+
+1. **Concluded before reading the config.** The first verdict came from a run
+   whose sampler was diffusers' default, not Lightning's. Two signals in my own
+   data said so - the clip was 2 to 3x *sharper* than the reference, and 8 steps
+   moved the flow by 4% - and both were read as evidence about the distillation
+   rather than about the sampler.
+2. **Retracted a measurement on an untested hypothesis.** Having found the
+   sampler mismatch, I withdrew the finding before testing whether it mattered.
+   It did not. The correct move, which this document had already written down
+   earlier in the phase, was to name the confound, test it, and leave the
+   finding standing until the test returned. **A measurement is not refuted by a
+   plausible story about it.**
+
 ### Still owed regardless
 
 * **The fp16 quality re-baseline**, which the estimate did not include because
