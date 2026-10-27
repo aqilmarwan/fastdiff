@@ -1,8 +1,8 @@
 /**
  * The site's media is real and reproducible: every prompt can be made again
- * from its seed, every person in it is fictional, every receipt adds up, and
- * every file is where the manifest says and within its budget.
- * Spec: docs/frontend-rebuild-prompt.md, 18.8 and 18.9.
+ * from its seed, every person in it is fictional or the cleared icon it
+ * depicts, every receipt adds up, and every file is where the manifest says
+ * and within its budget. Spec: docs/frontend-rebuild-prompt.md, 18.8 and 18.9.
  */
 
 import { readFileSync } from "node:fs";
@@ -17,10 +17,9 @@ import { MODES, modeById } from "@/lib/pricing/config";
 import { clipSeconds, videoModeById } from "@/lib/pricing/video";
 import { composePrompt } from "@/lib/video/presets";
 
+import { peopleCleared } from "./people";
+
 const ROOT = new URL("..", import.meta.url).pathname;
-const prompts = JSON.parse(readFileSync(join(ROOT, "scripts/showcase/prompts.json"), "utf8")) as {
-  items: { id: string; category: string; prompt: string; mode: string; seed: number }[];
-};
 const items = recordedMedia();
 const stills = items.filter((item) => item.kind !== "clip");
 const clips = items.filter((item) => item.kind === "clip");
@@ -29,34 +28,6 @@ const shots = new Map(
     shots: { id: string; slot: string; mode: string; task: string; format: string; prompt: string; preset?: string; source?: string }[];
   }).shots.map((shot) => [shot.id, shot]),
 );
-
-// Words that put a person in frame. A prompt that uses one must say
-// "fictional": the founder's rule, and a guard against ever prompting for a
-// real person's likeness.
-const PERSON =
-  /\b(woman|women|man|men|girl|boy|kid|person|people|creator|chef|couple|friends|runner|barista|gamer|student|coach|traveller|surfer|climber|dancer|fisherman|grandmother|skateboarder|potter)\b/i;
-const sayFictional = (prompt: string) =>
-  !PERSON.test(prompt) || /silhouette/.test(prompt) || /\bfictional\b/.test(prompt);
-
-describe("the still prompt set", () => {
-  const all = prompts.items;
-
-  it("has unique ids and a fixed, non-zero seed for each", () => {
-    const ids = all.map((item) => item.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    // Seed 0 asks the backend to pick one, which it does not report back: the
-    // image could not be made again, and the site's copy-as-code would lie.
-    for (const item of all) expect(item.seed, item.id).toBeGreaterThan(0);
-  });
-
-  it("uses only modes that exist", () => {
-    for (const item of all) expect(modeById(item.mode), item.id).toBeDefined();
-  });
-
-  it("only ever depicts fictional people, and says so", () => {
-    for (const item of all) expect(sayFictional(item.prompt), item.id).toBe(true);
-  });
-});
 
 describe("the media manifest", () => {
   it("has unique ids", () => {
@@ -69,7 +40,7 @@ describe("the media manifest", () => {
     expect(item.variantId).toBe(mode!.variantId);
     expect(item.steps).toBe(mode!.steps);
     for (const seed of item.seeds) expect(seed).toBeGreaterThan(0);
-    for (const prompt of item.prompts) expect(sayFictional(prompt), prompt).toBe(true);
+    for (const prompt of item.prompts) expect(peopleCleared(prompt, item.icon), prompt).toBe(true);
 
     // Every frame is a generation at the mode's price, plus whatever post
     // steps were bought: the receipt counts all of it (18.8).

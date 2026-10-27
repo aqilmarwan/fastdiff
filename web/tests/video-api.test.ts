@@ -4,7 +4,7 @@
  * and a contract published only while video is rolled out.
  */
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GET as openapiRoute } from "@/app/api/openapi/route";
 import { GET as getGenerationRoute } from "@/app/api/v1/generations/[id]/route";
@@ -24,9 +24,14 @@ vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => null) }));
 
 const CINEMA = videoModeById("cinema")!;
 
-beforeAll(() => {
+beforeEach(() => {
+  // The same environment for every test, whatever the one before it changed or
+  // left behind when it failed: tests run in a shuffled order.
+  vi.unstubAllEnvs();
   vi.stubEnv("VIDEO_CALLBACK_SECRET", "test-callback-secret");
   vi.stubEnv("VIDEO_ROLLOUT", "all");
+});
+beforeAll(() => {
   setVideoBackend(
     new DemoVideoBackend(async (url, body) => {
       const id = url.split("/").pop()!;
@@ -111,6 +116,5 @@ describe("the published contract", () => {
     expect(await paths()).toContain("/v1/videos");
     vi.stubEnv("VIDEO_ROLLOUT", "off");
     expect(await paths()).not.toContain("/v1/videos");
-    vi.stubEnv("VIDEO_ROLLOUT", "all");
   });
 });

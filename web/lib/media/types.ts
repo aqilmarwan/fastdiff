@@ -1,6 +1,6 @@
 /**
  * A piece of marketing media: a real output of a model we sell, with its
- * receipt. Written by the production scripts (scripts/showcase, scripts/media),
+ * receipt. Written by the production scripts (scripts/media),
  * never typed in by hand. Spec: docs/frontend-rebuild-prompt.md, 18.9.
  *
  * One record covers a still and a clip alike, because a clip is many stills:
@@ -99,5 +99,10 @@ export type MediaItem = {
    * first (pure noise) to last (the image), for the scroll story's filmstrip.
    */
   filmstrip?: (Rendition & { step: number })[];
+  /**
+   * The public-domain icon this item depicts (scripts/media/icons.json), when it
+   * depicts one: the only real person or work a prompt may name (18.13).
+   */
+  icon?: string;
   createdAt: string;
 };

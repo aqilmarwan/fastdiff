@@ -1,0 +1,197 @@
+{
+  "A1-vert": {
+    "pick": "1442470141",
+    "reason": "approved at gate 2, round reimagined-1: bicorne and coat at blue hour; two candidates swapped the bicorne for a top hat"
+  },
+  "A1-wide": {
+    "pick": "868263773",
+    "reason": "approved at gate 2, round reimagined-1: Napoleon on the right of frame with the bicorne and a cobalt headlight; 1153931215 draws him twice, 1573832311 is lit like day"
+  },
+  "A2-vert": {
+    "pick": "745697168",
+    "reason": "the bottle among ice chunks on dark slate; 1534418714 grew a garbled label"
+  },
+  "A2-wide": {
+    "pick": "1396818328",
+    "reason": "one carved blue bottle on the right, ice in the glass; the backdrop runs grey, under the stage's scrim"
+  },
+  "A3-vert": {
+    "pick": "400514954",
+    "reason": "cap, collar and a dusk windscreen, the corgi in the lower half"
+  },
+  "A3-wide": {
+    "pick": "1760358814",
+    "reason": "the only corgi on the right third in eight; no cap (the capped ones sit left of centre, or share the cockpit with a human)"
+  },
+  "A4-vert": {
+    "pick": "68355877",
+    "reason": "streets running up the frame, warm windows, cobalt roofs"
+  },
+  "A4-wide": {
+    "pick": "355387411",
+    "reason": "the darkest of four; the city fills the frame, so the scrim carries the headline"
+  },
+  "B1": {
+    "pick": [
+      "fast-1485721591",
+      "max-1485721591"
+    ],
+    "reason": "approved at gate 2, round reimagined-1: the median Fast/Max difference of four seeds (15.1), rule 18.5 B"
+  },
+  "B2": {
+    "pick": [
+      "fast-1136762904",
+      "max-1136762904"
+    ],
+    "reason": "the median Fast/Max difference of four seeds (10.7), rule 18.5 B"
+  },
+  "B3": {
+    "pick": [
+      "fast-1527421853",
+      "max-1527421853"
+    ],
+    "reason": "the median Fast/Max difference of four seeds (6.6), rule 18.5 B; the chair reads glossy more than jelly"
+  },
+  "C1": {
+    "pick": [
+      "draft-2033940782",
+      "fast-2033940782",
+      "max-2033940782",
+      "sharp-1613899922"
+    ],
+    "reason": "approved at gate 2, round reimagined-1: the best Fast seed, recognisable in Draft and Max at it; Sharp's darkest grade, The Thinker beside one mint machine"
+  },
+  "C2": {
+    "pick": [
+      "draft-359900767",
+      "fast-359900767",
+      "max-359900767",
+      "sharp-1651807945"
+    ],
+    "reason": "the cloud sole in Draft, Fast and Max at one seed; Sharp's sneaker sits on its cloud"
+  },
+  "D1": {
+    "pick": "227533994",
+    "reason": "approved at gate 2, round reimagined-1: letter-perfect, LUDWIG LIVE and ONE NIGHT ONLY; the other eight misspell or add a word"
+  },
+  "D2": {
+    "pick": "381684549",
+    "reason": "CLOUD SODA, letter-perfect, clouds pouring out"
+  },
+  "D3": {
+    "pick": "1610961382",
+    "reason": "SUSHI CITY, letter-perfect, sushi rolls along the river"
+  },
+  "D4": {
+    "pick": "307066871",
+    "reason": "NOW BOARDING and WOOF AIR, letter-perfect; 354464752's cap badge reads as a cross"
+  },
+  "E1": {
+    "pick": "1548756730",
+    "reason": "the capybara at the bar in a cobalt scarf-apron, espresso cups"
+  },
+  "E2": {
+    "pick": "1578539185",
+    "reason": "a moss handbag with black handles and a brass clasp, lit like an ad"
+  },
+  "E3": {
+    "pick": "1607791260",
+    "reason": "harbour town with lighthouse, boats and glowing windows"
+  },
+  "E4": {
+    "pick": "1520165919",
+    "reason": "the retriever in its red cap at the pool's edge; no chair in any candidate"
+  },
+  "E5": {
+    "pick": "1532595758",
+    "reason": "a true spiral galaxy on the dial"
+  },
+  "E6": {
+    "pick": "923881823",
+    "reason": "the sloth meditating on the mint mat (revised prompt); 1495216245 is a cartoon"
+  },
+  "E7": {
+    "pick": "1490901576",
+    "reason": "chalets, chairlift and pines at night, mint roofs"
+  },
+  "E8": {
+    "pick": "1032813653",
+    "reason": "a grey cat beside the wine glass in the cellar; 1250446531 stands like a person"
+  },
+  "E9": {
+    "pick": "1429123929",
+    "reason": "the penguin in its cobalt jacket beside the cart, no human (third prompt)"
+  },
+  "E10": {
+    "pick": "548726050",
+    "reason": "approved at gate 2, round reimagined-1: seated on the bench between sets, dumbbells at his feet, mint wall"
+  },
+  "E11": {
+    "pick": "947904147",
+    "reason": "the whole board in ice, pieces melting"
+  },
+  "E12": {
+    "pick": "1295929438",
+    "reason": "the fox in fedora and trench coat under the lamp, photographic; 976838860 is painted"
+  },
+  "E13": {
+    "pick": "1385738188",
+    "reason": "approved at gate 2, round reimagined-1: veil and faint smile at the drive-thru window, bag in hand; others double her, show a burger chain's arches, or fill the frame with garbled signs"
+  },
+  "E14": {
+    "pick": "1236479216",
+    "reason": "the resort on the croissant; 1354399064 has a white border"
+  },
+  "E15": {
+    "pick": "1366824805",
+    "reason": "the harbour in the tea, lighthouse on the rim"
+  },
+  "E16": {
+    "pick": "1026607128",
+    "reason": "approved at gate 2, round reimagined-1: crown, gold robes, coupon and mint price tag in the aisle"
+  },
+  "E17": {
+    "pick": "1274385079",
+    "reason": "sushi rolls lining the river below the skyline"
+  },
+  "E18": {
+    "pick": "934208798",
+    "reason": "the pancake stack as a snow-capped peak, syrup running, the balloon"
+  },
+  "E19": {
+    "pick": "1482878473",
+    "reason": "approved at gate 2, round reimagined-1: photographic, crowd and cobalt haze, a strong likeness"
+  },
+  "E20": {
+    "pick": "1544498142",
+    "reason": "the giraffe on the window-cleaning platform among the towers"
+  },
+  "E21": {
+    "pick": "868425929",
+    "reason": "the hedgehog in its toque beside a tiny dessert"
+  },
+  "E22": {
+    "pick": "680316710",
+    "reason": "a sofa made of cloud (revised prompt)"
+  },
+  "F1": {
+    "pick": "c0",
+    "reason": "approved at gate 2, round reimagined-1: the splash gathers into a blue Hokusai wave and falls back; popping 2.6x, seam 1.06x"
+  },
+  "F2": {
+    "pick": "c0",
+    "reason": "the bottle among ice shards, meltwater moving; popping 1.68x, seam 0.9x"
+  },
+  "F3": {
+    "pick": "c0",
+    "reason": "strawberry, matcha, chocolate, blueberry on one stand; seam 0.38x"
+  },
+  "F4": {
+    "pick": "c1",
+    "reason": "cobalt, mint, amber, clear; smoother than c0 (popping 2.22x)"
+  },
+  "F5": {
+    "pick": "c0",
+    "reason": "spring, summer, autumn, snow at night; popping 1.65x"
+  }
+}

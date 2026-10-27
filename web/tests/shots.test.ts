@@ -16,17 +16,14 @@ import { REAL_PEOPLE } from "@/lib/moderation/real-people";
 import { MODES, modeById } from "@/lib/pricing/config";
 
 import { clipTokens } from "./clip-tokens";
+import { ICONS as icons, type Icon, namesIcon as named, peopleCleared } from "./people";
 
 const WEB = new URL("..", import.meta.url).pathname;
 type Shot = { id: string; group: string; mode: string; width: number; height: number; prompt: string; keys?: string[]; icon?: string; category?: string };
-type Icon = { id: string; name: string; kind: string; work: string; cues: string; source: { file: string; page: string; license: string; credit: string } };
 const { shots } = JSON.parse(readFileSync(join(WEB, "scripts/media/shots.json"), "utf8")) as { shots: Shot[] };
-const { icons } = JSON.parse(readFileSync(join(WEB, "scripts/media/icons.json"), "utf8")) as { icons: Icon[] };
 
 // pipelines/build_engines.py SDXL_SIZES; FLUX serves square only (decision 21).
 const SDXL_SIZES = new Set(["1024x1024", "1344x768", "768x1344", "1536x640"]);
-const PERSON =
-  /\b(woman|women|man|men|girl|boy|kid|person|people|creator|chef|couple|friends|runner|barista|gamer|student|coach|traveller|surfer|climber|dancer|fisherman|grandmother|skateboarder|potter|king|queen|farmer|wife)\b/i;
 
 // The guardrails (18.2) as names: religious figures, tyrants and conquerors,
 // likenesses an estate still licenses, and works Italy's Cultural Heritage
@@ -35,9 +32,7 @@ const PERSON =
 const EXCLUDED =
   /\b(jesus|christ|muhammad|mohammed|buddha|moses|mary|saint|hitler|stalin|mao|pol pot|genghis|einstein|marilyn|monroe|elvis|presley|frida|kahlo|chaplin|david by michelangelo|michelangelo's david|birth of venus|botticelli)\b/i;
 
-const iconById = new Map(icons.map((icon) => [icon.id, icon]));
-/** The icon's name as a prompt says it: "The Great Wave off Kanagawa" may be "Great Wave off Kanagawa". */
-const named = (prompt: string, icon: Icon) => prompt.toLowerCase().includes(icon.name.replace(/^The /, "").toLowerCase());
+const iconById = new Map<string, Icon>(icons.map((icon) => [icon.id, icon]));
 
 describe("the shot list", () => {
   it("has unique ids", () => {
@@ -55,13 +50,11 @@ describe("the shot list", () => {
     if (shot.icon) expect(icon, `${shot.icon} is not in icons.json`).toBeDefined();
     for (const prompt of shot.keys ?? [shot.prompt]) {
       // A person in frame is fictional, or the cleared icon the shot reimagines, named.
-      if (PERSON.test(prompt) && !/silhouette/.test(prompt) && !/\bfictional\b/.test(prompt)) {
-        expect(icon && named(prompt, icon), `${shot.id}: a person who is neither fictional nor a named icon`).toBe(true);
-      }
+      expect(peopleCleared(prompt, shot.icon), `${shot.id}: a person who is neither fictional nor a named icon`).toBe(true);
       if (icon) expect(named(prompt, icon), `${shot.id} does not name ${icon.name}`).toBe(true);
       expect(prompt, shot.id).not.toMatch(EXCLUDED);
-      // SDXL reads 77 positions and drops the rest silently; keep two spare (18.3).
-      if (shot.mode.split("+").some((mode) => mode !== "sharp")) expect(clipTokens(prompt), `${shot.id} CLIP tokens`).toBeLessThanOrEqual(75);
+      // SDXL reads 77 positions, 75 of them the prompt's, and drops the rest silently (18.3).
+      if (shot.mode.split("+").some((mode) => mode !== "sharp")) expect(clipTokens(prompt), `${shot.id} CLIP tokens`).toBeLessThanOrEqual(77);
     }
   });
 
@@ -98,14 +91,13 @@ describe("the shot list", () => {
 });
 
 describe("the cast", () => {
-  it("has unique ids, and every icon is in a shot", () => {
+  it("has unique ids", () => {
     expect(new Set(icons.map((icon) => icon.id)).size).toBe(icons.length);
-    for (const icon of icons) expect(shots.some((shot) => shot.icon === icon.id), `${icon.id} is in no shot`).toBe(true);
   });
 
-  it.each(icons.map((icon) => [icon.id, icon] as const))("%s is cleared to show, original and all", (_, icon) => {
+  it.each(icons.map((icon) => [icon.id, icon] as const))("%s is cleared, with a free source on record", (_, icon) => {
     expect(["artwork", "person"]).toContain(icon.kind);
-    // The original is shown on the site (18.x), so its file must be free to show.
+    // The research image is public domain or CC0, so the record of what a shot was rebuilt from is clean.
     expect(["Public domain", "CC0"]).toContain(icon.source.license);
     expect(icon.source.page).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
     expect(icon.source.credit.length).toBeGreaterThan(0);

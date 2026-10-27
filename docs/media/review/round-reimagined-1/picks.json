@@ -1,0 +1,194 @@
+{
+  "A1-wide": {
+    "pick": "868263773",
+    "reason": "Napoleon on the right of frame with the bicorne and a cobalt headlight; 1153931215 draws him twice, 1573832311 is lit like day"
+  },
+  "A1-vert": {
+    "pick": "1442470141",
+    "reason": "bicorne and coat at blue hour; two candidates swapped the bicorne for a top hat"
+  },
+  "A2-wide": {
+    "pick": "590034205",
+    "reason": "Lincoln on the right at the shelter, a dark wet road across the headline side; round 1's four had him left, doubled, tiny, or behind a lit kiosk"
+  },
+  "A2-vert": {
+    "pick": "723495831",
+    "reason": "the clearest likeness, coffee in hand under the shelter light"
+  },
+  "A3-wide": {
+    "pick": "535544076",
+    "reason": "Beethoven on the right third at the decks, the club dark on the left"
+  },
+  "A3-vert": {
+    "pick": "2043756204",
+    "reason": "the closest likeness to Stieler's portrait, hands on the mixer"
+  },
+  "A4-wide": {
+    "pick": null,
+    "reason": "none: SDXL keeps the white salt flat in daylight in all eight, and Cleopatra is tiny or missing in most; leave A4 off the wide stage (round 1 did the same with A2)"
+  },
+  "A4-vert": {
+    "pick": "488265377",
+    "reason": "Cleopatra at the wheel of the mint convertible, headdress and kohl clear"
+  },
+  "B1": {
+    "pick": [
+      "fast-1485721591",
+      "max-1485721591"
+    ],
+    "reason": "the median Fast/Max difference of four seeds (15.1), rule 18.5 B"
+  },
+  "B2": {
+    "pick": [
+      "fast-1523118512",
+      "max-1523118512"
+    ],
+    "reason": "the median Fast/Max difference of four seeds (17.2), rule 18.5 B"
+  },
+  "B3": {
+    "pick": null,
+    "reason": "drop: the median seed (739093263) draws a shopkeeper, not the Scream figure, and Fast and Max disagree on every seed (differences 15 to 38); choosing another seed would break the median rule"
+  },
+  "C1": {
+    "pick": [
+      "draft-2033940782",
+      "fast-2033940782",
+      "max-2033940782",
+      "sharp-1613899922"
+    ],
+    "reason": "the best Fast seed, recognisable in Draft and Max at it; Sharp's darkest grade, The Thinker beside one mint machine"
+  },
+  "C2": {
+    "pick": [
+      "draft-359900767",
+      "fast-359900767",
+      "max-359900767",
+      "sharp-1651807945"
+    ],
+    "reason": "the only Fast seed that keeps the headdress in every mode; Sharp's robe stays closed"
+  },
+  "D1": {
+    "pick": "227533994",
+    "reason": "letter-perfect, LUDWIG LIVE and ONE NIGHT ONLY; the other eight misspell or add a word"
+  },
+  "D2": {
+    "pick": "381684549",
+    "reason": "MONA'S in cobalt neon, the woman at the window with her bag, no second accent"
+  },
+  "D3": {
+    "pick": "1610961382",
+    "reason": "BIG WAVE, letter-perfect and the largest; six of nine misspell WAVE"
+  },
+  "D4": {
+    "pick": "189015631",
+    "reason": "MY BILL?? exactly; the others drop or garble a letter or a question mark"
+  },
+  "E1": {
+    "pick": "727127652",
+    "reason": "Napoleon on the floor with the manual, boards and a cobalt allen key, as a photograph (revised prompt)"
+  },
+  "E2": {
+    "pick": "1193265429",
+    "reason": "the strongest likeness, beans in hand; weaker than the rest: a sack, not the cobalt bag"
+  },
+  "E3": {
+    "pick": "1188930340",
+    "reason": "The Thinker in bronze beside a cobalt vending machine; two candidates turned the statue itself blue"
+  },
+  "E4": {
+    "pick": "1520165919",
+    "reason": "the barber at work behind him, the joke reads at once; 882214193 has two Lincolns"
+  },
+  "E5": {
+    "pick": "1532595758",
+    "reason": "Napoleon riding the escalator straight at the camera (new gag; the photo booth failed twice)"
+  },
+  "E6": {
+    "pick": "1495216245",
+    "reason": "a close, smiling likeness with the cobalt bow tie"
+  },
+  "E7": {
+    "pick": "1490901576",
+    "reason": "Beethoven at the espresso machine with steam, photographic; 1104415744 is framed like a painting"
+  },
+  "E8": {
+    "pick": "612773361",
+    "reason": "headdress, kohl and the robe closed, cream in hand at the mirror"
+  },
+  "E9": {
+    "pick": "1011684964",
+    "reason": "the bald, open-mouthed figure in the front car; the weakest likeness on the list"
+  },
+  "E10": {
+    "pick": "548726050",
+    "reason": "seated on the bench between sets, dumbbells at his feet, mint wall"
+  },
+  "E11": {
+    "pick": "947904147",
+    "reason": "bicorne and a cobalt puffer jacket in profile (revised prompt); the face is a young stand-in"
+  },
+  "E12": {
+    "pick": "1412891114",
+    "reason": "Lincoln holding up the new phone, a clear likeness"
+  },
+  "E13": {
+    "pick": "1385738188",
+    "reason": "veil and faint smile at the drive-thru window, bag in hand; others double her, show a burger chain's arches, or fill the frame with garbled signs"
+  },
+  "E14": {
+    "pick": "970578017",
+    "reason": "the nearest to the gag: a white earbud beside the pearl, not in its place; none of eight swapped the pearl"
+  },
+  "E15": {
+    "pick": "1215383257",
+    "reason": "the headset and crown, and the only candidate without a cross-like ornament on the crown"
+  },
+  "E16": {
+    "pick": "1026607128",
+    "reason": "crown, gold robes, coupon and mint price tag in the aisle"
+  },
+  "E17": {
+    "pick": "1285052080",
+    "reason": "a real Hokusai wave rising out of the cup; the others are milk splashes"
+  },
+  "E18": {
+    "pick": "1503691828",
+    "reason": "pitchfork, round glasses, the stiff pose, a dusk house with the mint door"
+  },
+  "E19": {
+    "pick": "1482878473",
+    "reason": "photographic, crowd and cobalt haze, a strong likeness"
+  },
+  "E20": {
+    "pick": "1544498142",
+    "reason": "Lincoln mid-stride in the misty park (revised prompt); the shoes stayed black, not mint"
+  },
+  "E21": {
+    "pick": "717910397",
+    "reason": "the screaming figure on the call with a grid of faces behind; the woodcut look is the painting's, allowed for The Scream"
+  },
+  "E22": {
+    "pick": "680316710",
+    "reason": "The Thinker on the train between commuters on their phones"
+  },
+  "F1": {
+    "pick": "c0",
+    "reason": "the splash gathers into a blue Hokusai wave and falls back; popping 2.6x, seam 1.06x"
+  },
+  "F2": {
+    "pick": null,
+    "reason": "drop, as the shot list said: SDXL drew a woodblock print, not an ocean, and c1 adds garbled calligraphy"
+  },
+  "F3": {
+    "pick": "c1",
+    "reason": "bronze, marble, black glass, cobalt ceramic; smoother than c0 (popping 2.2x, seam 0.72x)"
+  },
+  "F4": {
+    "pick": "c1",
+    "reason": "limestone, gold, marble, cobalt glass; c0 pops (4.0x) and misses its seam (1.9x)"
+  },
+  "F5": {
+    "pick": "c0",
+    "reason": "Napoleon faces the camera on his scooter from noon to night; c1 shows him from behind and doubles him"
+  }
+}

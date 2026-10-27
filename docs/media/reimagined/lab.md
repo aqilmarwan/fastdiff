@@ -1,16 +1,18 @@
-# The icon lab: can our models draw the cast?
+# The lab: what our models can draw, line by line
 
-Before writing the Reimagined shot list (docs/frontend-rebuild-prompt.md,
-section 18), every icon in `web/scripts/media/icons.json` was rendered in a
-gag scene, in every mode, on the serving engines: two rounds, 138 images,
-2026-10-27. The prompts are `web/scripts/media/lab.json`, rendered with
+Before each shot list (docs/frontend-rebuild-prompt.md, section 18), every
+line was rendered in every mode on the serving engines, 2026-10-27: the icons
+in `web/scripts/media/icons.json` (rounds 1 and 2, 138 images), then the four
+other creative lines (round 3, 96 images). The prompts are
+`web/scripts/media/lab.json`, rendered with
 
 ```
 modal run serverless/modal_media.py::stills --file web/scripts/media/lab.json
 ```
 
-Each row of a sheet starts with the real source image (public domain or CC0,
-Wikimedia Commons), then the candidates, labelled with mode and seed.
+In rounds 1 and 2 each row starts with the icon's research image (public
+domain or CC0, Wikimedia Commons), then the candidates, labelled with mode and
+seed; round 3's rows are candidates only.
 
 ## Round 1: 12 icons, every mode, 2 seeds
 
@@ -75,13 +77,37 @@ square) uses figure gags.
   SDXL negative prompt already asks for no text, and text-bearing shots go to
   Sharp.
 
+## Round 3: the other lines, every mode, 2 seeds
+
+![Impossible products: glacier perfume, cloud sneaker, jelly chair](round3-products.jpg)
+![Animals with jobs: capybara at the espresso machine, owl accountant, corgi pilot](round3-animals.jpg)
+![Miniature worlds: croissant ski resort, teacup harbour, keyboard city](round3-miniatures.jpg)
+![Food as something else: sushi skyline, cake planet, lasagne canyon](round3-food.jpg)
+
+| Line | SDXL (Draft, Fast, Max) | Sharp (FLUX) |
+|---|---|---|
+| Impossible products | Yes: the ice-filled bottle, the cloud-soled sneaker, the cobalt jelly chair (backgrounds run light; the grade words need to lead) | Yes, darker and closer to the grade; one bottle grew a garbled label |
+| Animals with jobs | Yes, every one: the corgi pilot, the capybara at the espresso machine, the owl at his desk (without the glasses asked for) | Yes, the owl with his glasses |
+| Miniature worlds | The tilt-shift scene alone: a life-size cabin instead of the croissant, the harbour painted onto the cup, the city without its keyboard | Yes: the resort on the croissant, the harbour in the tea, the city rising from the keys |
+| Food as something else | No: a pattern of sushi or a real city, a layer cake rather than a planet, a real canyon | The sushi skyline, yes; the cake planet comes out tiny; the lasagne canyon becomes a real canyon at sunset |
+
+**The rule, extended:** SDXL draws a subject in a scene, and that covers
+animals at work and products made of a wrong material. When the joke is a
+relation between two things (a world on an object, a food built into a
+place), SDXL keeps one and loses the other, as it lost the icons' props. So
+miniatures-on-objects and food go to Sharp, and the shot list's tilt-shift
+scenes for SDXL leave the object out. The lasagne canyon is dropped; the cake
+is used as a floating layer cake (F3), which SDXL draws.
+
 ## Cost
 
 | Run | Images | Warm GPU (summed) |
 |---|---|---|
 | Round 1 | 96 | about 3 min |
 | Round 2 | 42 | about 1.3 min |
+| Round 3 | 96 | about 3.0 min |
 
-Modal billed $0.44 for both (`centshot-media`, 2026-10-27 03:00 UTC hour),
-logged in docs/media/production-log.md. Median warm GPU per image: Draft
+Modal billed $0.44 for rounds 1 and 2 (`centshot-media`, 2026-10-27 03:00
+UTC hour); round 3 is about $0.30 more (96 images, 3.0 warm GPU-min), logged
+in docs/media/production-log.md. Median warm GPU per image: Draft
 1.27 s, Fast 1.84 s, Max 2.56 s, Sharp 1.82 s.

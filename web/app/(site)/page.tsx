@@ -32,10 +32,15 @@ export const metadata: Metadata = videoMarketed()
 /** Prices and the market move on redeploy and re-verification, not per request. */
 export const revalidate = 3600;
 
+/**
+ * One starter from each of three creative lines (docs/frontend-rebuild-prompt.md,
+ * 18.1 and 18.15), each one SDXL draws in the default mode
+ * (docs/media/reimagined/lab.md), so a starter lands as its tile does.
+ */
 const STARTERS = [
-  { label: "lighthouse at dusk", prompt: "a lighthouse at dusk, dramatic sky, long exposure" },
-  { label: "snow leopard", prompt: "a snow leopard in falling snow, telephoto, shallow depth of field" },
-  { label: "night market", prompt: "a rain-slicked night market, neon reflections, 35mm, bokeh" },
+  { label: "a corgi airline pilot", prompt: "a corgi airline pilot in a captain's hat and white shirt with epaulettes, at the controls in a dark cockpit at dusk, cobalt-blue instrument glow, 35mm, deep black shadows, muted palette, 35mm film grain" },
+  { label: "a sneaker made of cloud", prompt: "a white running sneaker made of soft cumulus cloud, wisps drifting off its laces, floating above a black studio floor, one mint green sole, hard rim light, sneaker advertisement, centered, 50mm, deep black shadows, muted palette, 35mm film grain" },
+  { label: "Napoleon on an e-scooter", prompt: "Napoleon Bonaparte in his black bicorne hat and dark military coat, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, 35mm, deep black shadows, muted palette, 35mm film grain" },
 ];
 
 const studioLink = (prompt: string) => `/studio?${new URLSearchParams({ prompt, go: "1" })}`;
@@ -79,7 +84,7 @@ export default function HomePage() {
   const stageResolve = allMedia().find((item) => item.kind === "resolve" && item.filmstrip?.length) ?? null;
   const fastPair = allMedia().filter((item) => item.category === "compare");
   const comparePair = fastPair.length >= 2 ? ([fastPair[0], fastPair[1]] as [MediaItem, MediaItem]) : null;
-  const storyStill = mediaById("photoreal-003") ?? byCategory("photoreal", 1)[0] ?? null;
+  const storyStill = mediaById("e12") ?? byCategory("photoreal", 1)[0] ?? null;
 
   // "Make it move": a still and the clip it became, and four camera moves, each its loop once rendered.
   const animated = video

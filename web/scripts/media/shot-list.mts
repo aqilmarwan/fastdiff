@@ -29,8 +29,10 @@ type Shot = {
   icon?: string;
   /** Feed category, for feed and model-row shots. */
   category?: string;
-  /** What the icon lab (scripts/media/lab.json) showed for this icon or prompt. */
+  /** What the lab (scripts/media/lab.json) showed for this line or prompt. */
   lab?: string;
+  /** The creative line it belongs to (18.1): icons, products, animals, miniatures or food. */
+  line?: string;
 };
 
 type Icon = { id: string; name: string; work: string; source: { page: string; license: string; credit: string } };
@@ -53,6 +55,8 @@ const GROUPS: Record<string, string> = {
 
 /** Generations a shot costs to render as candidates, and what they would cost a customer. */
 function renders(shot: Shot): { images: number; micros: number } {
+  // An icon shot keeps its approved pick (round reimagined-1): nothing more to render.
+  if (shot.icon) return { images: 0, micros: 0 };
   const modes = shot.mode.split("+") as ModeId[];
   const price = (mode: ModeId) => modeById(mode)?.priceMicros ?? 0;
   if (shot.treatment.startsWith("seed loop")) return { images: shot.candidates * 96, micros: shot.candidates * 96 * price(modes[0]) };
@@ -71,9 +75,10 @@ const lines: string[] = [
   "# Shot list",
   "",
   "Generated from `web/scripts/media/shots.json` by `pnpm media:shot-list`; do not edit by hand.",
-  "The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18 (Reimagined). For",
-  "approval at gate 1: nothing here is rendered until it is approved; the renders then come back",
-  "as contact sheets for the second gate. The icon lab behind it is docs/media/reimagined/lab.md.",
+  "The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18: five creative lines,",
+  "the icons one of them. Approved at gate 1 (2026-10-27); the renders come back as contact sheets. The",
+  "lab behind it is docs/media/reimagined/lab.md. Shots marked \"approved pick\" keep a select that",
+  "gate 2 already approved and are not rendered again.",
   "",
   `Every SDXL shot uses the negative prompt: "${negativePrompt}". FLUX (Sharp) takes none.`,
   "",
@@ -111,10 +116,11 @@ for (const [group, title] of Object.entries(GROUPS)) {
     } else {
       lines.push(`> ${shot.prompt}`);
     }
+    if (shot.line) lines.push("", `Line: ${shot.line}.${shot.category ? ` Category: ${shot.category}.` : ""}`);
     if (shot.icon) {
       const icon = icons.find((each) => each.id === shot.icon);
       if (!icon) throw new Error(`${shot.id}: no icon ${shot.icon} in icons.json`);
-      lines.push("", `Reimagines: ${icon.work} ([source](${icon.source.page}), ${icon.source.license}).${shot.category ? ` Category: ${shot.category}.` : ""}`);
+      lines.push("", `Reimagines: ${icon.work} ([source](${icon.source.page}), ${icon.source.license}). Approved pick from round reimagined-1, not rendered again.`);
     }
     if (shot.lab) lines.push("", `Lab: ${shot.lab}.`);
     if (shot.revised) lines.push("", `Revised: ${shot.revised}.`);

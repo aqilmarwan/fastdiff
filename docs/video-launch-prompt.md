@@ -684,23 +684,26 @@ four test scenes and does not ship.
 
 #### V-C: image to video, before and after (Cinema I2V, 5 clips)
 
-Approved stills from round 1 animated; the prompt describes **only the motion and the
-camera**, because the image already says what is there.
+Approved stills animated; the prompt describes **only the motion and the camera**, because
+the image already says what is there. Revised 2026-10-27 for the media mix
+(docs/frontend-rebuild-prompt.md, 18.16): one clip per creative line, each from a gate-2
+select. Faces stay small or still.
 
-- **VC1, from E6 red fox (9:16):** "Static locked-off shot. The fox slowly turns its head
-  toward the camera, snowflakes keep falling through the cone of streetlight, its breath
-  fogs in the cold air."
-- **VC2, from E2 yuzu soda (9:16):** "A slow push-in. Fine bubbles stream up through the
-  glass, the garnish sways slightly, condensation slides down the outside."
-- **VC3, from B3 greenhouse (16:9):** "A slow push-in toward the watering can. Humid haze
-  drifts through the shafts of light, fern fronds sway gently, dust motes float."
-- **VC4, from E7 Iceland road (16:9):** "The aerial camera glides forward along the road. The
-  mint green camper van drives slowly along it, low cloud rolls over the black hills."
-- **VC5, from B2 watch movement (16:9):** "A static macro shot. The gears turn slowly and
-  evenly, the balance wheel oscillates, light glints across the brass as it moves."
+- **VC1, from A3 Captain Corgi (9:16):** "Static locked-off shot. The instruments flicker,
+  dusk clouds slide past the windscreen, the corgi's ears twitch as it keeps its eyes on the
+  sky."
+- **VC2, from A2 Glacier perfume (9:16):** "A slow push-in. Meltwater runs down the ice bottle
+  and drips onto the black slate, the cobalt rim light glints across the ice."
+- **VC3, from A4 Pocket city (16:9):** "A slow aerial glide over the tiny city. Little cars
+  crawl along the glowing streets, windows flicker on, the tilt-shift blur holds."
+- **VC4, from E17 Sushi skyline (16:9):** "A slow push-in. The soy river ripples under the
+  little bridge, lights come on one by one in the sushi towers."
+- **VC5, from E13 Drive-thru (16:9):** "Static locked-off shot. She hands the paper bag
+  through the window with a faint smile, the neon menu flickers, headlights sweep past."
 
 Pass bar: the first frame matches the still; nothing the still did not have appears; the
-watch's gears turn consistently (the hardest test of the set, cut if it fails twice).
+corgi and the bottle stay put while their worlds move; VC3's traffic moves consistently
+along the streets (the hardest test of the set, cut if it fails twice).
 
 #### V-D: the feed's Video tab (Cinema, T2V, 8 clips, plus 1 stretch)
 

@@ -184,9 +184,9 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "9:16",
-      "source": "e6",
+      "source": "A3-vert",
       "candidates": 3,
-      "prompt": "Static locked-off shot. The fox slowly turns its head toward the camera, snowflakes keep falling through the cone of streetlight, its breath fogs in the cold air."
+      "prompt": "Static locked-off shot. The instruments flicker, dusk clouds slide past the windscreen, the corgi's ears twitch as it keeps its eyes on the sky."
     },
     {
       "id": "VC2",
@@ -195,9 +195,9 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "9:16",
-      "source": "e2",
+      "source": "A2-vert",
       "candidates": 3,
-      "prompt": "A slow push-in. Fine bubbles stream up through the glass, the garnish sways slightly, condensation slides down the outside."
+      "prompt": "A slow push-in. Meltwater runs down the ice bottle and drips onto the black slate, the cobalt rim light glints across the ice."
     },
     {
       "id": "VC3",
@@ -206,9 +206,10 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "16:9",
-      "source": "b3-max",
+      "source": "A4-wide",
       "candidates": 3,
-      "prompt": "A slow push-in toward the watering can. Humid haze drifts through the shafts of light, fern fronds sway gently, dust motes float."
+      "prompt": "A slow aerial glide over the tiny city. Little cars crawl along the glowing streets, windows flicker on, the tilt-shift blur holds.",
+      "cutAfterFailures": 2
     },
     {
       "id": "VC4",
@@ -217,9 +218,9 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "16:9",
-      "source": "e7",
+      "source": "e17",
       "candidates": 3,
-      "prompt": "The aerial camera glides forward along the road. The mint green camper van drives slowly along it, low cloud rolls over the black hills."
+      "prompt": "A slow push-in. The soy river ripples under the little bridge, lights come on one by one in the sushi towers."
     },
     {
       "id": "VC5",
@@ -228,10 +229,9 @@
       "mode": "cinema",
       "task": "i2v",
       "format": "16:9",
-      "source": "b2-max",
+      "source": "e13",
       "candidates": 3,
-      "cutAfterFailures": 2,
-      "prompt": "A static macro shot. The gears turn slowly and evenly, the balance wheel oscillates, light glints across the brass as it moves."
+      "prompt": "Static locked-off shot. She hands the paper bag through the window with a faint smile, the neon menu flickers, headlights sweep past."
     },
     {
       "id": "VD1",

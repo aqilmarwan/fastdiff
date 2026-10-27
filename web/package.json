@@ -17,8 +17,6 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "showcase:render": "tsx scripts/showcase/render.mts",
-    "showcase:candidates": "tsx scripts/showcase/candidates.mts",
     "media:resolve": "tsx scripts/media/resolve.mts",
     "media:shot-list": "tsx scripts/media/shot-list.mts",
     "media:stills": "tsx scripts/media/stills.mts",

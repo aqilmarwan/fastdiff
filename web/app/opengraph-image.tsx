@@ -10,7 +10,7 @@ export const contentType = "image/png";
 /** The site's card: the headline, four real outputs with their prices, and the price of one. */
 export default async function Image() {
   const fast = modeById(DEFAULT_MODE)!;
-  const items = ["product-001", "photoreal-024", "product-005", "photoreal-034"].map(mediaById).filter((item) => item !== undefined);
+  const items = ["e1", "e15", "e13", "e2"].map(mediaById).filter((item) => item !== undefined);
   return ogCard({
     kicker: "Images with a receipt",
     title: "The cheapest image you'll make today.",

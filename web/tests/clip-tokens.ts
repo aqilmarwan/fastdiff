@@ -8,7 +8,9 @@
  * byte-level BPE with the model's merges. Counting needs only the merges
  * (tests/fixtures/clip-merges.txt.gz, from openai/clip-vit-large-patch14), not
  * the vocabulary. tests/shots.test.ts checks it against counts from the real
- * tokenizer.
+ * tokenizer. pipelines/tests/test_shot_prompts.py makes the same check with
+ * transformers itself, but CI skips pipelines/tests (its other tests need
+ * torch); this one runs with the web tests.
  */
 
 import { readFileSync } from "node:fs";

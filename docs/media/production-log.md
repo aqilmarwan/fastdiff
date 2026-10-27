@@ -62,12 +62,21 @@ that stops when its entrypoint returns.
 ## The Reimagined pass (2026-10-27 on)
 
 A new pass with its own $50 cap (section 18.11 as revised); stop and report at
-$40. Billed figures are Modal's hourly report for the `centshot-media` app.
+$40. Billed figures are Modal's hourly report for the `centshot-media` app;
+an estimate (est.) is warm GPU time at the L40S rate plus cold starts, until
+the hour is billed.
 
 | Date | Job | GPU | Billed | Running total |
 |---|---|---|---|---|
 | 2026-10-27 | icon lab, round 1: 12 icons x 4 modes x 2 seeds (docs/media/reimagined/lab.md), three engines in parallel | 96 images, 3.0 warm GPU-min | $0.31 | $0.31 |
 | 2026-10-27 | icon lab, round 2: 7 rewritten prompts, Fast and Sharp x 3 seeds | 42 images, 1.3 warm GPU-min | $0.12 | $0.44 |
+| 2026-10-27 | gate 1 approved. Round 1: stills A-E (183 candidates, three engines in parallel) and loops F1-F5 (10 candidates, one container each) | 8.0 + 44.6 warm GPU-min, 17 containers | $3.56, with the row below (04:00 UTC hour) | $4.00 |
+| 2026-10-27 | round 2: six prompts revised and nine shots given more seeds after review, then E5 rewritten | 68 + 4 images, in the 8.0 above | (in the row above) | $4.00 |
+| 2026-10-27 | gate 2 approved. Resolve captures: 7 stage picks, 3 studio empty states and D1 for the typography cut (11 containers in parallel); Upscale 2x on the three wide stage picks | 12 one-shot containers | $0.13 (05:00 UTC hour) | $4.13 |
+| 2026-10-27 | lab, round 3: the four other lines (products, animals, miniatures, food), 3 prompts each x 4 modes x 2 seeds | 96 images, 3.0 warm GPU-min | $3.45 with the two rows below (06:00 UTC hour) | $7.57 |
+| 2026-10-27 | the mix approved at gate 1. Stills for the 34 new shots (three engines in parallel) and loops F2-F5 (8 containers) | 6.2 + 37.7 warm GPU-min | (in the row above) | $7.57 |
+| 2026-10-27 | review: three prompts rewritten (E6, E9 twice, E22) and four more seeds for A3-wide | in the 6.2 above | (in the row above) | $7.57 |
+| 2026-10-27 | gate 2. Resolve captures: 6 stage picks and 2 studio empty states (8 containers); Upscale 2x on the three new wide stage picks | 9 one-shot containers | about $0.30 (est., 07:00 UTC hour) | about $7.87 |
 
 ## Tools and licences (18.7)
 
