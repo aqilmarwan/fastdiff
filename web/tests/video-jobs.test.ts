@@ -10,7 +10,7 @@
 
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GET as cronRoute } from "@/app/api/cron/reconcile/route";
 import { POST as callbackRoute } from "@/app/api/internal/video-jobs/[id]/route";
@@ -47,15 +47,16 @@ async function deliver(url: string, body: string) {
 }
 const demo = new DemoVideoBackend(deliver, 0);
 
-beforeAll(() => {
-  vi.stubEnv("VIDEO_CALLBACK_SECRET", "test-callback-secret");
-  vi.stubEnv("VIDEO_ROLLOUT", "all");
-});
 afterAll(() => {
   vi.unstubAllEnvs();
   setVideoBackend(null);
 });
 beforeEach(() => {
+  // Every test starts from the same environment, whatever the one before it
+  // changed or left behind when it failed: tests run in a shuffled order.
+  vi.unstubAllEnvs();
+  vi.stubEnv("VIDEO_CALLBACK_SECRET", "test-callback-secret");
+  vi.stubEnv("VIDEO_ROLLOUT", "all");
   setVideoBackend(demo);
 });
 
@@ -309,14 +310,17 @@ describe("limits", () => {
   });
 
   it("pauses video for the day when the spend breaker trips", async () => {
-    vi.stubEnv("VIDEO_DAILY_BREAKER_USD", "0.000001");
     const user = await makeUser("clip-breaker");
     as(user.id);
-    // Something has been spent today already (earlier tests), so the breaker is past its line.
+    // Spend something today, whichever tests ran before this one...
+    const { data: first } = await json<{ data: { id: string } }>(await make({ prompt: "a lighthouse in fog" }));
+    await settled(user, first.id);
+    // ...then lower the breaker below it.
+    vi.stubEnv("VIDEO_DAILY_BREAKER_USD", "0.000001");
+    as(user.id);
     const response = await make({ prompt: "anything" });
     expect(response.status).toBe(503);
     expect(response.headers.get("retry-after")).not.toBeNull();
-    vi.stubEnv("VIDEO_DAILY_BREAKER_USD", "50");
   });
 });
 

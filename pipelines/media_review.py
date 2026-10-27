@@ -79,15 +79,22 @@ def originals() -> None:
 
     ORIGINALS.mkdir(parents=True, exist_ok=True)
     agent = {"User-Agent": "centshot-media-review/1.0 (https://centshot.ai)"}
+
+    def get(url: str):
+        # Wikimedia only, over https: the API, and the thumbnail URLs its answers name.
+        if not url.startswith(("https://commons.wikimedia.org/", "https://upload.wikimedia.org/", "https://thumb.wikimedia.org/")):
+            raise ValueError(f"not a Wikimedia URL: {url}")
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- https to Wikimedia's hosts only, checked above
+        return urllib.request.urlopen(urllib.request.Request(url, headers=agent))
     for icon in ICONS.values():
         target = ORIGINALS / f"{icon['id']}.jpg"
         if target.exists():
             continue
         query = urllib.parse.urlencode({"action": "query", "format": "json", "prop": "imageinfo", "iiprop": "url",
                                         "iiurlwidth": 1600, "titles": icon["source"]["file"]})
-        with urllib.request.urlopen(urllib.request.Request(f"https://commons.wikimedia.org/w/api.php?{query}", headers=agent)) as response:
+        with get(f"https://commons.wikimedia.org/w/api.php?{query}") as response:
             [page] = json.load(response)["query"]["pages"].values()
-        with urllib.request.urlopen(urllib.request.Request(page["imageinfo"][0]["thumburl"], headers=agent)) as response:
+        with get(page["imageinfo"][0]["thumburl"]) as response:
             target.write_bytes(response.read())
         print(f"{icon['id']}: {target}")
         time.sleep(0.5)  # Commons asks clients to keep requests serial and slow
