@@ -48,7 +48,7 @@ class TRTEngine:
 
     _LOGGER = None  # a single shared trt.Logger
 
-    def __init__(self, plan_path: Path):
+    def __init__(self, plan_path: Path, scratch=None, create_contexts: bool = True):
         import tensorrt as trt
 
         if TRTEngine._LOGGER is None:
@@ -59,32 +59,137 @@ class TRTEngine:
         if self.engine is None:
             raise RuntimeError(f"failed to deserialize TRT engine: {plan_path}")
         self._trt = trt
+        self.plan_path = plan_path
         self.inputs = [n for n in self._tensor_names() if self._is_input(n)]
         self.outputs = [n for n in self._tensor_names() if not self._is_input(n)]
+        # Activation scratch this engine needs, which is NOT the plan's size and
+        # for a video transformer is far larger: a 27.3 GB Wan plan at 75,600
+        # tokens asks for 67.8 GB. Exposed so a caller can size a shared buffer
+        # before paying for a second context.
+        self.device_memory_bytes = int(self.engine.device_memory_size_v2)
+        self.contexts: list = []
+        self._scratch = None
+        self._profile_for: dict = {}
+        if create_contexts:
+            self.bind_scratch(scratch)
 
+    @property
+    def context(self):
+        """The first context, or a clear error if none were created yet."""
+        if not self.contexts:
+            raise RuntimeError(
+                f"{getattr(self.plan_path, 'name', self.plan_path)}: no "
+                f"execution context yet. This engine was built with "
+                f"create_contexts=False; call bind_scratch() before infer().")
+        return self.contexts[0]
+
+    def bind_scratch(self, scratch=None) -> None:
+        """Create this engine's execution contexts, optionally on a shared buffer.
+
+        `scratch` is a CUDA uint8 tensor to use as activation memory instead of
+        letting TensorRT allocate per context. Two engines may share one buffer
+        **only** if they never execute concurrently; for Wan 2.2's two experts
+        that holds by construction, since the denoising loop picks one per step
+        by timestep and synchronises before moving on.
+
+        Sharing is not an optimisation here, it is the difference between
+        running and not: two Wan experts resident at 720p need 2x27.3 GB of
+        weights plus 2x67.8 GB of scratch, which is ~190 GB on a 141 GB card.
+        One shared buffer brings it to ~122 GB.
+        """
+        # Validated before anything else is read: a buffer sized from the
+        # smaller of two engines is not an error TensorRT reports - it is given
+        # a pointer and a length, and too short a length corrupts silently.
+        if scratch is not None and scratch.numel() < self.device_memory_bytes:
+            raise ValueError(
+                f"shared scratch is {scratch.numel()} bytes but this engine "
+                f"needs {self.device_memory_bytes}. Size the buffer from the "
+                f"largest engine that will share it.")
+
+        import torch
+
+        trt = self._trt
+
+        profiles = self.engine.num_optimization_profiles
         # One execution context per optimization profile. SDXL engines carry one
         # static profile per served shape (pipelines/build_engines.py,
         # SDXL_SIZES); a context is bound to one profile, so each gets its own,
         # and they share one scratch buffer -- generations run one at a time
         # (the service's lock), so they never use it at once.
-        profiles = self.engine.num_optimization_profiles
-        if profiles == 1:
-            self.contexts = [self.engine.create_execution_context()]
+        if profiles == 1 and scratch is None:
+            self.contexts = [self._require_context(
+                self.engine.create_execution_context(), 0)]
+            self.context_scratch_shared = False
+            return
+
+        strategy = trt.ExecutionContextAllocationStrategy.USER_MANAGED
+        if scratch is None:
+            scratch = torch.empty(self.device_memory_bytes, dtype=torch.uint8,
+                                  device="cuda")
+            self._scratch = scratch          # owned here, so keep it alive
+            self.context_scratch_shared = False
         else:
+            self._scratch = scratch          # borrowed; caller keeps it alive
+            self.context_scratch_shared = True
+        stream = torch.cuda.current_stream().cuda_stream
+        self.contexts = []
+        for index in range(profiles):
+            context = self._require_context(
+                self.engine.create_execution_context(strategy), index)
+            if profiles > 1:
+                context.set_optimization_profile_async(index, stream)
+            context.set_device_memory(scratch.data_ptr(), scratch.numel())
+            self.contexts.append(context)
+        torch.cuda.current_stream().synchronize()
+
+    def _require_context(self, context, index: int):
+        """A context, or an error that names the reason it is almost always None.
+
+        `create_execution_context` returns None rather than raising when it
+        cannot allocate, and an unchecked None surfaces much later as
+        `'NoneType' object has no attribute 'set_input_shape'` -- which names
+        neither memory nor this engine. That is exactly how a 67.8 GB scratch
+        allocation on a card already holding another engine presented itself.
+        """
+        if context is None:
             import torch
 
-            strategy = trt.ExecutionContextAllocationStrategy.USER_MANAGED
-            self._scratch = torch.empty(self.engine.device_memory_size_v2, dtype=torch.uint8, device="cuda")
-            stream = torch.cuda.current_stream().cuda_stream
-            self.contexts = []
-            for index in range(profiles):
-                context = self.engine.create_execution_context(strategy)
-                context.set_optimization_profile_async(index, stream)
-                context.set_device_memory(self._scratch.data_ptr(), self._scratch.numel())
-                self.contexts.append(context)
-            torch.cuda.current_stream().synchronize()
-        self.context = self.contexts[0]
-        self._profile_for: dict = {}
+            free, total = (torch.cuda.mem_get_info()
+                           if torch.cuda.is_available() else (0, 0))
+            raise RuntimeError(
+                f"{getattr(self.plan_path, 'name', self.plan_path)}: TensorRT "
+                f"returned no execution context for profile {index}. It needs "
+                f"{self.device_memory_bytes / (1 << 30):.1f} GiB of activation "
+                f"scratch and the card has "
+                f"{free / (1 << 30):.1f} GiB free of "
+                f"{total / (1 << 30):.1f} GiB. If another engine is already "
+                f"resident and the two never run at the same time, load them "
+                f"with load_engines_sharing_scratch() so one buffer serves "
+                f"both.")
+        return context
+
+    def close(self) -> None:
+        """Release this engine's device memory, deterministically.
+
+        Dropping the last Python reference is not enough in practice. The
+        execution contexts hold the device-memory pointer, the deserialized
+        engine holds the weights, and both are pybind objects whose lifetime is
+        not tied to a `dict.clear()` the way a pure-Python object's would be. A
+        `gc.collect()` after clearing the containers left 111.6 GiB of a 139.8
+        GiB card in use, and the VAE decode then had 249 MB to work in.
+
+        Order matters: contexts first, then the engine, then the scratch. A
+        context outliving the buffer it points into is a use-after-free that
+        TensorRT will not warn about.
+        """
+        self.contexts = []
+        self._profile_for = {}
+        self.engine = None
+        # Only if this engine owns it. A shared buffer belongs to whoever
+        # allocated it, and releasing it here while a sibling engine still has
+        # contexts bound to it is precisely the use-after-free above.
+        if not getattr(self, "context_scratch_shared", False):
+            self._scratch = None
 
     def _context_for(self, shapes: "dict[str, tuple]"):
         """The context whose profile admits every input shape (cached by shape)."""
@@ -163,6 +268,85 @@ class TRTEngine:
             raise RuntimeError("TRT execute_async_v3 failed")
         torch.cuda.current_stream().synchronize()
         return results
+
+
+def load_engines_sharing_scratch(plan_paths, labels=None) -> dict:
+    """Several engines on one activation buffer, for engines that never overlap.
+
+    Returns {label: TRTEngine}, labelled by the caller or by plan stem.
+
+    The sizing has to happen between deserialization and context creation,
+    which is why `TRTEngine` takes `create_contexts=False`: the required scratch
+    is a property of the built engine, so it cannot be known before loading, and
+    allocating per engine is what fails. Load all of them, take the maximum,
+    allocate once, then hand the same buffer to each.
+
+    The safety condition is the caller's to guarantee: these engines must never
+    execute concurrently. Wan 2.2's two experts satisfy it by construction - the
+    denoising loop selects one per step by timestep and synchronises before the
+    next - and the same reasoning already licenses one buffer across an engine's
+    own profiles.
+    """
+    import torch
+
+    paths = list(plan_paths)
+    if labels is None:
+        labels = [getattr(p, "stem", str(p)) for p in paths]
+    if len(labels) != len(paths):
+        raise ValueError(f"{len(labels)} labels for {len(paths)} plans")
+
+    engines = [TRTEngine(path, create_contexts=False) for path in paths]
+    need = max(e.device_memory_bytes for e in engines)
+    log.info("sharing one %.1f GiB activation buffer across %d engines (%s)",
+             need / (1 << 30), len(engines),
+             ", ".join(f"{label}:{e.device_memory_bytes / (1 << 30):.1f}GiB"
+                       for label, e in zip(labels, engines)))
+    scratch = torch.empty(need, dtype=torch.uint8, device="cuda")
+    for engine in engines:
+        engine.bind_scratch(scratch)
+    # The buffer is referenced by every engine's `_scratch`, so it outlives this
+    # function as long as any engine does. Returned in the mapping's order.
+    return dict(zip(labels, engines))
+
+
+def free_engines(engines, label: str = "") -> dict:
+    """Close every engine and report what the card actually gave back.
+
+    Reported rather than assumed, because the first attempt assumed it:
+    clearing the containers and calling `gc.collect()` left 111.6 GiB in use on
+    a 139.8 GiB card, and the next allocation failed somewhere unrelated with a
+    message about 344 MB. A free that is not measured is not a free.
+
+    `engines` is the mapping from `load_engines_sharing_scratch`; it is emptied.
+    """
+    import gc
+
+    import torch
+
+    have_cuda = torch.cuda.is_available()
+    before = torch.cuda.mem_get_info()[0] if have_cuda else 0
+    # Hold the shared buffer until every context pointing into it is gone, then
+    # drop it exactly once.
+    shared = None
+    for engine in engines.values():
+        if getattr(engine, "context_scratch_shared", False):
+            shared = engine._scratch
+            engine._scratch = None
+        engine.close()
+    engines.clear()
+    shared = None
+    del shared
+    gc.collect()
+    if have_cuda:
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
+    after = torch.cuda.mem_get_info()[0] if have_cuda else 0
+    report = {"freed_gib": round((after - before) / (1 << 30), 1),
+              "free_gib": round(after / (1 << 30), 1)}
+    log.info("%sreleased %.1f GiB, %.1f GiB now free",
+             f"{label}: " if label else "", report["freed_gib"],
+             report["free_gib"])
+    return report
 
 
 def _torch_dtype(trt_dtype, torch):

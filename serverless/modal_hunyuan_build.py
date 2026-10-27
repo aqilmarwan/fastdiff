@@ -3103,7 +3103,8 @@ def capture_hunyuan_amax(variant: str = PRIMARY,
 def write_hunyuan_fp8(keep_list: str = "conservative",
                       variant: str = PRIMARY,
                       height: int = 720, width: int = 1280, frames: int = 121,
-                      precision: str = "fp16", force: bool = False) -> dict:
+                      precision: str = "fp16", force: bool = False,
+                      demote_fp32: bool = True) -> dict:
     """Write one Hunyuan FP8 graph from PyTorch-captured scales. CPU.
 
     Section 8.4's experiment lives here. Hunyuan is the only checkpoint in this
@@ -3135,7 +3136,8 @@ def write_hunyuan_fp8(keep_list: str = "conservative",
     sys.path.insert(0, "/root/pipelines")
     from model_probe import (materialise_from_config, param_rows,
                              quantised_param_share, read_config)
-    from video_engines import (HUNYUAN_15_720P, graph_keep_list,
+    from video_engines import (HUNYUAN_15_720P, demote_fp32_in_graph,
+                               graph_keep_list,
                                insert_fp8_qdq, inspect_fp8_graph,
                                latent_shape, video_profiles)
 
@@ -3228,6 +3230,23 @@ def write_hunyuan_fp8(keep_list: str = "conservative",
     # means the insertion silently skipped most of the model.
     expected = max(1, graph_report["weight_initializers"]
                    - graph_report["node_count"])
+    # Before the Q/DQ. An FP8 build is strongly typed, so it gets exactly the
+    # precisions the graph declares, and these graphs declare fp32 wherever the
+    # model writes .float(). Measured on the first FP8 plans: the fp16 plan is
+    # 92% Half and 4.6% Float, the FP8 plan 39% Half and 46% Float - 1.008x on
+    # Wan, 0.939x on Hunyuan. The weakly-typed fp16 reference already demotes
+    # those regions, so declaring fp16 here brings the FP8 build to parity with
+    # the engine it is measured against rather than below it.
+    demoted = (demote_fp32_in_graph(out / "transformer.onnx")
+               if demote_fp32 else {"casts_retyped": 0})
+    if demote_fp32:
+        print(f"[fp8] demoted fp32 -> fp16: "
+              f"{demoted['casts_retyped']} Cast nodes, "
+              f"{demoted['inline_initializers_demoted']} inline initializers, "
+              f"{demoted['declarations_retyped']} declarations"
+              + (f"; {demoted['external_fp32_count']} external fp32 left alone"
+                 if demoted.get("external_fp32_count") else ""), flush=True)
+
     written = insert_fp8_qdq(out / "transformer.onnx", amax, keep,
                              min_expected=expected)
     print(f"[fp8] expected at least {expected} quantised GEMMs "
@@ -3247,6 +3266,7 @@ def write_hunyuan_fp8(keep_list: str = "conservative",
         "reference_precision": precision, "shape": shape,
         "bytes_on_disk": size,
         "inserted": {k: v for k, v in written.items() if k != "onnx"},
+        "fp32_demotion": {k: v for k, v in demoted.items() if k != "onnx"},
         "graph_keep_list": {k: v for k, v in graph_report.items()
                             if k != "nodes_to_exclude"},
         "meta_model_kept_share": torch_kept_share,
@@ -3272,3 +3292,218 @@ def write_hunyuan_fp8(keep_list: str = "conservative",
           f"{checked['quantize_linear']} QuantizeLinear, zero-points "
           f"{checked['zero_point_dtypes']}", flush=True)
     return result
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_transformer_call_site(which: str = "both") -> dict:
+    """Which keyword arguments each pipeline actually hands its transformer.
+
+    CPU only, no weights, no checkpoint - this reads the installed diffusers
+    source. It exists because `EngineTransformer` refuses any argument it does
+    not recognise, and that refusal is only correct if the recognised set is the
+    real one. The alternative was a hand-written list of what the pipelines
+    "probably" pass, which is the exact species of guess that has cost this
+    project an expensive failure in every phase so far: a wrong entry here means
+    either a spurious refusal at render time, or worse, an argument silently
+    accepted into `_IGNORED_KWARGS` that the reference forward honours and the
+    engine cannot see.
+
+    Returns the keyword names per pipeline so the shim's sets can be checked
+    against them by a test rather than by reading this output once.
+    """
+    import ast
+    import importlib
+    import inspect
+
+    wanted = {
+        "hunyuan": ("diffusers", "HunyuanVideo15Pipeline"),
+        "wan": ("diffusers", "WanPipeline"),
+    }
+    if which != "both":
+        wanted = {k: v for k, v in wanted.items() if k == which}
+
+    report: dict = {}
+    for label, (module_name, class_name) in wanted.items():
+        try:
+            module = importlib.import_module(module_name)
+            cls = getattr(module, class_name)
+        except (ImportError, AttributeError) as exc:
+            report[label] = {"error": f"{class_name} unavailable: {exc}"}
+            print(f"[call] {label}: {class_name} unavailable: {exc}", flush=True)
+            continue
+
+        source = inspect.getsource(cls.__call__)
+        tree = ast.parse(inspect.cleandoc(source))
+
+        # Every call whose callee mentions the transformer, by attribute name.
+        # Matching on the name rather than on a resolved object because this is
+        # static analysis of someone else's source, and the denoising loop may
+        # bind it to a local (`transformer = self.transformer`) first.
+        calls: list[dict] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            target = node.func
+            name = ""
+            if isinstance(target, ast.Attribute):
+                name = target.attr
+            elif isinstance(target, ast.Name):
+                name = target.id
+            if "transformer" not in name:
+                continue
+            # `**conditions` is an ast.keyword with arg=None. Excluding it
+            # would report an incomplete keyword list as if it were complete,
+            # which is worse than reporting nothing: the shim's refusal set
+            # would be built from a subset and reject real arguments at render
+            # time. Flagged explicitly so a caller knows static analysis could
+            # not finish the job here.
+            starred = [k for k in node.keywords if k.arg is None]
+            calls.append({
+                "callee": name,
+                "keywords": sorted(k.arg for k in node.keywords if k.arg),
+                "star_kwargs": [ast.unparse(k.value) for k in starred],
+                "positional": len(node.args),
+                "positional_src": [ast.unparse(a) for a in node.args],
+                "line": node.lineno,
+            })
+
+        keywords = sorted({k for c in calls for k in c["keywords"]})
+        unpacked = sorted({u for c in calls for u in c["star_kwargs"]})
+        # Where the name heuristic finds nothing, or finds a call that unpacks a
+        # dict, the keyword list is not an answer. Hand back the source so it can
+        # be read rather than inferred - the whole point of this function is to
+        # stop inferring.
+        needs_source = not calls or bool(unpacked)
+        report[label] = {
+            "pipeline": class_name,
+            "calls": calls,
+            "keywords": keywords,
+            "unpacked_dicts": unpacked,
+            "complete": not needs_source,
+            "any_positional": any(c["positional"] for c in calls),
+        }
+        if needs_source:
+            report[label]["source"] = source
+        print(f"[call] {label} ({class_name}): {len(calls)} transformer call(s)",
+              flush=True)
+        for c in calls:
+            print(f"[call]   line {c['line']}: {c['callee']}("
+                  f"{c['positional']} positional, "
+                  f"{', '.join(c['keywords'])})", flush=True)
+        for c in calls:
+            if c["positional_src"]:
+                print(f"[call]   NOTE line {c['line']} passes "
+                      f"{c['positional_src']} positionally; EngineTransformer "
+                      f"refuses positional calls on purpose, so the gate must "
+                      f"rebind them to keywords", flush=True)
+        if unpacked:
+            print(f"[call]   INCOMPLETE: keywords arrive via {unpacked}; "
+                  f"the keyword list above is a subset. Source returned.",
+                  flush=True)
+        if not calls:
+            print("[call]   INCOMPLETE: no call matched the name heuristic - "
+                  "the transformer is bound to a local this scan does not "
+                  "recognise. Source returned.", flush=True)
+
+    import json
+    print("[call] " + json.dumps(report, indent=2), flush=True)
+    return report
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_pipeline_device_handling() -> dict:
+    """How `DiffusionPipeline.to` and `_execution_device` treat a non-Module.
+
+    CPU only, no weights. `EngineTransformer` is not an `nn.Module`, and the
+    gate has to put it where the pipeline expects a transformer. Two things
+    decide whether that works, and both are diffusers internals rather than
+    anything this repo controls:
+
+      * `.to(device)` iterates the registered components. If it calls `.to` on
+        whatever it finds, the shim needs one; if it filters on
+        `isinstance(..., nn.Module)`, it must not grow one, because a `.to` that
+        silently does nothing is a worse failure than an AttributeError.
+      * `_execution_device` is how the pipeline decides where to build latents
+        and timesteps. If it reads the device off the transformer's parameters,
+        a shim with no parameters breaks it.
+
+    Returns the source of both so the answer is read rather than assumed - the
+    same reason `inspect_transformer_call_site` exists.
+    """
+    import inspect
+    import json
+
+    report: dict = {}
+    try:
+        from diffusers import DiffusionPipeline
+    except ImportError as exc:
+        return {"error": f"diffusers unavailable: {exc}"}
+
+    for name in ("to", "_execution_device", "components", "maybe_free_model_hooks"):
+        attr = getattr(DiffusionPipeline, name, None)
+        if attr is None:
+            report[name] = {"error": "absent"}
+            continue
+        target = attr.fget if isinstance(attr, property) else attr
+        try:
+            report[name] = {"source": inspect.getsource(target)}
+        except (OSError, TypeError) as exc:
+            report[name] = {"error": str(exc)}
+
+    for name, entry in report.items():
+        print(f"[dev] ===== {name} =====", flush=True)
+        print(entry.get("source") or entry.get("error"), flush=True)
+    print("[dev] " + json.dumps({k: list(v) for k, v in report.items()}),
+          flush=True)
+    return report
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_wan_vae_decode() -> dict:
+    """Whether Wan's VAE tiling engages at the locked envelope, and on what.
+
+    CPU only, no weights. `enable_tiling()` sets a flag; whether the tiled path
+    is taken is a threshold comparison against the *latent* size, so a tiling
+    call can be applied and have no effect. The gate render reported
+    `tiling applied True` and then consumed the whole card, which is only
+    explicable if the threshold is not met.
+
+    Reads the signatures and the decode source rather than inferring them, for
+    the same reason as inspect_transformer_call_site.
+    """
+    import inspect
+    import json
+
+    try:
+        from diffusers import AutoencoderKLWan
+    except ImportError as exc:
+        return {"error": f"AutoencoderKLWan unavailable: {exc}"}
+
+    report: dict = {}
+    for name in ("enable_tiling", "decode", "_decode", "tiled_decode",
+                 "enable_slicing"):
+        attr = getattr(AutoencoderKLWan, name, None)
+        if attr is None:
+            report[name] = {"error": "absent"}
+            continue
+        try:
+            report[name] = {
+                "signature": str(inspect.signature(attr)),
+                "source": inspect.getsource(attr),
+            }
+        except (OSError, TypeError) as exc:
+            report[name] = {"error": str(exc)}
+
+    for name in sorted(report):
+        entry = report[name]
+        print(f"[vae] ===== {name} =====", flush=True)
+        print(entry.get("signature", entry.get("error", "")), flush=True)
+    # The thresholds decide everything, so print the decode bodies in full.
+    for name in ("enable_tiling", "decode", "_decode"):
+        src = report.get(name, {}).get("source")
+        if src:
+            print(f"[vae] ----- {name} source -----", flush=True)
+            print(src, flush=True)
+    print("[vae] " + json.dumps({k: list(v) for k, v in report.items()}),
+          flush=True)
+    return report

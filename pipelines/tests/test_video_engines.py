@@ -25,6 +25,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
+    EnginePlacementError,
+    EngineTransformer,
+    demote_fp32_in_graph,
     insert_fp8_qdq,
     recover_weight_names,
     canonicalise_for_tensorrt,
@@ -1276,6 +1279,418 @@ def test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list():
           f"at amax/448, keep-list held {report['kept_by_keeplist']}")
 
 
+def test_demote_fp32_retypes_declarations_and_leaves_stash_type_alone():
+    """The experiment the benchmark pointed at, and its deliberate exclusions.
+
+    An FP8 build must be strongly typed, so it gets exactly the precisions the
+    graph declares - and these graphs declare fp32 wherever the model writes
+    `.float()`. The FP8 plan came out 46% fp32 against the fp16 plan's 4.6%,
+    measured 1.008x on Wan and 0.939x on Hunyuan.
+
+    What this retypes and what it must not:
+
+      * Cast-to-FLOAT becomes Cast-to-FLOAT16.
+      * Inline FLOAT initializers are converted; external ones are reported,
+        not converted, because the weights live in a multi-gigabyte sidecar and
+        are already fp16 - a FLOAT one there is a finding.
+      * `stash_type` is left alone. It selects an accumulation precision, fp16
+        accumulation in a normaliser is what silently degrades output, and it
+        is not an fp32 *tensor* in the plan regardless.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    inits = [numpy_helper.from_array(
+                 np.ones((2, 2), dtype=np.float32), "m.w"),
+             numpy_helper.from_array(
+                 np.array([1, 2], dtype=np.int64), "shape")]
+    nodes = [
+        helper.make_node("Cast", ["x"], ["xf"], name="/up",
+                         to=TensorProto.FLOAT),
+        helper.make_node("LayerNormalization", ["xf"], ["n"], name="/ln",
+                         stash_type=1, axis=-1),
+        helper.make_node("Cast", ["n"], ["back"], name="/down",
+                         to=TensorProto.FLOAT16),
+        helper.make_node("Reshape", ["back", "shape"], ["out"], name="/r"),
+    ]
+    graph = helper.make_graph(
+        nodes, "g",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT16, [2, 2])],
+        [helper.make_tensor_value_info("out", TensorProto.FLOAT, [1, 4])],
+        initializer=inits)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "d.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+        report = demote_fp32_in_graph(path)
+        after = onnx.load(str(path), load_external_data=False).graph
+
+    assert report["casts_retyped"] == 1, report
+    assert report["inline_initializers_demoted"] == 1, report
+    assert report["declarations_retyped"] == 1, report
+    assert report["external_fp32_count"] == 0, report
+    assert report["external_initializers_converted"] == 0, report
+
+    casts = {n.name: next(a.i for a in n.attribute if a.name == "to")
+             for n in after.node if n.op_type == "Cast"}
+    assert casts["/up"] == TensorProto.FLOAT16, casts
+    assert casts["/down"] == TensorProto.FLOAT16, casts
+    types = {i.name: i.data_type for i in after.initializer}
+    assert types["m.w"] == TensorProto.FLOAT16, types
+    # The int64 shape tensor is untouched - demoting it would be nonsense.
+    assert types["shape"] == TensorProto.INT64, types
+    assert after.output[0].type.tensor_type.elem_type == TensorProto.FLOAT16
+    # And the accumulation type survives.
+    stash = next(a.i for n in after.node if n.op_type == "LayerNormalization"
+                 for a in n.attribute if a.name == "stash_type")
+    assert stash == 1, f"stash_type was changed to {stash}"
+    print("[ok] fp32 declarations demoted; int64 and stash_type untouched")
+
+
+def test_demote_fp32_converts_external_weights_rather_than_leaving_a_mix():
+    """A partial demotion is worse than none, measured.
+
+    The first version of this pass skipped external fp32 initializers - the
+    weights live in a multi-gigabyte sidecar - and reported them. On Wan that
+    left 127 fp32 weights against freshly demoted fp16 activations, and
+    TensorRT refused the build outright:
+
+        node_linear: IMatrixMultiplyLayer must have same input types.
+        `A` is of type Half and `B` is of type Float.
+
+    Before demotion both operands were fp32 and it built. So the pass has to
+    convert them, which is safe because an fp32 weight in an fp16 export is one
+    of diffusers' `_keep_in_fp32_modules` and small - 0.03B of Wan's 14.29B.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        weight = np.arange(6, dtype=np.float32).reshape(2, 3) + 0.5
+        (root / "w.bin").write_bytes(weight.tobytes())
+
+        external = onnx.TensorProto()
+        external.name = "m.norm1.weight"
+        external.data_type = TensorProto.FLOAT
+        external.dims.extend([2, 3])
+        external.data_location = onnx.TensorProto.EXTERNAL
+        for key, value in (("location", "w.bin"), ("offset", "0"),
+                           ("length", str(weight.nbytes))):
+            entry = external.external_data.add()
+            entry.key, entry.value = key, value
+
+        graph = helper.make_graph(
+            [helper.make_node("MatMul", ["x", "m.norm1.weight"], ["out"],
+                              name="/node_linear")],
+            "g",
+            [helper.make_tensor_value_info("x", TensorProto.FLOAT16, [1, 2])],
+            [helper.make_tensor_value_info("out", TensorProto.FLOAT16, [1, 3])],
+            initializer=[external])
+        path = root / "e.onnx"
+        onnx.save_model(helper.make_model(graph), str(path))
+
+        report = demote_fp32_in_graph(path)
+        after = onnx.load(str(path), load_external_data=False).graph
+
+    assert report["external_initializers_converted"] == 1, report
+    assert report["external_fp32_count"] == 0, report
+    assert report["external_bytes_read"] == weight.nbytes, report
+    init = after.initializer[0]
+    assert init.data_type == TensorProto.FLOAT16, init.data_type
+    assert init.data_location != onnx.TensorProto.EXTERNAL, "still external"
+    # The values survive the conversion, to fp16's precision.
+    got = numpy_helper.to_array(init)
+    assert np.allclose(got.astype(np.float32), weight, atol=1e-3), got
+    print("[ok] external fp32 weights converted in place, values intact")
+
+
+# --------------------------------------------------------------------------- #
+# EngineTransformer: a plan standing where the diffusers transformer stands
+# --------------------------------------------------------------------------- #
+#
+# Every failure below renders a clip rather than raising, which is why they are
+# tested here and not discovered on an H200.
+
+
+class _FakeEngine:
+    """TRTEngine's surface, without TensorRT.
+
+    `infer` records what it was handed, so a test can assert the mapping is by
+    name rather than by position, and returns one latent-shaped output.
+    """
+
+    def __init__(self, inputs, latent):
+        self.inputs = list(inputs)
+        self.outputs = ["noise_pred"]
+        self.latent = latent
+        self.seen = None
+
+    def infer(self, feeds):
+        import torch
+
+        self.seen = feeds
+        return {"noise_pred": torch.zeros(self.latent, dtype=torch.float16)}
+
+
+def _hunyuan_shim(**kwargs):
+    """A shim around Hunyuan's spec, which is the one with a neutralised mask."""
+    spec = HUNYUAN_15_720P
+    latent = [1, spec.latent_channels, 9, 12, 16]
+    dims = {"latent": latent, "patch_size": list(spec.patch_size),
+            "tokens": 1728, "precision": "fp8", "experts": ["single"]}
+    engine = _FakeEngine(spec.transformer_inputs, latent)
+    return EngineTransformer(engine, spec, dims, device="cpu", **kwargs), engine
+
+
+def _hunyuan_feeds(spec, latent, text_len=None):
+    import torch
+
+    feeds = {
+        "hidden_states": torch.zeros(latent, dtype=torch.float16),
+        "timestep": torch.tensor([500.0], dtype=torch.float16),
+        "encoder_hidden_states": torch.zeros(
+            1, text_len or spec.text_len, spec.text_dim, dtype=torch.float16),
+    }
+    if "encoder_hidden_states_2" in spec.transformer_inputs:
+        feeds["encoder_hidden_states_2"] = torch.zeros(
+            1, spec.text_2_len, spec.text_2_dim, dtype=torch.float16)
+    if "image_embeds" in spec.transformer_inputs:
+        feeds["image_embeds"] = torch.zeros(
+            1, spec.image_tokens, spec.image_dim, dtype=torch.float16)
+    return feeds
+
+
+def _refuses(call, *, contains, what):
+    """Assert a placement error whose message contains each fragment."""
+    try:
+        call()
+    except EnginePlacementError as exc:
+        for fragment in contains:
+            assert fragment.lower() in str(exc).lower(), \
+                f"FAIL: {what}: message must mention {fragment!r}, got: {exc}"
+        print(f"[vid]   OK {what}")
+    else:
+        raise AssertionError(f"FAIL: {what} must raise, not render")
+
+
+def test_engine_transformer_maps_inputs_by_name():
+    """Fed by name, and the prediction arrives as `.sample`."""
+    shim, engine = _hunyuan_shim()
+    feeds = _hunyuan_feeds(shim.spec, list(shim.latent))
+
+    out = shim(**feeds)
+
+    assert set(engine.seen) == set(engine.inputs)
+    for name in engine.inputs:
+        assert engine.seen[name] is feeds[name], \
+            f"FAIL: {name} was not the tensor passed under that name"
+    assert tuple(out.sample.shape) == shim.latent
+    assert out[0] is out.sample
+    print("[vid]   OK every engine input bound by name, output as .sample")
+
+
+def test_engine_transformer_refuses_a_padded_mask():
+    """The failure this class exists to prevent.
+
+    A neutralised mask that is not all-ones means the engine - which cannot see
+    it - attends to the masked positions and renders a plausible clip that is
+    not the reference. Nothing downstream would notice.
+    """
+    import torch
+
+    spec = HUNYUAN_15_720P
+    assert spec.neutralised_inputs, "this test needs a neutralised argument"
+    name = spec.neutralised_inputs[0]
+
+    shim, _ = _hunyuan_shim()
+    feeds = _hunyuan_feeds(spec, list(shim.latent))
+    mask = torch.ones(1, spec.text_len)
+    mask[0, -40:] = 0.0          # padded positions, as a real prompt produces
+
+    _refuses(lambda: shim(**feeds, **{name: mask}),
+             contains=("40 of", "trim", "rebuild"),
+             what="a padded mask is refused and both remedies named")
+
+    shim2, _ = _hunyuan_shim()
+    ok = shim2(**feeds, **{name: torch.ones(1, spec.text_len)})
+    assert tuple(ok.sample.shape) == shim2.latent
+    print("[vid]   OK an all-ones mask is accepted, which is the built case")
+
+
+def test_engine_transformer_refuses_unknown_and_missing_arguments():
+    """An argument the engine cannot see changes the reference, not this one."""
+    import torch
+
+    shim, _ = _hunyuan_shim()
+    feeds = _hunyuan_feeds(shim.spec, list(shim.latent))
+
+    _refuses(lambda: shim(**feeds, guidance_scale=torch.ones(1)),
+             contains=("unexpected argument", "guidance_scale"),
+             what="an argument the engine cannot see is refused")
+
+    short = {k: v for k, v in feeds.items() if k != "timestep"}
+    _refuses(lambda: shim(**short), contains=("timestep",),
+             what="a missing required input is refused")
+
+    # None means absent: the pipelines pass mask=None where they have no mask.
+    assert tuple(shim(**feeds, encoder_attention_mask=None).sample.shape) \
+        == shim.latent
+    # Control-flow kwargs are neither data nor a mismatch.
+    assert shim(**feeds, attention_kwargs=None, return_dict=False)[0] is not None
+    print("[vid]   OK None is absent, and control-flow kwargs pass through")
+
+
+def test_engine_transformer_refuses_positional_calls():
+    """The two architectures order their forward arguments differently."""
+    shim, _ = _hunyuan_shim()
+    feeds = _hunyuan_feeds(shim.spec, list(shim.latent))
+    _refuses(lambda: shim(feeds["hidden_states"]), contains=("positional",),
+             what="a positional call is refused")
+
+
+def test_engine_transformer_refuses_a_different_envelope():
+    """The frames axis is static by design, so a new shape needs a new plan."""
+    import torch
+
+    shim, _ = _hunyuan_shim()
+    feeds = _hunyuan_feeds(shim.spec, list(shim.latent))
+    feeds["hidden_states"] = torch.zeros(
+        [1, shim.spec.latent_channels, 13, 12, 16], dtype=torch.float16)
+    _refuses(lambda: shim(**feeds), contains=("built for",),
+             what="a latent from another envelope is refused")
+
+
+def test_engine_transformer_names_cfg_as_the_batch_cause():
+    """A doubled batch is guidance, and the message should say so."""
+    import torch
+
+    shim, _ = _hunyuan_shim()
+    feeds = _hunyuan_feeds(shim.spec, list(shim.latent))
+    doubled = list(shim.latent)
+    doubled[0] = 2
+    feeds["hidden_states"] = torch.zeros(doubled, dtype=torch.float16)
+    _refuses(lambda: shim(**feeds), contains=("guidance",),
+             what="a doubled batch names classifier-free guidance")
+
+
+def test_engine_transformer_pins_text_length_when_mask_free():
+    """A mask-free graph cannot ignore a position, so its text length is a
+    precondition - and the refusal must say padding is not a workaround."""
+    shim, _ = _hunyuan_shim()
+    spec = shim.spec
+    feeds = _hunyuan_feeds(spec, list(shim.latent), text_len=spec.text_len - 37)
+    _refuses(lambda: shim(**feeds),
+             contains=(str(spec.text_len), "padding"),
+             what="a mask-free plan pins its text length")
+
+
+def test_engine_transformer_rejects_a_spec_the_plan_does_not_bind():
+    """A plan built from another spec revision is caught at construction."""
+    spec = HUNYUAN_15_720P
+    latent = [1, spec.latent_channels, 9, 12, 16]
+    engine = _FakeEngine(spec.transformer_inputs[:-1], latent)
+    _refuses(lambda: EngineTransformer(engine, spec, {"latent": latent},
+                                       device="cpu"),
+             contains=("does not bind",),
+             what="a plan missing a declared input is refused at construction")
+
+
+def test_engine_transformer_config_reports_the_plans_envelope():
+    """The pipelines read config before the first call, so it comes from the
+    plan rather than from the model's capability."""
+    shim, _ = _hunyuan_shim()
+    assert shim.config.in_channels == shim.spec.latent_channels
+    assert shim.config.latent_shape == shim.latent
+    assert shim.config.precision == "fp8"
+    assert shim.config.patch_size == tuple(shim.spec.patch_size)
+    print("[vid]   OK config reports the plan's envelope, not the model's")
+
+
+def test_engine_transformer_mask_tolerance_is_opt_in():
+    """A caller who has measured that a padding is harmless says so in one place."""
+    import torch
+
+    spec = HUNYUAN_15_720P
+    name = spec.neutralised_inputs[0]
+    shim, _ = _hunyuan_shim(mask_tolerance=1.0)
+    feeds = _hunyuan_feeds(spec, list(shim.latent))
+    mask = torch.ones(1, spec.text_len)
+    mask[0, -5:] = 0.0
+    assert shim(**feeds, **{name: mask}).sample is not None
+    print("[vid]   OK mask tolerance is opt-in and defaults to zero")
+
+
+def test_engine_transformer_supports_the_cache_context_both_loops_use():
+    """Verified against diffusers, not assumed.
+
+    `inspect_transformer_call_site` read both denoising loops: Wan wraps the
+    call in `current_model.cache_context("cond", step_index=..., sigma=...,
+    num_inference_steps=...)` and Hunyuan in
+    `self.transformer.cache_context(context_name)`. Without this the shim raises
+    AttributeError on the first step, inside someone else's loop.
+    """
+    shim, _ = _hunyuan_shim()
+    feeds = _hunyuan_feeds(shim.spec, list(shim.latent))
+
+    # Hunyuan's form: one positional identifier.
+    with shim.cache_context("pred_cond"):
+        hunyuan = shim(**feeds)
+    assert tuple(hunyuan.sample.shape) == shim.latent
+
+    # Wan's form: a name plus three keywords.
+    with shim.cache_context("cond", step_index=0, sigma=0.9,
+                            num_inference_steps=40):
+        wan = shim(**feeds)
+    assert tuple(wan.sample.shape) == shim.latent
+    print("[vid]   OK cache_context accepts both loops' call forms")
+
+
+def test_engine_transformer_reports_an_unmodelled_attribute_clearly():
+    """hasattr must still work, so this has to be an AttributeError."""
+    shim, _ = _hunyuan_shim()
+    assert not hasattr(shim, "enable_teacache"), \
+        "FAIL: __getattr__ must raise AttributeError so hasattr reads it as absent"
+    try:
+        shim.enable_teacache
+    except AttributeError as exc:
+        assert "does not model" in str(exc) and shim.spec.name in str(exc), \
+            f"FAIL: the message must name the shim and the model, got: {exc}"
+        print("[vid]   OK an unmodelled attribute names the shim, not diffusers")
+    else:
+        raise AssertionError("FAIL: an unmodelled attribute must raise")
+
+
+def test_engine_transformer_handles_both_masks_hunyuan_passes():
+    """Hunyuan's loop passes encoder_attention_mask AND encoder_attention_mask_2
+    through `**cond_kwargs`, so both must be verified, not just the first."""
+    import torch
+
+    spec = HUNYUAN_15_720P
+    assert spec.neutralised_inputs == ("encoder_attention_mask",
+                                       "encoder_attention_mask_2"), \
+        f"FAIL: the call site passes two masks; spec says {spec.neutralised_inputs}"
+
+    shim, _ = _hunyuan_shim()
+    feeds = _hunyuan_feeds(spec, list(shim.latent))
+    ones = torch.ones(1, spec.text_len)
+    padded = torch.ones(1, spec.text_2_len)
+    padded[0, -3:] = 0.0
+
+    # The *second* mask being padded must be caught too.
+    _refuses(lambda: shim(**feeds, encoder_attention_mask=ones,
+                          encoder_attention_mask_2=padded),
+             contains=("encoder_attention_mask_2", "3 of"),
+             what="the second mask is verified as well as the first")
+
+    both = shim(**feeds, encoder_attention_mask=ones,
+                encoder_attention_mask_2=torch.ones(1, spec.text_2_len))
+    assert tuple(both.sample.shape) == shim.latent
+    print("[vid]   OK both conditioning masks are checked")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -1307,4 +1722,20 @@ if __name__ == "__main__":
     test_canonicalise_keeps_every_parameter_name()
     test_recover_weight_names_matches_by_content_and_reports_ambiguity()
     test_insert_fp8_qdq_wraps_both_operands_and_obeys_the_keep_list()
+    test_demote_fp32_retypes_declarations_and_leaves_stash_type_alone()
+    test_demote_fp32_converts_external_weights_rather_than_leaving_a_mix()
+    test_engine_transformer_maps_inputs_by_name()
+    test_engine_transformer_refuses_a_padded_mask()
+    test_engine_transformer_refuses_unknown_and_missing_arguments()
+    test_engine_transformer_refuses_positional_calls()
+    test_engine_transformer_refuses_a_different_envelope()
+    test_engine_transformer_names_cfg_as_the_batch_cause()
+    test_engine_transformer_pins_text_length_when_mask_free()
+    test_engine_transformer_rejects_a_spec_the_plan_does_not_bind()
+    test_engine_transformer_config_reports_the_plans_envelope()
+    test_engine_transformer_mask_tolerance_is_opt_in()
+    test_engine_transformer_supports_the_cache_context_both_loops_use()
+    test_engine_transformer_reports_an_unmodelled_attribute_clearly()
+    test_engine_transformer_handles_both_masks_hunyuan_passes()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
+

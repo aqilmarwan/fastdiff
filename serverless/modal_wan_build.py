@@ -501,6 +501,18 @@ render_image = (
 
 clips = modal.Volume.from_name("fastdiff-video-clips", create_if_missing=True)
 
+# TensorRT *and* the frame writers. The quality gate renders a clip through a
+# plan, so it needs the engine runtime from export_image and the PNG/GIF writers
+# from render_image, and neither has both. Derived from export_image rather than
+# assembled afresh so the TensorRT, torch and diffusers versions that produced
+# the plans are exactly the ones that run them - a plan is bound to its build
+# environment far more tightly than to its Python caller.
+engine_render_image = (
+    export_image
+    .apt_install("libgl1", "libglib2.0-0")
+    .pip_install("pillow>=10.3", "opencv-python-headless", "numpy")
+)
+
 
 @app.function(image=render_image, secrets=[HF_SECRET], gpu="H200",
               volumes={"/cache/hf": hf_cache, "/clips": clips},
@@ -510,8 +522,9 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
                width: int = 832, frames: int = 25, seed: int = 20261019,
                guidance: float | None = None, guidance_2: float | None = None,
                runs: int = 1, gif: bool = True, tile_vae: bool = False,
-               fp32_vae: bool = True) -> dict:
-    """A bf16 reference render of both experts, timed separately.
+               fp32_vae: bool = True, precision: str = "bf16",
+               run_offset: int = 0) -> dict:
+    """A reference render of both experts, timed separately.
 
     The separate timing is the point. Phase 0 read `boundary_ratio` 0.875 off the
     config and predicted that the high-noise expert covers only the first eighth
@@ -525,6 +538,13 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
     wanting float32. It is a parameter rather than a constant because it changes
     both the decode time and the memory, and a reference render should record
     which it used rather than bury it.
+
+    `precision` exists because the quality gate needs a reference at the
+    *engine's* dtype. Phase 2 measured bf16; the plans are fp16, and comparing
+    an fp16 engine against a bf16 reference makes dtype a second variable
+    alongside quantisation. This is the re-baseline recorded as owed in
+    docs/video-phase4-exports.md, and it is a parameter rather than a fork so
+    the two renders cannot drift apart in any other respect.
     """
     import json
     import sys
@@ -544,8 +564,15 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
     print(f"[wanr] {width}x{height}, {frames} frames, {steps} steps, "
           f"seed {seed}, runs {runs}", flush=True)
 
+    dtypes = {"bf16": torch.bfloat16, "fp16": torch.float16,
+              "fp32": torch.float32}
+    if precision not in dtypes:
+        raise ValueError(f"precision must be one of {sorted(dtypes)}, "
+                         f"got {precision!r}")
+    print(f"[wanr] precision {precision}", flush=True)
+
     load_start = time.perf_counter()
-    kwargs = {"torch_dtype": torch.bfloat16}
+    kwargs = {"torch_dtype": dtypes[precision]}
     if fp32_vae:
         kwargs["vae"] = AutoencoderKLWan.from_pretrained(
             repo, subfolder="vae", torch_dtype=torch.float32)
@@ -564,6 +591,7 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
     out: dict = {"repo": repo, "prompt": prompt, "prompt_index": prompt_index,
                  "height": height, "width": width, "frames": frames,
                  "steps": steps, "seed": seed, "boundary_ratio": boundary,
+                 "precision": precision,
                  "fp32_vae": fp32_vae, "vae_tiling": tile_vae,
                  "load_seconds": round(load_seconds, 1), "runs": []}
 
@@ -573,7 +601,14 @@ def render_wan(tag: str = "smoke", repo: str = WAN_CANDIDATES[0],
     if guidance_2 is not None:
         call_kwargs["guidance_scale_2"] = guidance_2
 
-    for run in range(runs):
+    for index in range(runs):
+        # `run_offset` so separate containers can write distinct run indices
+        # under one tag. That is what makes a *cross-container* floor possible:
+        # runs inside one process are byte-identical for Wan, so a floor built
+        # from them is near zero and fails every honest candidate, while an FP8
+        # candidate is never built in the same process as its reference. See
+        # modal_video_score.measure_noise_floor.
+        run = run_offset + index
         where = f"/clips/wan/{tag}/run{run}"
         reset_peak_vram()
         targets = [("transformer_high_noise", pipe.transformer, "forward"),
@@ -2610,7 +2645,8 @@ def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
               memory=MAX_MEMORY_MIB, cpu=8.0, timeout=7200)
 def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
                   height: int = 720, width: int = 1280, frames: int = 81,
-                  precision: str = "fp16", force: bool = False) -> dict:
+                  precision: str = "fp16", force: bool = False,
+                  demote_fp32: bool = True) -> dict:
     """Write the FP8 graph from PyTorch-captured scales. CPU, no ModelOpt.
 
     The second half of the route that replaces the blocked one. The reference
@@ -2635,7 +2671,8 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
     sys.path.insert(0, "/root/pipelines")
     from model_probe import (materialise_from_config, param_rows,
                              quantised_param_share, read_config)
-    from video_engines import (WAN22_A14B, graph_keep_list, insert_fp8_qdq,
+    from video_engines import (WAN22_A14B, demote_fp32_in_graph,
+                               graph_keep_list, insert_fp8_qdq,
                                inspect_fp8_graph, latent_shape, video_profiles)
 
     spec = WAN22_A14B
@@ -2730,6 +2767,27 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
     # means the insertion silently skipped most of the model.
     expected = max(1, graph_report["weight_initializers"]
                    - graph_report["node_count"])
+    # Before the Q/DQ, not after. An FP8 build is strongly typed, so it gets
+    # exactly the precisions the graph declares - and these graphs declare fp32
+    # wherever the model writes .float(). Measured on the first FP8 plans:
+    #
+    #     fp16 plan   5,059 Half (92%)    254 Float (4.6%)      0 FP8
+    #     fp8  plan   2,394 Half (39%)  2,829 Float (46%)     723 FP8
+    #
+    # 1.008x on Wan and 0.939x on Hunyuan. The weakly-typed fp16 reference
+    # already demotes those regions - that is what 92% Half means - so
+    # declaring fp16 here brings the FP8 build to parity with the engine it is
+    # measured against rather than below it.
+    demoted = (demote_fp32_in_graph(out / "transformer.onnx")
+               if demote_fp32 else {"casts_retyped": 0})
+    if demote_fp32:
+        print(f"[fp8] demoted fp32 -> fp16: "
+              f"{demoted['casts_retyped']} Cast nodes, "
+              f"{demoted['inline_initializers_demoted']} inline initializers, "
+              f"{demoted['declarations_retyped']} declarations"
+              + (f"; {demoted['external_fp32_count']} external fp32 left alone"
+                 if demoted.get("external_fp32_count") else ""), flush=True)
+
     written = insert_fp8_qdq(out / "transformer.onnx", amax, keep,
                              min_expected=expected)
     print(f"[fp8] expected at least {expected} quantised GEMMs "
@@ -2749,6 +2807,7 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
         "reference_precision": precision, "shape": shape,
         "bytes_on_disk": size,
         "inserted": {k: v for k, v in written.items() if k != "onnx"},
+        "fp32_demotion": {k: v for k, v in demoted.items() if k != "onnx"},
         "graph_keep_list": {k: v for k, v in graph_report.items()
                             if k != "nodes_to_exclude"},
         "meta_model_kept_share": torch_kept_share,
@@ -2780,6 +2839,7 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
               volumes={"/onnx": onnx_cache, "/engines": engine_cache},
               memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
 def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
+                          reference_precision: str = "bf16",
                           text_len: int = 0) -> dict:
     """Time the transformer engines against each other. The speed answer.
 
@@ -2800,6 +2860,7 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
     Shapes come from each plan's own `dims.json`, so an engine is timed at the
     shape it was built for rather than at one assumed here.
     """
+    import gc
     import json
     import pathlib
     import sys
@@ -2858,9 +2919,40 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
             del engine
             continue
 
-        for _ in range(warmup):
-            engine.infer(feeds)
-        torch.cuda.synchronize()
+        # Validate before timing. A plan that outputs NaN benchmarks perfectly
+        # - this function fed random tensors and never looked at the result,
+        # and every fp16 Wan figure it produced came from an engine whose
+        # output was 100% NaN. A latency number for a dead engine is worse
+        # than no number, because it is reproducible.
+        probe = engine.infer(feeds)
+        health: dict = {}
+        for name, value in probe.items():
+            flat = value.detach().float()
+            nan = int(torch.isnan(flat).sum())
+            inf = int(torch.isinf(flat).sum())
+            uniq = int(torch.unique(flat).numel())
+            health[name] = {"nan": nan, "inf": inf, "unique": uniq}
+            if nan or inf or uniq <= 1:
+                rows[plan.stem] = {
+                    "error": "degenerate output, not timed",
+                    "health": health,
+                    "plan_bytes": plan.stat().st_size,
+                }
+                print(f"[bench] {plan.stem}: REFUSED - output '{name}' has "
+                      f"{nan} NaN, {inf} inf, {uniq} unique value(s). The "
+                      f"engine runs and computes nothing; timing it would "
+                      f"produce a reproducible meaningless number.",
+                      flush=True)
+                break
+        else:
+            del probe
+            for _ in range(warmup):
+                engine.infer(feeds)
+            torch.cuda.synchronize()
+            rows[plan.stem] = {"health": health}
+        if "error" in rows.get(plan.stem, {}):
+            del engine
+            continue
 
         samples = []
         for _ in range(iters):
@@ -2870,6 +2962,7 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
             samples.append((time.perf_counter() - start) * 1000.0)
         samples.sort()
         rows[plan.stem] = {
+            "health": rows[plan.stem].get("health", {}),
             "plan_bytes": plan.stat().st_size,
             "median_ms": round(samples[len(samples) // 2], 2),
             "min_ms": round(samples[0], 2),
@@ -2882,37 +2975,50 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
               f"median over {iters} ({rows[plan.stem]['min_ms']:.1f}-"
               f"{rows[plan.stem]['max_ms']:.1f}), {plan.stat().st_size / 1e9:.2f} GB",
               flush=True)
+        # Released deterministically, not by rebinding. Each Wan plan holds
+        # 25.4 GiB of weights plus 63.1 GiB of activation scratch, and
+        # TensorRT's pybind objects do not return device memory on refcount
+        # alone - that cost this phase a day.
+        engine.close()
         del engine
+        gc.collect()
         torch.cuda.empty_cache()
 
-    # Pair each FP8 plan with the fp16 reference of the same model and shape.
+    # Pair each FP8 plan with the reference of the same model and shape.
     out: dict = {"plans": rows, "speedups": {}}
     for name, row in rows.items():
         if "fp8" not in name or "error" in row:
             continue
-        reference = name.split("-fp8-")[0] + "-fp16"
+        reference = name.split("-fp8-")[0] + f"-{reference_precision}"
         suffix = name.rsplit("-", 1)[-1]
         if suffix in ("high_noise", "low_noise"):
             reference = f"{reference}-{suffix}"
         base = rows.get(reference)
         if not base or "error" in base:
-            out["speedups"][name] = f"no fp16 reference {reference} timed"
+            out["speedups"][name] = (
+                f"no usable {reference_precision} reference: {reference} was "
+                f"not timed (refused as degenerate, or absent)")
             continue
         out["speedups"][name] = {
             "reference": reference,
-            "fp16_ms": base["median_ms"],
+            # Named for what it is, not for what it used to be. This key said
+            # "fp16_ms" after the reference moved to bf16, which is the kind of
+            # stale label that makes a later reader believe the wrong
+            # comparison was run.
+            "reference_precision": reference_precision,
+            "reference_ms": base["median_ms"],
             "fp8_ms": row["median_ms"],
             "speedup": round(base["median_ms"] / row["median_ms"], 3),
             "plan_size_ratio": round(row["plan_bytes"] / base["plan_bytes"], 4),
         }
         pair = out["speedups"][name]
         print(f"\n[bench] {name}\n"
-              f"[bench]   fp16 {pair['fp16_ms']:.1f} ms -> fp8 "
-              f"{pair['fp8_ms']:.1f} ms = **{pair['speedup']:.3f}x**, plan "
-              f"ratio {pair['plan_size_ratio']:.4f}", flush=True)
+              f"[bench]   {reference_precision} {pair['reference_ms']:.1f} ms "
+              f"-> fp8 {pair['fp8_ms']:.1f} ms = **{pair['speedup']:.3f}x**, "
+              f"plan ratio {pair['plan_size_ratio']:.4f}", flush=True)
     print(f"\n[bench] {json.dumps(out, indent=2)}", flush=True)
     print("\n[bench] latency only - a faster engine that renders a different "
-          "clip is not a faster engine, and that comparison needs the fp16 "
+          "clip is not a faster engine, and that comparison needs the "
           "reference re-measured for quality.", flush=True)
     return out
 
@@ -3015,3 +3121,606 @@ def inspect_plan_precision(plan: str = "") -> dict:
 
     print(f"\n[insp] {json.dumps(out, indent=2)}", flush=True)
     return out
+
+
+
+def _decode_wan_latents(pipe, latents):
+    """The decode half of WanPipeline.__call__, run after the engines are freed.
+
+    Copied from diffusers' source rather than approximated, because the VAE has
+    to be the *reference render's* VAE in every respect for a quality comparison
+    to attribute a difference to the transformer:
+
+        latents = latents.to(vae.device, vae.dtype)
+        mean = tensor(config.latents_mean).view(1, z_dim, 1, 1, 1)
+        std  = 1.0 / tensor(config.latents_std).view(1, z_dim, 1, 1, 1)
+        latents = latents / std + mean
+        video = vae.decode(latents, return_dict=False)[0]
+        video = video_processor.postprocess_video(video, output_type=...)
+
+    It is split out because both plans plus their shared scratch hold ~122 GB
+    while they are idle during decode, and the fp32 VAE then has under a
+    gigabyte to work in - the first attempt died there with 823 MB free, trying
+    to allocate 1022 MB. Rendering to a latent, freeing the engines and
+    decoding afterwards is the only ordering that fits, and a latent is 9.7 MB
+    so holding several costs nothing.
+    """
+    import torch
+
+    vae = pipe.vae
+    # `no_grad` is not a precaution, it is the difference between 3.9 GiB and
+    # 137 GiB. The pipeline's decode inherits it from `@torch.no_grad()` on
+    # `__call__`; lifting the decode out of the pipeline lost it, so the VAE
+    # retained an autograd graph over 21 latent frames and every tile. That
+    # cost five failed runs and five wrong explanations - dtype and tiling both
+    # looked irrelevant precisely because graph retention dominated them, and
+    # the isolated probe only disagreed with the render because the probe
+    # happened to use no_grad.
+    with torch.no_grad():
+        latents = latents.to(vae.device, dtype=vae.dtype)
+        z_dim = vae.config.z_dim
+        mean = (torch.tensor(vae.config.latents_mean)
+                .view(1, z_dim, 1, 1, 1).to(latents.device, latents.dtype))
+        std = (1.0 / torch.tensor(vae.config.latents_std)
+               .view(1, z_dim, 1, 1, 1).to(latents.device, latents.dtype))
+        latents = latents / std + mean
+        video = vae.decode(latents, return_dict=False)[0]
+        return pipe.video_processor.postprocess_video(video, output_type="np")
+
+@app.function(image=engine_render_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/clips": clips,
+                       "/onnx": onnx_cache, "/engines": engine_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
+def render_wan_through_plans(tag: str = "trt-fp16", plan_high: str = "",
+                             plan_low: str = "", repo: str = WAN_CANDIDATES[0],
+                             prompt_index: int = 0, steps: int = 40,
+                             seed: int = 20261019, runs: int = 1,
+                             run_offset: int = 0,
+                             gif: bool = True, fp32_vae: bool = True,
+                             tile_vae: bool = True,
+                             guidance: float | None = None,
+                             guidance_2: float | None = None) -> dict:
+    """Render a clip with the two Wan experts replaced by their TensorRT plans.
+
+    This is the half of the quality gate that did not exist. `render_wan` renders
+    the model; `benchmark_video_plans` times a plan on random tensors and says in
+    its own docstring that it is deliberately unpaired with quality. Neither
+    answers "does the engine produce the reference clip", because nothing put an
+    engine inside the real pipeline.
+
+    The shape of the comparison matters more than the code: the VAE, the
+    scheduler, the text encoder and the prompt are the reference render's, and
+    the *only* thing that changes is which object the denoising loop calls. That
+    is what makes a metric difference attributable to the engine.
+
+    Two experts, not one. Wan 2.2 selects `transformer` or `transformer_2` per
+    step by comparing the timestep against `boundary_ratio * num_train_timesteps`
+    - read off diffusers' source, not assumed - so a single shim bound to both
+    slots would render part of the trajectory with the wrong expert and look
+    entirely plausible.
+
+    Height, width and frames are deliberately *not* parameters: they come from
+    each plan's own `dims.json`. A plan is built for one envelope and the frames
+    axis is static, so an envelope passed in here could only ever disagree with
+    the engine.
+    """
+    import gc
+    import json
+    import pathlib
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from render_timing import peak_vram_gb, reset_peak_vram, save_frames
+    from trt_runtime import free_engines, load_engines_sharing_scratch
+    from video_score import SCORING_PROMPTS
+
+    from video_engines import WAN22_A14B, EngineTransformer
+
+    from diffusers import AutoencoderKLWan, WanPipeline
+
+    if not plan_high or not plan_low:
+        raise ValueError(
+            "both plan_high and plan_low are required. Wan 2.2 runs two experts "
+            "over disjoint halves of the trajectory; rendering with one plan in "
+            "both slots produces a clip that looks fine and is not the model.")
+
+    spec = WAN22_A14B
+    engines_dir = pathlib.Path("/engines")
+    onnx_root = pathlib.Path("/onnx")
+
+    loaded: dict = {}
+    envelopes: dict = {}
+    for role, stem in (("high", plan_high), ("low", plan_low)):
+        plan = engines_dir / f"{stem}.plan"
+        if not plan.exists():
+            raise FileNotFoundError(
+                f"no plan at {plan}; {engines_dir} holds "
+                f"{sorted(p.stem for p in engines_dir.glob('*.plan'))}")
+        dims_path = onnx_root / stem / "dims.json"
+        if not dims_path.exists():
+            raise FileNotFoundError(
+                f"no dims.json at {dims_path}. The shim reports the envelope to "
+                f"the pipeline before the first call, so it cannot be inferred.")
+        dims = json.loads(dims_path.read_text())
+        # Printed next to the size, for the same reason every timing in this
+        # phase is: a render that reads a stale plan is otherwise undetectable.
+        print(f"[wtrt] {role}: {plan.name} ({plan.stat().st_size // (1 << 20)} MB), "
+              f"latent {dims['latent']}, {dims.get('tokens')} tokens, "
+              f"{dims.get('precision')}", flush=True)
+        loaded[role] = (plan, dims)
+        envelopes[role] = tuple(dims["latent"])
+
+    if envelopes["high"] != envelopes["low"]:
+        raise ValueError(
+            f"the two experts' plans disagree about the envelope: "
+            f"{envelopes['high']} against {envelopes['low']}. They share a graph "
+            f"and differ only in weights, so this is a build mismatch.")
+
+    # The pixel envelope, back-derived from the latent the plan was built for.
+    # Deriving rather than accepting it is what keeps the render and the engine
+    # from disagreeing about the one axis that is static.
+    _, _, latent_f, latent_h, latent_w = envelopes["high"]
+    height = latent_h * spec.vae_spatial_downsample
+    width = latent_w * spec.vae_spatial_downsample
+    frames = (latent_f - 1) * spec.vae_temporal_downsample + 1
+    prompt = SCORING_PROMPTS[prompt_index]
+    print(f"[wtrt] envelope from the plan: {width}x{height}, {frames} frames, "
+          f"{steps} steps, seed {seed}, runs {runs}", flush=True)
+    print(f"[wtrt] prompt {prompt_index}: {prompt}", flush=True)
+
+    load_start = time.perf_counter()
+    kwargs = {"torch_dtype": torch.float16}
+    if fp32_vae:
+        kwargs["vae"] = AutoencoderKLWan.from_pretrained(
+            repo, subfolder="vae", torch_dtype=torch.float32)
+    pipe = WanPipeline.from_pretrained(repo, **kwargs)
+
+    # Drop the real transformers before anything moves to the GPU. Both experts
+    # are 28.6 GB of weights that this render will never call, and holding them
+    # alongside two plans would be ~114 GB of an H200's 141 for no reason.
+    # `DiffusionPipeline.to` filters its components on isinstance(nn.Module) -
+    # read, not assumed - so the shims are skipped by the move and the VAE and
+    # text encoder are what actually travel.
+    real = (pipe.transformer, pipe.transformer_2)
+    pipe.transformer = None
+    pipe.transformer_2 = None
+    del real
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    # One activation buffer for both experts. Measured, not precautionary: each
+    # Wan plan at 720p asks TensorRT for 67.8 GB of scratch on top of 27.3 GB of
+    # weights, so two independently-allocated contexts need ~190 GB on a 141 GB
+    # card and the second one comes back as None. The experts never run at the
+    # same time - the loop picks one per step by timestep and synchronises - so
+    # one buffer is correct as well as necessary, and brings this to ~122 GB.
+    engines = load_engines_sharing_scratch(
+        [loaded["high"][0], loaded["low"][0]], labels=["high", "low"])
+    shims = {}
+    for role in ("high", "low"):
+        _, dims = loaded[role]
+        shims[role] = EngineTransformer(engines[role], spec, dims,
+                                        device="cuda", dtype=torch.float16,
+                                        expert=f"{role}_noise")
+    shared = engines["high"].device_memory_bytes
+    print(f"[wtrt] shared activation scratch "
+          f"{max(e.device_memory_bytes for e in engines.values()) / (1 << 30):.1f} GiB "
+          f"(high needs {shared / (1 << 30):.1f} GiB)", flush=True)
+    pipe.transformer = shims["high"]
+    pipe.transformer_2 = shims["low"]
+    pipe.to("cuda")
+    load_seconds = time.perf_counter() - load_start
+    print(f"[wtrt] loaded in {load_seconds:.0f}s, "
+          f"{peak_vram_gb():.1f} GB peak so far", flush=True)
+
+    # Matched to the reference render, not chosen for this one. The floor and
+    # the candidate have to differ in the transformer and in nothing else, so
+    # every VAE setting here is whatever the reference used - Phase 3's existing
+    # 720p floor was rendered with tiling on, and `fp32_vae` follows diffusers'
+    # guidance for Wan. A tiled decode and an untiled one are different
+    # functions; either is fine, but they must be the same on both sides.
+    # Reported, not assumed. `hasattr` guarding a method that does not exist
+    # makes a requested setting silently a no-op, and Phase 3's floor recorded
+    # `vae_tiling: true` as the *parameter* it was passed rather than as
+    # something that took effect - which is why this one records whether the
+    # call was actually available.
+    tiling_applied = False
+    if tile_vae and hasattr(pipe.vae, "enable_tiling"):
+        pipe.vae.enable_tiling()
+        tiling_applied = True
+    elif tile_vae:
+        print(f"[wtrt] WARNING tile_vae requested but "
+              f"{type(pipe.vae).__name__} has no enable_tiling; the decode "
+              f"will be untiled", flush=True)
+    out_vae = {"fp32_vae": fp32_vae, "vae_tiling": tile_vae,
+               "vae_tiling_applied": tiling_applied}
+
+    boundary = pipe.config.get("boundary_ratio")
+    print(f"[wtrt] boundary_ratio {boundary}: the high-noise plan runs while "
+          f"t >= {boundary} * num_train_timesteps; vae fp32 {fp32_vae}, "
+          f"tiling {tile_vae}", flush=True)
+
+    out: dict = {
+        "repo": repo, "prompt": prompt, "prompt_index": prompt_index,
+        "height": height, "width": width, "frames": frames, "steps": steps,
+        "seed": seed, "runs": [], "boundary_ratio": boundary,
+        "plan_high": plan_high, "plan_low": plan_low,
+        "plan_high_bytes": loaded["high"][0].stat().st_size,
+        "plan_low_bytes": loaded["low"][0].stat().st_size,
+        "precision": loaded["high"][1].get("precision"),
+        "load_seconds": round(load_seconds, 1), **out_vae,
+    }
+
+    call_kwargs = {}
+    if guidance is not None:
+        call_kwargs["guidance_scale"] = guidance
+    if guidance_2 is not None:
+        call_kwargs["guidance_scale_2"] = guidance_2
+
+    # Denoise every run to a latent first; decode once the engines are gone.
+    pending = []
+    for index in range(runs):
+        run = run_offset + index          # see render_wan, same reason
+        reset_peak_vram()
+        for shim in shims.values():
+            shim.calls = 0
+        start = time.perf_counter()
+        result = pipe(prompt=prompt, height=height, width=width,
+                      num_frames=frames, num_inference_steps=steps,
+                      generator=torch.Generator("cuda").manual_seed(seed),
+                      output_type="latent", **call_kwargs)
+        seconds = time.perf_counter() - start
+        high_calls = shims["high"].calls
+        low_calls = shims["low"].calls
+        # Both experts must actually have run. A boundary that never trips would
+        # render the whole trajectory on one plan and still produce a clip.
+        if not high_calls or not low_calls:
+            raise RuntimeError(
+                f"expert split degenerate: {high_calls} high-noise and "
+                f"{low_calls} low-noise calls at boundary_ratio {boundary}. "
+                f"One plan ran the whole trajectory, which is not the model.")
+        pending.append({
+            "run": run, "latents": result.frames,
+            "denoise_seconds": round(seconds, 1),
+            "peak_vram_gb": round(peak_vram_gb(), 1),
+            "engine_calls_high": high_calls, "engine_calls_low": low_calls,
+        })
+        print(f"[wtrt] run{run} denoised in {seconds:.0f}s, "
+              f"{peak_vram_gb():.1f} GB peak, {high_calls} high-noise + "
+              f"{low_calls} low-noise engine calls", flush=True)
+
+    denoise_peak = max(i["peak_vram_gb"] for i in pending)
+    # Order: the pipeline's references go first, then the shims that hold the
+    # engines, then the engines themselves - and the release is *measured*,
+    # because the first version of this assumed a dict.clear() plus
+    # gc.collect() was enough and the VAE then had 249 MB to decode into.
+    pipe.transformer = None
+    pipe.transformer_2 = None
+    shims.clear()
+    freed = free_engines(engines, label="wan experts")
+    gc.collect()
+    torch.cuda.empty_cache()
+    reset_peak_vram()
+    out["denoise_peak_vram_gb"] = denoise_peak
+    out["freed"] = freed
+    print(f"[wtrt] engines freed: released {freed['freed_gib']:.1f} GiB, "
+          f"{freed['free_gib']:.1f} GiB now free (denoise peak "
+          f"{denoise_peak:.1f} GB)", flush=True)
+    if freed["free_gib"] < 30.0:
+        raise RuntimeError(
+            f"only {freed['free_gib']:.1f} GiB free after closing both "
+            f"engines. Phase 2 puts Wan's fp32 VAE decode at roughly 20 GiB at "
+            f"this envelope, so decoding now would fail inside the VAE with a "
+            f"message about a few hundred megabytes and no mention of the "
+            f"engines. Something still holds a reference to the plans or their "
+            f"shared activation buffer.")
+    # The text encoder has done its one job - the prompt was encoded before the
+    # first denoising step - and UMT5-XXL is several GB that the decode cannot
+    # use. Moved off the card rather than kept for symmetry with a reference
+    # render that never had to decode 81 frames beside two engines.
+    encoder_freed = 0.0
+    if getattr(pipe, "text_encoder", None) is not None:
+        free_before = torch.cuda.mem_get_info()[0]
+        pipe.text_encoder.to("cpu")
+        gc.collect()
+        torch.cuda.empty_cache()
+        encoder_freed = (torch.cuda.mem_get_info()[0] - free_before) / (1 << 30)
+    free_gib = torch.cuda.mem_get_info()[0] / (1 << 30)
+    out["text_encoder_freed_gib"] = round(encoder_freed, 1)
+    out["free_before_decode_gib"] = round(free_gib, 1)
+    print(f"[wtrt] text encoder off the card (+{encoder_freed:.1f} GiB); "
+          f"{free_gib:.1f} GiB free, decoding {len(pending)} latent(s) with "
+          f"the reference VAE (fp32 {fp32_vae}, tiling applied "
+          f"{tiling_applied})", flush=True)
+
+    for item in pending:
+        run = item["run"]
+        where = f"/clips/wan/{tag}/run{run}"
+        start = time.perf_counter()
+        video = _decode_wan_latents(pipe, item.pop("latents"))
+        decode_seconds = time.perf_counter() - start
+        # postprocess_video returns the batch: a list for PIL output, and for
+        # "np" an array shaped [B, T, H, W, C]. save_frames wants one clip, and
+        # it refuses the wrong rank rather than writing 81 unreadable PNGs -
+        # which is how this surfaced immediately instead of as a bad score.
+        if isinstance(video, list):
+            video = video[0]
+        elif getattr(video, "ndim", 0) == 5:
+            video = video[0]
+        save_frames(video, where)
+        if gif:
+            _write_gif(video, f"/clips/wan/{tag}/run{run}.gif")
+        clips.commit()
+        item["where"] = where
+        item["decode_seconds"] = round(decode_seconds, 1)
+        item["decode_peak_vram_gb"] = round(peak_vram_gb(), 1)
+        out["runs"].append(item)
+        print(f"[wtrt] run{run} decoded in {decode_seconds:.0f}s "
+              f"({peak_vram_gb():.1f} GB peak) -> {where}", flush=True)
+
+    print("[wtrt] " + json.dumps(out, indent=2), flush=True)
+    return out
+
+
+@app.function(image=render_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache}, memory=MAX_MEMORY_MIB,
+              timeout=3600)
+def probe_wan_vae_decode_memory(repo: str = WAN_CANDIDATES[0],
+                                frame_counts: str = "49,81",
+                                dtypes: str = "float16,float32",
+                                tilings: str = "off,on") -> dict:
+    """What Wan's VAE decode actually costs, isolated from everything else.
+
+    Five runs of the gate render failed in this decode, and five explanations
+    were proposed and refuted: the plans were too big, the engines leaked,
+    tiling was missing, fp32 was the cause, the dtype was the cause. All five
+    were guesses made around a measurement instead of one.
+
+    This is the measurement. No engines, no transformer, no denoising - a
+    random latent of exactly the shape the plan emits, decoded in a fresh
+    container, with peak memory reported per (frames, dtype, tiling). Phase 2
+    decoded 81 frames inside a 77.9 GB total peak, so roughly 20 GB was
+    available to it; the gate render sees 137 GB with 138 free. One of those
+    two is not what it appears, and this says which.
+
+    49 as well as 81 because Phase 3's floor is at 49 and worked, so the frame
+    count is the one axis known to separate a success from a failure.
+    """
+    import gc
+    import json
+
+    import torch
+
+    from diffusers import AutoencoderKLWan
+
+    spec_down_t, spec_down_s = 4, 8
+    z_dim = None
+    rows: dict = {}
+
+    for dtype_name in [d.strip() for d in dtypes.split(",") if d.strip()]:
+        dtype = getattr(torch, dtype_name)
+        vae = AutoencoderKLWan.from_pretrained(repo, subfolder="vae",
+                                               torch_dtype=dtype).to("cuda")
+        vae.eval()
+        z_dim = vae.config.z_dim
+        for tiling in [t.strip() for t in tilings.split(",") if t.strip()]:
+            if tiling == "on":
+                vae.enable_tiling()
+            else:
+                if hasattr(vae, "disable_tiling"):
+                    vae.disable_tiling()
+                else:
+                    vae.use_tiling = False
+            for frames_s in [f.strip() for f in frame_counts.split(",")
+                             if f.strip()]:
+                frames = int(frames_s)
+                latent_f = (frames - 1) // spec_down_t + 1
+                latent = torch.randn(1, z_dim, latent_f, 720 // spec_down_s,
+                                     1280 // spec_down_s,
+                                     device="cuda", dtype=dtype)
+                key = f"{frames}f-{dtype_name}-tiling_{tiling}"
+                gc.collect()
+                torch.cuda.empty_cache()
+                torch.cuda.reset_peak_memory_stats()
+                before = torch.cuda.memory_allocated() / (1 << 30)
+                try:
+                    with torch.no_grad():
+                        out = vae.decode(latent, return_dict=False)[0]
+                    peak = torch.cuda.max_memory_allocated() / (1 << 30)
+                    rows[key] = {
+                        "ok": True,
+                        "latent": list(latent.shape),
+                        "out": list(out.shape),
+                        "resident_before_gib": round(before, 2),
+                        "peak_gib": round(peak, 1),
+                        "decode_gib": round(peak - before, 1),
+                        "tiled_path": bool(getattr(vae, "use_tiling", False)),
+                    }
+                    del out
+                except torch.OutOfMemoryError as exc:
+                    rows[key] = {
+                        "ok": False,
+                        "latent": list(latent.shape),
+                        "peak_gib": round(
+                            torch.cuda.max_memory_allocated() / (1 << 30), 1),
+                        "error": str(exc).split("\n")[0][:200],
+                    }
+                del latent
+                gc.collect()
+                torch.cuda.empty_cache()
+                row = rows[key]
+                mark = "OK " if row["ok"] else "OOM"
+                print(f"[vmem] {mark} {key}: peak {row['peak_gib']} GiB"
+                      + (f", decode {row['decode_gib']} GiB"
+                         if row["ok"] else f" ({row['error']})"), flush=True)
+        del vae
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    print("[vmem] " + json.dumps(rows, indent=2), flush=True)
+    return {"repo": repo, "z_dim": z_dim, "rows": rows}
+
+
+@app.function(image=export_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/onnx": onnx_cache,
+                       "/engines": engine_cache},
+              memory=MAX_MEMORY_MIB, cpu=16.0, timeout=5400)
+def verify_plan_numerics(plan: str = "", expert: str = "high_noise",
+                         share_scratch: bool = False,
+                         compare_torch: bool = True,
+                         repo: str = WAN_CANDIDATES[0]) -> dict:
+    """Does this plan compute the right answer? The check that was missing.
+
+    `benchmark_video_plans` feeds random tensors and times the forward, so a
+    numerically dead engine benchmarks perfectly - and one did. The fp16 Wan
+    plans produced a clip of pure black (every pixel 0, one unique value) while
+    timing at 9.15 s/call, and every latency figure in this phase was taken on
+    plans whose output had never been looked at. The ONNX graph had an
+    equivalence gate against PyTorch; the built plan did not.
+
+    Two questions, in order, because the first needs no reference:
+
+      1. Is the engine's own output finite and non-degenerate? NaN, inf, or a
+         constant tensor is conclusive on its own.
+      2. Does it match the PyTorch transformer on the same inputs?
+
+    The engine runs first and its output is copied to the host, then the engine
+    is released before the PyTorch model loads. Sequentially, because together
+    they need ~117 GiB and the point of this function is to not fail for a
+    reason unrelated to what it is testing.
+
+    `share_scratch` reproduces the render's configuration, where both experts
+    bind one activation buffer. Off by default so a failure here is attributable
+    to the plan alone rather than to the sharing - that is the first thing to
+    separate.
+    """
+    import gc
+    import json
+    import pathlib
+    import sys
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from trt_runtime import TRTEngine, free_engines, load_engines_sharing_scratch
+
+    from video_engines import HUNYUAN_15_720P, WAN22_A14B, video_dummies
+
+    engines_dir = pathlib.Path("/engines")
+    stem = plan or f"wan22-a14b-t2v-1280x720-81f-fp16-{expert}"
+    # The spec comes from the plan's own name, as benchmark_video_plans does.
+    # Hardcoding Wan's made this refuse every Hunyuan plan with "no dummy for
+    # encoder_hidden_states_2" - a check that cannot run on half the artifacts
+    # is not a gate.
+    spec = next((s for s in (HUNYUAN_15_720P, WAN22_A14B)
+                 if stem.startswith(s.name)), None)
+    if spec is None:
+        raise ValueError(
+            f"no spec matches plan name {stem!r}; expected it to start with "
+            f"one of {[s.name for s in (HUNYUAN_15_720P, WAN22_A14B)]}")
+    print(f"[vnum] spec {spec.name}, inputs {list(spec.transformer_inputs)}",
+          flush=True)
+    plan_path = engines_dir / f"{stem}.plan"
+    if not plan_path.exists():
+        raise FileNotFoundError(
+            f"no plan at {plan_path}; have "
+            f"{sorted(p.stem for p in engines_dir.glob('*.plan'))}")
+    dims = json.loads((pathlib.Path("/onnx") / stem / "dims.json").read_text())
+    print(f"[vnum] {plan_path.name} "
+          f"({plan_path.stat().st_size // (1 << 20)} MB), latent "
+          f"{dims['latent']}, {dims.get('precision')}", flush=True)
+
+    # Deterministic inputs, identical for both sides.
+    torch.manual_seed(0)
+    feeds = video_dummies(spec, {"latent": dims["latent"]}, device="cuda",
+                          dtype=torch.float16, text_len=spec.text_len)
+    host = {k: v.detach().cpu().clone() for k, v in feeds.items()}
+
+    if share_scratch:
+        other = "low_noise" if "high_noise" in stem else "high_noise"
+        sibling = engines_dir / f"{stem.replace(expert, other)}.plan"
+        engines = load_engines_sharing_scratch([plan_path, sibling],
+                                               labels=["target", "sibling"])
+        engine = engines["target"]
+        print(f"[vnum] sharing one buffer with {sibling.name}", flush=True)
+    else:
+        engine = TRTEngine(plan_path)
+        engines = {"target": engine}
+        print(f"[vnum] engine alone, {engine.device_memory_bytes / (1 << 30):.1f} "
+              f"GiB of its own scratch", flush=True)
+
+    bound = {n: feeds[n] for n in engine.inputs if n in feeds}
+    missing = [n for n in engine.inputs if n not in bound]
+    if missing:
+        raise RuntimeError(f"no dummy for engine inputs {missing}")
+    out = engine.infer(bound)
+    name, tensor = next(iter(out.items()))
+    engine_out = tensor.detach().float().cpu()
+
+    finite = torch.isfinite(engine_out)
+    report: dict = {
+        "plan": stem,
+        "plan_bytes": plan_path.stat().st_size,
+        "share_scratch": share_scratch,
+        "output_name": name,
+        "output_shape": list(engine_out.shape),
+        "nan": int(torch.isnan(engine_out).sum()),
+        "inf": int(torch.isinf(engine_out).sum()),
+        "finite_fraction": float(finite.float().mean()),
+        "unique": int(torch.unique(engine_out).numel()),
+        "min": float(engine_out[finite].min()) if finite.any() else None,
+        "max": float(engine_out[finite].max()) if finite.any() else None,
+        "mean": float(engine_out[finite].mean()) if finite.any() else None,
+        "std": float(engine_out[finite].std()) if finite.any() else None,
+    }
+    verdict = "finite and varied"
+    if report["nan"] or report["inf"]:
+        verdict = f"DEGENERATE: {report['nan']} NaN, {report['inf']} inf"
+    elif report["unique"] <= 1:
+        verdict = "DEGENERATE: constant output"
+    report["engine_verdict"] = verdict
+    print(f"[vnum] engine output {report['output_shape']}: {verdict}", flush=True)
+    print(f"[vnum]   nan {report['nan']}, inf {report['inf']}, "
+          f"unique {report['unique']}, mean {report['mean']}, "
+          f"std {report['std']}", flush=True)
+
+    free_engines(engines, label="plan under test")
+    del engine, out, tensor, bound, feeds
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    if compare_torch and spec is WAN22_A14B:
+        from diffusers import WanPipeline
+
+        sub = "transformer" if "high_noise" in stem else "transformer_2"
+        print(f"[vnum] loading PyTorch {sub} for the same inputs", flush=True)
+        pipe = WanPipeline.from_pretrained(repo, torch_dtype=torch.float16)
+        model = getattr(pipe, sub)
+        model.to("cuda").eval()
+        kwargs = {k: v.to("cuda") for k, v in host.items()}
+        with torch.no_grad():
+            ref = model(**kwargs, return_dict=False)[0]
+        ref = ref.detach().float().cpu()
+        delta = (engine_out - ref).abs()
+        scale = ref.abs().mean().clamp_min(1e-12)
+        report.update({
+            "torch_shape": list(ref.shape),
+            "torch_mean": float(ref.mean()),
+            "torch_std": float(ref.std()),
+            "max_abs_delta": float(delta.max()),
+            "mean_abs_delta": float(delta.mean()),
+            "relative": float(delta.mean() / scale),
+        })
+        print(f"[vnum] torch output mean {report['torch_mean']:.4f} "
+              f"std {report['torch_std']:.4f}", flush=True)
+        print(f"[vnum] delta: max {report['max_abs_delta']:.4g}, "
+              f"mean {report['mean_abs_delta']:.4g}, "
+              f"relative {report['relative']:.4g}", flush=True)
+
+    print("[vnum] " + json.dumps(report, indent=2), flush=True)
+    return report

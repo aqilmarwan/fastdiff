@@ -22,6 +22,7 @@ Phase 2 run reported, 111,600 and 75,600, from the config alone.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from dataclasses import dataclass, field
@@ -2343,6 +2344,154 @@ def onnx_calibration_arrays(samples: list, spec: VideoSpec,
     return arrays, meta
 
 
+def demote_fp32_in_graph(onnx_path, out_path=None) -> dict:
+    """Retype the graph's fp32 declarations to fp16, so a strongly-typed build
+    has fp16 to honour.
+
+    The measured reason this exists. TensorRT has no weakly-typed FP8 path, so
+    an FP8 build is `strongly_typed`, and a strongly-typed network gets exactly
+    the precisions the graph declares. These graphs declare fp32 wherever the
+    *model* writes `.float()` - Wan's `FP32LayerNorm`, its `scale_shift_table`,
+    everything in diffusers' `_keep_in_fp32_modules` - so the FP8 plan came out
+    **46% fp32** against the fp16 plan's 4.6%, and no amount of FP8 on the
+    projections pays for that:
+
+        fp16 plan   5,059 Half (92%)    254 Float (4.6%)      0 FP8
+        fp8  plan   2,394 Half (39%)  2,829 Float (46%)     723 FP8
+
+    measured 1.008x on Wan and 0.939x on Hunyuan.
+
+    **This does not make the FP8 engine less precise than its own baseline.**
+    The weakly-typed fp16 build already demotes those regions - that is what
+    92% Half means - and that engine is the reference every speedup is measured
+    against. Declaring fp16 explicitly brings the FP8 build to parity with the
+    comparison rather than below it. What it does give up is diffusers' own
+    judgement that those modules want fp32, which is a quality question for the
+    temporal harness and is the same question the fp16 reference already owes.
+
+    Three things are retyped, and nothing else:
+
+      * `Cast` nodes targeting FLOAT become FLOAT16.
+      * *Inline* FLOAT initializers become FLOAT16. External ones are skipped
+        and reported: the weights live in a 28.7 GB sidecar and are already
+        fp16, so a FLOAT one there would be a finding rather than a conversion.
+      * FLOAT declarations on graph inputs, outputs and value_info.
+
+    `stash_type` on LayerNormalization is deliberately left alone. It selects an
+    *accumulation* precision rather than a tensor dtype, fp16 accumulation in a
+    normaliser is exactly the kind of thing that silently degrades, and it does
+    not show up as an fp32 tensor in the plan anyway.
+    """
+    import numpy as np
+    import onnx
+    from onnx import numpy_helper
+
+    FLOAT = onnx.TensorProto.FLOAT
+    FLOAT16 = onnx.TensorProto.FLOAT16
+
+    onnx_path = Path(onnx_path)
+    model = onnx.load(str(onnx_path), load_external_data=False)
+    graph = model.graph
+
+    casts = 0
+    for node in graph.node:
+        if node.op_type != "Cast":
+            continue
+        for attr in node.attribute:
+            if attr.name == "to" and attr.i == FLOAT:
+                attr.i = FLOAT16
+                casts += 1
+
+    # External fp32 initializers are converted too, by reading their bytes out
+    # of the sidecar. Leaving them was tried and is **worse than not demoting
+    # at all**: it gives every one of them an fp32 `B` against a demoted fp16
+    # `A`, and TensorRT refuses the build -
+    #
+    #   node_linear: IMatrixMultiplyLayer must have same input types.
+    #   `A` is of type Half and `B` is of type Float.
+    #
+    # A partial demotion creates mismatches that neither consistent precision
+    # would. They are small by construction: an fp32 weight in an fp16 export
+    # is one of diffusers' `_keep_in_fp32_modules` - rope, time_embedder,
+    # scale_shift_table, the norms - which measured 0.03B of Wan's 14.29B. The
+    # cap is a guard, not an expectation: anything larger is a real model
+    # weight that should never have been fp32, and converting it silently would
+    # hide that.
+    inline, converted, skipped = 0, 0, []
+    directory = onnx_path.parent
+    handles: dict = {}
+    budget = 512 * 1024 * 1024
+    spent = 0
+    try:
+        for init in graph.initializer:
+            if init.data_type != FLOAT:
+                continue
+            if init.data_location != onnx.TensorProto.EXTERNAL:
+                values = numpy_helper.to_array(init).astype(np.float16)
+                init.CopyFrom(numpy_helper.from_array(values, init.name))
+                inline += 1
+                continue
+            meta = {e.key: e.value for e in init.external_data}
+            location, length = meta.get("location"), int(meta.get("length", 0))
+            if location is None or length <= 0 or spent + length > budget:
+                skipped.append({"name": init.name, "bytes": length,
+                                "why": "no location" if location is None
+                                else "over the conversion budget"})
+                continue
+            handle = handles.get(location)
+            if handle is None:
+                handle = handles[location] = open(directory / location, "rb")
+            handle.seek(int(meta.get("offset", 0)))
+            raw = handle.read(length)
+            values = np.frombuffer(raw, dtype=np.float32).astype(np.float16)
+            dims = list(init.dims)
+            if values.size != int(np.prod(dims) if dims else 1):
+                skipped.append({"name": init.name, "bytes": length,
+                                "why": f"{values.size} values for dims {dims}"})
+                continue
+            init.CopyFrom(numpy_helper.from_array(
+                values.reshape(dims), init.name))
+            converted += 1
+            spent += length
+    finally:
+        for handle in handles.values():
+            handle.close()
+    external = [row["name"] for row in skipped]
+
+    declared = 0
+    for collection in (graph.input, graph.output, graph.value_info):
+        for value in collection:
+            tensor_type = value.type.tensor_type
+            if tensor_type.elem_type == FLOAT:
+                tensor_type.elem_type = FLOAT16
+                declared += 1
+
+    out_path = Path(out_path) if out_path else onnx_path
+    onnx.save(model, str(out_path))
+    report = {
+        "onnx": str(out_path),
+        "casts_retyped": casts,
+        "inline_initializers_demoted": inline,
+        "external_initializers_converted": converted,
+        "external_bytes_read": spent,
+        "declarations_retyped": declared,
+        "external_fp32_initializers": external[:10],
+        "external_fp32_count": len(external),
+        "skipped": skipped[:10],
+    }
+    log.info("demoted fp32 to fp16: %d Cast nodes, %d inline and %d external "
+             "initializers (%.1f MB read), %d declarations",
+             casts, inline, converted, spent / 1e6, declared)
+    if external:
+        # Now genuinely a finding rather than a known gap: every fp32 weight
+        # small enough to be a keep-in-fp32 module has been converted, so
+        # what is left is too large to be one.
+        log.error("%d fp32 initializers could not be converted, which leaves "
+                  "the graph mixed and unbuildable: %s",
+                  len(external), skipped[:4])
+    return report
+
+
 def insert_fp8_qdq(onnx_path, amax: dict, keep: dict, out_path=None,
                    prefix: str = "m.", min_expected: int = 1) -> dict:
     """Put FP8 Q/DQ around every quantisable GEMM the keep-list does not hold.
@@ -3359,3 +3508,342 @@ def verify_graph_equivalence(transformer, spec: VideoSpec, height: int,
     log.info("%s: graph %.3e, control %.3e, ratio %.2f (tolerance %.1f)",
              spec.name, graph["relative"], floor["relative"], ratio, tolerance)
     return report
+
+
+# --------------------------------------------------------------------------- #
+# Rendering a clip through a plan, which is what the quality gate needs
+# --------------------------------------------------------------------------- #
+#
+# `benchmark_video_plans` feeds an engine random tensors and times it. That
+# answers "how fast" and deliberately not "is it the same clip" - the docstring
+# says so. Closing the second question needs the engine standing where the
+# diffusers transformer stands, inside the real pipeline, so the VAE, the
+# scheduler and the text encoders are all the ones the reference used and the
+# precision is the only thing that changed.
+#
+# The whole risk in doing that is silent plausibility. Every input this shim
+# mishandles produces a video rather than an exception: a dropped mask makes the
+# engine attend to padding, a wrong expert renders the wrong half of the
+# trajectory, a transposed stream renders noise that still has three channels.
+# So this class refuses far more than it coerces, and every refusal names the
+# two things the caller can do about it.
+
+
+class EnginePlacementError(RuntimeError):
+    """A plan cannot stand in for this transformer call, with the reason why."""
+
+
+class EngineTransformer:
+    """A TensorRT plan wearing the interface diffusers' video pipelines call.
+
+    Constructed around an already-deserialized engine rather than a path, so the
+    caller owns the plan's lifetime and two experts can share one process
+    without this class deciding when 28 GB is freed.
+
+    `config`, `dtype` and `device` exist because the pipelines read them off the
+    transformer to build latents and timesteps before they ever call it. They
+    are taken from the plan's own `dims.json` rather than from the live model, so
+    a shim around an engine built at the wrong shape disagrees with the pipeline
+    loudly instead of broadcasting.
+    """
+
+    def __init__(self, engine, spec: VideoSpec, dims: dict, *,
+                 device: str = "cuda", dtype=None, expert: str = "single",
+                 mask_tolerance: float = 0.0):
+        import torch
+
+        self.engine = engine
+        self.spec = spec
+        self.dims = dims
+        self.expert = expert
+        self.device = torch.device(device)
+        self.dtype = dtype or torch.float16
+        # A mask-free engine is only equivalent to a masked forward when every
+        # position it attends to is real. The gate below checks that; this is
+        # how much deviation from all-ones is tolerated, and the default is
+        # none. It is a constructor argument rather than a constant because a
+        # caller who has *measured* that a particular padding is harmless should
+        # be able to say so in one place, not edit this file.
+        self.mask_tolerance = mask_tolerance
+        self.bound = tuple(engine.inputs)
+        self.calls = 0
+
+        latent = dims.get("latent")
+        if not latent or len(latent) != 5:
+            raise EnginePlacementError(
+                f"{spec.name}: dims.json has no 5-D 'latent' entry (got "
+                f"{latent!r}). The shim reports shape to the pipeline before the "
+                f"first call, so it cannot be inferred from one.")
+        self.latent = tuple(latent)
+
+        # Exactly the arguments the forward will accept. Anything outside this
+        # set is either neutralised on purpose or unknown, and the two are
+        # handled very differently.
+        self.expected = set(spec.transformer_inputs)
+        self.neutralised = set(spec.neutralised_inputs)
+        unbound = self.expected - set(self.bound)
+        if unbound:
+            raise EnginePlacementError(
+                f"{spec.name}: the spec declares inputs {sorted(unbound)} that "
+                f"this engine does not bind. The engine binds {list(self.bound)}. "
+                f"Either the plan was built from a different spec revision or the "
+                f"spec changed after the build; rebuild rather than feed around it.")
+
+        self.config = _engine_config(spec, dims)
+
+    # -- the pipeline's view ------------------------------------------------ #
+
+    @contextlib.contextmanager
+    def cache_context(self, *args, **kwargs):
+        """A no-op stand-in for diffusers' transformer-level cache context.
+
+        Not optional and not guesswork: both denoising loops wrap the call in
+        `with current_model.cache_context(...)` - Wan passes a name plus
+        `step_index`, `sigma` and `num_inference_steps`; Hunyuan passes one
+        positional identifier. Without this the shim raises AttributeError on
+        the first step, inside someone else's loop.
+
+        It does nothing because the thing it would cache is block-level
+        activation reuse across steps, and a TensorRT plan has no blocks to
+        reuse - the engine is the whole forward. Accepting the call and
+        discarding the hint is therefore exact rather than approximate: there is
+        no caching to skip.
+        """
+        yield
+
+    def __getattr__(self, name):
+        """Any attribute the pipelines want that this shim does not model.
+
+        AttributeError specifically, not EnginePlacementError: `hasattr` is how
+        diffusers tests for optional interfaces, and it only reads a raised
+        AttributeError as "no". Raising anything else would make every optional
+        feature look present and then explode.
+
+        The message names the shim because the default one ("'EngineTransformer'
+        object has no attribute 'enable_cache'") surfaces three frames into a
+        diffusers loop and reads like a diffusers bug.
+        """
+        # `self.spec` would re-enter __getattr__ if it is not set yet - during
+        # construction, or on an unpickled instance - and recurse until the
+        # stack dies. Read it off __dict__ instead.
+        spec = self.__dict__.get("spec")
+        who = getattr(spec, "name", "an unconstructed engine")
+        raise AttributeError(
+            f"EngineTransformer (standing in for {who}) does not model "
+            f"'{name}'. It implements the forward call, `config`, `dtype`, "
+            f"`device` and `cache_context`, which is what both video denoising "
+            f"loops were measured to use. If the pipeline now needs '{name}', "
+            f"add it here deliberately rather than letting the shim grow an "
+            f"attribute whose semantics nobody checked.")
+
+    def __call__(self, *args, **kwargs):
+        if args:
+            raise EnginePlacementError(
+                f"{self.spec.name}: positional arguments are refused. The two "
+                f"architectures order their forward arguments differently, so a "
+                f"positional call feeds the wrong tensor to the right name "
+                f"without raising. Call with keywords.")
+        return self.forward(**kwargs)
+
+    def forward(self, *, return_dict: bool = True, **kwargs):
+        feeds, dropped = self._resolve(kwargs)
+        out = self.engine.infer(feeds)
+        if len(out) != 1:
+            raise EnginePlacementError(
+                f"{self.spec.name}: engine returned {len(out)} outputs "
+                f"({sorted(out)}); the transformer call expects exactly one "
+                f"noise prediction.")
+        sample = next(iter(out.values()))
+        # The pipelines subtract this from the latent in the latent's dtype. An
+        # engine whose output binding is fp16 against an fp32 latent would
+        # otherwise upcast per step and quietly change the scheduler's
+        # arithmetic relative to the reference.
+        sample = sample.to(dtype=self.dtype)
+        self.calls += 1
+        if self.calls == 1 and dropped:
+            log.info("%s: %d neutralised argument(s) verified and dropped: %s",
+                     self.spec.name, len(dropped), ", ".join(sorted(dropped)))
+        if return_dict:
+            return _TransformerOutput(sample)
+        return (sample,)
+
+    # -- input handling ----------------------------------------------------- #
+
+    def _resolve(self, kwargs: dict) -> tuple[dict, set]:
+        """Bound feeds for this call, plus the neutralised names that were checked.
+
+        Splits the pipeline's keyword arguments three ways: bound (goes to the
+        engine), neutralised (must be equivalent to absent, and is verified to
+        be), and unknown (refused). `None` is treated as absent throughout,
+        because the pipelines pass `encoder_attention_mask=None` on paths where
+        they have no mask and that is not an error.
+        """
+        supplied = {k: v for k, v in kwargs.items() if v is not None}
+        unknown = set(supplied) - self.expected - self.neutralised - _IGNORED_KWARGS
+        if unknown:
+            raise EnginePlacementError(
+                f"{self.spec.name}: unexpected argument(s) {sorted(unknown)}. "
+                f"This engine binds {list(self.bound)} and neutralises "
+                f"{sorted(self.neutralised) or 'nothing'}. An argument the engine "
+                f"cannot see changes the reference forward's result and not this "
+                f"one, so it is refused rather than ignored.")
+
+        missing = self.expected - set(supplied)
+        if missing:
+            raise EnginePlacementError(
+                f"{self.spec.name}: required input(s) {sorted(missing)} were not "
+                f"supplied (or were None). The engine has no default for them.")
+
+        checked = set()
+        for name in sorted(self.neutralised & set(supplied)):
+            self._verify_neutral(name, supplied[name])
+            checked.add(name)
+
+        feeds = {}
+        for name in self.bound:
+            value = supplied[name]
+            feeds[name] = self._verify_bound(name, value)
+        return feeds, checked
+
+    def _verify_neutral(self, name: str, value) -> None:
+        """Refuse a 'neutralised' argument that is not actually neutral.
+
+        This is the single most dangerous thing the shim does. The graph was
+        traced with these arguments removed, on the argument proved in Phase 3:
+        at the trimmed length every text position is valid, so the mask is
+        all-ones and attention over it is attention over nothing. Hand the same
+        engine a *padded* stream and its mask is no longer all-ones: the engine
+        cannot see the mask, attends to the padding, and renders a clip that
+        looks fine and is not the reference. Nothing downstream would catch it,
+        which is why it is caught here.
+        """
+        import torch
+
+        if not isinstance(value, torch.Tensor):
+            raise EnginePlacementError(
+                f"{self.spec.name}: neutralised argument '{name}' is a "
+                f"{type(value).__name__}, which this shim cannot verify is "
+                f"equivalent to absent. Pass a tensor or omit it.")
+        as_float = value.to(dtype=torch.float32)
+        off = float((1.0 - as_float).abs().max().item()) if value.numel() else 0.0
+        if off > self.mask_tolerance:
+            invalid = int((as_float < 1.0).sum().item())
+            raise EnginePlacementError(
+                f"{self.spec.name}: '{name}' is not all-ones - {invalid} of "
+                f"{value.numel()} positions are masked out, deviating by {off:.3g}. "
+                f"This engine was exported with '{name}' neutralised, which is "
+                f"only equivalent to the reference forward when every position is "
+                f"valid. It cannot see this mask and will attend to the masked "
+                f"positions, producing a plausible clip that is not the "
+                f"reference.\n"
+                f"Two ways forward, both legitimate: trim the conditioning "
+                f"streams to their valid prefix so the mask really is all-ones "
+                f"(see trim_joint_text, and this is what the engine was built "
+                f"for), or rebuild the engine with the mask bound as an input and "
+                f"give up the attention-mask-free fast path.")
+
+    def _verify_bound(self, name: str, value):
+        """A bound feed, shape-checked where the shape is knowable here.
+
+        `TRTEngine.infer` already casts dtype/device and checks the shape against
+        the profile, so this does not repeat that. It checks the two things the
+        engine cannot: that the latent matches the shape this plan was *built*
+        for, and that the text streams are the length a mask-free graph requires.
+        """
+        import torch
+
+        if not isinstance(value, torch.Tensor):
+            raise EnginePlacementError(
+                f"{self.spec.name}: input '{name}' is a {type(value).__name__}, "
+                f"not a tensor.")
+
+        if name == "hidden_states":
+            got = tuple(value.shape)
+            if got[1:] != self.latent[1:]:
+                raise EnginePlacementError(
+                    f"{self.spec.name}: latent is {got}, but this plan was built "
+                    f"for {self.latent}. The frames axis is static by design "
+                    f"(section 8.1), so a different envelope needs a different "
+                    f"plan, not a different feed.")
+            if got[0] != self.latent[0]:
+                raise EnginePlacementError(
+                    f"{self.spec.name}: batch is {got[0]} against the plan's "
+                    f"{self.latent[0]}. Classifier-free guidance doubles the "
+                    f"batch; run the two passes separately or build a plan with "
+                    f"a batch profile that admits {got[0]}.")
+
+        if name in _TEXT_STREAMS and self.neutralised:
+            # A mask-free graph has no way to ignore a position, so its text
+            # length is not a preference, it is a precondition.
+            axis = _TEXT_STREAMS[name]
+            want = getattr(self.spec, axis, 0)
+            got = value.shape[1]
+            if want and got != want:
+                raise EnginePlacementError(
+                    f"{self.spec.name}: '{name}' has {got} positions, but this "
+                    f"engine was exported mask-free at {want}. Padding to the "
+                    f"built length would make the engine attend to the padding; "
+                    f"trimming below it would change the sequence the plan's "
+                    f"kernels were selected for. Render prompts whose valid "
+                    f"length is {want}, or rebuild with a dynamic text axis - "
+                    f"which, on an FP8 plan, does not build (see "
+                    f"'Q/DQ and a dynamic text axis cannot be built together').")
+        return value
+
+
+class _TransformerOutput:
+    """`Transformer2DModelOutput` without importing diffusers to get it.
+
+    The pipelines read `.sample` and nothing else off this, and constructing the
+    real dataclass would make this module import diffusers at serving time for
+    one attribute.
+    """
+
+    __slots__ = ("sample",)
+
+    def __init__(self, sample):
+        self.sample = sample
+
+    def __getitem__(self, index):
+        if index != 0:
+            raise IndexError(index)
+        return self.sample
+
+
+# Arguments the pipelines pass that are control flow rather than data, so they
+# neither reach the engine nor indicate a mismatch.
+_IGNORED_KWARGS = frozenset({
+    "return_dict", "attention_kwargs", "joint_attention_kwargs",
+    "cross_attention_kwargs",
+})
+
+# Which spec field holds the exported length of each conditioning stream.
+_TEXT_STREAMS = {
+    "encoder_hidden_states": "text_len",
+    "encoder_hidden_states_2": "text_2_len",
+}
+
+
+def _engine_config(spec: VideoSpec, dims: dict):
+    """The attribute bag the pipelines read off a transformer before calling it.
+
+    A plain namespace rather than a dict because diffusers reads
+    `transformer.config.in_channels`, not `config["in_channels"]`, and a dict
+    would fail with an AttributeError three frames into someone else's code.
+    """
+    from types import SimpleNamespace
+
+    patch = tuple(dims.get("patch_size") or spec.patch_size)
+    return SimpleNamespace(
+        in_channels=spec.latent_channels,
+        out_channels=spec.latent_channels,
+        patch_size=patch,
+        text_dim=spec.text_dim,
+        # Named for what it is: this engine's own envelope, not the model's
+        # capability. A caller asking the shim what it can render gets the plan's
+        # answer.
+        latent_shape=tuple(dims["latent"]),
+        tokens=dims.get("tokens"),
+        precision=dims.get("precision"),
+        experts=tuple(dims.get("experts") or spec.experts),
+    )

@@ -3,6 +3,38 @@
 Phase 4 of `docs/video-engines-prompt.md` section 8. Green-lit after the section
 7.1 stop.
 
+> ## CORRECTION, 2026-10-27: every fp16 plan output 100% NaN
+>
+> The quality gate, run for the first time against a built plan, found that the
+> fp16 engines compute nothing. `verify_plan_numerics` confirmed it on each:
+>
+> | plan | output |
+> |---|---|
+> | Wan fp16 high_noise, low_noise | **100% NaN** |
+> | HunyuanVideo 1.5 fp16 | **100% NaN** |
+> | Wan bf16 high/low, Hunyuan bf16 | finite |
+> | all four FP8 plans | finite |
+>
+> Both models are bf16-native. A **weakly-typed** fp16 TensorRT build lets
+> attention accumulate in fp16, which overflows 65504 at 75,600 and 111,600
+> tokens; PyTorch survives the same inputs because SDPA accumulates in fp32.
+> The bf16 plan reproduces PyTorch's output statistics to ~1%.
+>
+> **Every speed number taken against an fp16 plan is withdrawn**, including the
+> PyTorch -> TensorRT figures and every FP8-vs-fp16 ratio. The dead fp16 engines
+> were also *faster* than the valid bf16 ones, because the fp16 attention
+> kernels they selected are the ones that overflowed - so they flattered every
+> comparison they appeared in, in both directions.
+>
+> **The plan-size results are unaffected.** Those are file sizes against an
+> arithmetic floor and do not depend on what the engine computes.
+>
+> The structural cause: `benchmark_video_plans` fed random tensors and never
+> inspected the output, and its FP8 pairing hardcoded fp16 as the denominator.
+> It now probes every output and refuses to time a degenerate engine, and takes
+> `reference_precision` (bf16 by default). Sections below are annotated where
+> their numbers are affected; re-measured values replace them once landed.
+
 Section 8 asks for three things to be settled **before anything is built** - the
 frames axis, Wan's expert residency, and the keep-list - because each one changes
 what gets exported, and an export is the expensive step. All three are settled
@@ -1146,32 +1178,92 @@ anything about FP8: these models may not be buildable as single TensorRT
 engines at 720p and five seconds, which reopens the envelope rather than the
 method.
 
-## Measured: FP8 does not pay on video, and the plan-size ratio does not predict speed
+## Measured: FP8 pays on both video models, against a baseline that computes
 
-| engine | plan | plan ratio | **median ms** | vs fp16 |
-|---|---|---|---|---|
-| Wan high-noise fp16 | 28.61 GB | - | 9250.8 | - |
-| Wan high-noise fp8 | 14.60 GB | 0.5102 | 9177.0 | **1.008x** |
-| HunyuanVideo 1.5 fp16 | 16.61 GB | - | 8924.0 | - |
-| Hunyuan fp8 conservative | 11.09 GB | 0.6680 | 9503.9 | **0.939x** |
-| Hunyuan fp8 aggressive | 8.41 GB | 0.5064 | 9505.2 | **0.939x** |
+**This section replaces one titled "FP8 does not pay on video, and the
+plan-size ratio does not predict speed". That conclusion was drawn against fp16
+engines whose output is 100% NaN** (see the correction at the top). Re-measured
+against bf16 plans that were each verified finite first:
 
-Transformer forward only, median of 20 after 3 warmups, spreads under 0.4%.
-Phase 2 priced the transformer at 99.5% of Hunyuan's wall clock and 98.6% of
-Wan's, so this is very nearly the whole generation.
+| engine | plan | plan ratio | **median ms** | vs bf16 | old, vs NaN fp16 |
+|---|---|---|---|---|---|
+| Wan high-noise bf16 | 28.60 GB | - | 10788.9 | - | - |
+| Wan low-noise bf16 | 28.60 GB | - | 10764.7 | - | - |
+| **Wan high-noise fp8** | 14.54 GB | 0.5083 | **9001.6** | **1.199x** | 1.021x |
+| **Wan low-noise fp8** | 14.54 GB | 0.5083 | **8998.6** | **1.196x** | not timed |
+| HunyuanVideo 1.5 bf16 | 16.62 GB | - | 10079.0 | - | - |
+| **Hunyuan fp8 aggressive** | 8.38 GB | 0.5046 | **9219.3** | **1.093x** | 0.939x |
+| **Hunyuan fp8 conservative** | 11.09 GB | 0.6680 | **9284.4** | **1.086x** | 0.939x |
 
-**The plan halved and the engine did not get faster.** Wan gained 0.8%; Hunyuan
-*lost* 6.5%. Set against the one image result at the same plan ratio:
+Both fp16 plans were **refused** by the benchmark rather than timed, which is
+the guard working:
 
-| | plan ratio | speedup |
+    [bench] ...-fp16: REFUSED - output 'noise_pred' has 4838400 NaN, 0 inf,
+    4838400 unique value(s). The engine runs and computes nothing; timing it
+    would produce a reproducible meaningless number.
+
+Wan's two bf16 experts agree to 0.22% and its two FP8 experts to 0.03%, which
+is the internal check that the harness is stable - the experts are
+architecturally identical and differ only in weights. Their speedups agree to
+0.3% (1.199x and 1.196x), measured from separate references.
+
+**Why the sign flipped.** The dead fp16 engines were *faster* than the valid
+bf16 ones (Hunyuan 8800.5 against 10079.0), because a weakly-typed fp16 build
+selects fp16 attention kernels - and those are exactly the kernels that
+overflow. So the broken baseline was not merely wrong, it was **flattering**,
+and it made FP8 look like a loss by about the same margin that FP8 actually
+wins. A fast, reproducible, wrong denominator is the worst kind.
+
+Transformer forward only, median of 20 after 3 warmups. Phase 2 priced the
+transformer at 99.5% of Hunyuan's wall clock and 98.6% of Wan's, so this is
+very nearly the whole generation.
+
+**The noise band, measured rather than assumed, and per model.** Within one
+container the spread over 20 iterations is under 0.4%. *Across* containers it is
+wider, and how much wider is a property of the model rather than of the harness:
+
+| plan | repeat medians | cross-container range |
 |---|---|---|
-| FLUX.2 (image) | 0.51 | **1.35x** |
-| Wan 2.2 | 0.5102 | **1.008x** |
-| Hunyuan aggressive | 0.5064 | **0.939x** |
+| Hunyuan fp16 (NaN engine) | 8924.0 / 8860.5 / 8800.5 | **1.4%** |
+| Wan high-noise fp16 (NaN engine) | 9250.8 / 9290.8 | **0.43%** |
+| Hunyuan fp8 aggressive | 9302.2 / 9219.3 | **0.90%** |
+| Wan high-noise fp8 | 9096.4 / 9001.6 | **1.05%** |
 
-Three engines within 0.01 of the same plan ratio, returning 1.35x, 1.01x and
-0.94x. **The share predicts plan size to within 0.34% and predicts speed not at
-all once the model is attention-dominated.** `docs/fp8-when-it-pays.md` needs
+The first two rows were measured on engines that compute nothing, but they
+remain valid as measurements of *timing* noise: container placement does not
+care what the kernels produce. The last two are the same spread on engines that
+do compute, and they agree - about 1%.
+
+So there is no single threshold to apply. The rule this phase ended up using:
+**compare against a reference median measured in the same container**, and treat
+a gap as real only if it exceeds that model's own observed repeat range.
+`benchmark_video_plans` times every plan in one container for exactly this
+reason, and the three Hunyuan fp16 runs are why the rule exists - an earlier
+draft of this section called a 0.8% Wan result a "gain" on the strength of two
+numbers from two different containers.
+
+**The plan halved and the engine did get faster.** Three engines within 0.01 of
+the same plan ratio, all measured against references verified finite:
+
+| engine | plan ratio | attention share | speedup |
+|---|---|---|---|
+| FLUX.2 (image) | 0.51 | lower | **1.35x** |
+| Wan 2.2 high-noise | 0.5082 | 72% | **1.199x** |
+| Hunyuan aggressive | 0.5046 | 90% | **1.093x** |
+
+**The share predicts plan size to within 0.34% and predicts speed with a
+discount set by the attention share.** Not "not at all" - that was this
+document's conclusion for one day, and it was an artifact of three NaN
+denominators. The ordering is exactly what Amdahl predicts: the more of the
+model's time is attention, the less a weight-only format buys. FLUX.2 at the
+same plan ratio gets 1.35x, Wan at 72% attention gets 1.199x, Hunyuan at 90%
+gets 1.093x.
+
+`docs/fp8-when-it-pays.md` therefore needs a discount term rather than a
+boundary: the plan-size ratio gives the ceiling, and the attention share says
+how much of it is reachable. Phase 2's instinct was still right in kind - "a
+1.35x on the linear part of an 1.87 exponent is a small number" - it was just
+not as small as a dead baseline made it look. `docs/fp8-when-it-pays.md` needs
 that boundary stated: it is a reliable plan-size model and a reliable *image*
 speed model, and neither of those makes it a video speed model.
 
@@ -1182,14 +1274,15 @@ and at 111,600 tokens the pipeline is spending its time in *attention*... A
 ### The cause: strongly-typed FP8 forces the model's own fp32 casts
 
 Same model, same shapes, one weakly-typed fp16 build and one strongly-typed
-FP8 build, read off the plans with EngineInspector:
+FP8 build, read off the plans with EngineInspector. **Both rows are Wan
+high-noise** - every dtype table in this document names its model, because
+these two architectures produce deceptively similar counts and comparing across
+them has already produced one wrong claim in this phase:
 
-| | fp16 plan | FP8 plan |
-|---|---|---|
-| layers | 1,179 | 1,219 |
-| `Half` | **5,059 (92%)** | 2,394 (39%) |
-| `Float` | 254 (4.6%) | **2,829 (46%)** |
-| `FP8` | 0 | 723 |
+| Wan high-noise | layers | `Half` | `Float` | `FP8` |
+|---|---|---|---|---|
+| fp16 plan | 1,179 | **5,059 (92%)** | 254 (4.6%) | 0 |
+| FP8 plan | 1,219 | 2,394 (39%) | **2,829 (46%)** | 723 |
 
 Inserting Q/DQ moved roughly **2,575 tensors from fp16 into fp32**. The FP8
 engine runs 46% of its tensors in the slowest precision available, where the
@@ -1203,20 +1296,29 @@ everything in diffusers' `_keep_in_fp32_modules`. A weakly-typed fp16 build is
 free to demote all of that and does. A strongly-typed build must honour it.
 
 So the FP8 engine is not "fp16 plus FP8 GEMMs". It is **"fp32 wherever the
-model wrote `.float()`, plus FP8 GEMMs"**, and FP8 projections cannot make back
-a 46% fp32 engine.
+model wrote `.float()`, plus FP8 GEMMs"**.
 
-### Two wrong explanations, and the control that killed the second
+That was the obvious next lever, and it was worth pulling: if the fp32 was the
+cost, removing it should have paid. **It did not** - see "Stripping the fp32"
+below. The promotion is real, it is wasteful, and removing most of it changed
+the latency by about a point of ratio. The fp32 was a symptom sitting next to
+the cause, not the cause.
 
-Before that measurement this document would have blamed, in order:
+### Three explanations, two controls, and the one that survived
 
-1. **Amdahl alone.** True as a ceiling - attention is 72% of Wan's FLOPs and
-   90% of Hunyuan's, capping any weight-only win near 1.16x - but it does not
-   explain a measured *loss*.
+Candidates, in the order this document believed them:
+
+1. **Amdahl alone.** Attention is 72% of Wan's FLOPs and 90% of Hunyuan's,
+   capping any weight-only win near 1.16x. Withdrawn mid-phase on the grounds
+   that a ceiling cannot explain a measured *loss* - then **reinstated**, once
+   the other two had been falsified and the residual loss turned out to be
+   small, invariant, and immovable.
 2. **Q/DQ overhead.** Plausible: Hunyuan aggressive carries 3,080 extra
    quantise/dequantise ops against Wan's 1,600. The prediction was that the
    conservative build, with 662 quantised GEMMs instead of 770, would be
    measurably less bad.
+3. **fp32 promotion.** The 46% `Float` measurement above. Falsified by the
+   demotion experiment in the next section.
 
 It is not. Conservative and aggressive land **1.3 ms apart in a 9,500 ms
 forward** - 0.014% - with plans 2.68 GB apart and keep-lists differing 56-fold
@@ -1228,32 +1330,116 @@ That invariance also settles section 8.4 as a *speed* question: the keep-list
 choice does not move latency at all. It moves plan size and it moves quality,
 and nothing else.
 
-### The real win was TensorRT, not the precision
+### Stripping the fp32: the experiment that closed the question
 
-| | PyTorch, Phase 2 | TensorRT fp16 | gain |
+If a strongly-typed build honours every fp32 the graph declares, then the
+graph should stop declaring it. `demote_fp32_in_graph` retypes fp32 to fp16
+before Q/DQ insertion: `Cast`-to-FLOAT becomes FLOAT16, inline FLOAT
+initializers are converted, external FLOAT initializers are converted by
+rewriting the sidecar bytes, and FLOAT on inputs/outputs/value_info is retyped.
+`stash_type` and int64 shape tensors are deliberately left alone.
+
+What it rewrote:
+
+| | Casts | inline weights | declarations | external weights |
+|---|---|---|---|---|
+| Wan high-noise | 963 | 325 | 3,862 | 127 (117.8 MB) |
+| Hunyuan | 652 | 287 | 2,823 | 0 |
+
+The engine changed in exactly one respect, which is what makes this a clean
+experiment. Hunyuan aggressive, same model before and after:
+
+| Hunyuan aggressive | layers | `Half` | `Float` | `FP8` |
+|---|---|---|---|---|
+| FP8, first build | 1,341 | 3,646 (48.5%) | **2,533 (33.7%)** | 1,329 (17.7%) |
+| FP8, fp32 demoted | 1,341 | **4,739 (63.1%)** | **1,439 (19.2%)** | 1,329 (17.7%) |
+
+fp32 nearly halved and the freed tensors became fp16. **FP8 coverage did not
+change at all** - 1,329 tensors both times, and the same 1,341 layers. So
+demotion did not unblock any new quantised execution; it only made the
+*non*-GEMM arithmetic around it cheaper. That isolates the variable: the one
+difference between these two engines is fp32-versus-fp16 on tensors FP8 never
+touched.
+
+For scale, Wan's fp16 engine runs **5,059 of 5,473 tensors (92%) in `Half` and
+254 (4.6%) in `Float`** - so even the demoted FP8 engine carries four times the
+fp32 of a weakly-typed fp16 build. The demotion is partial by design:
+`stash_type` paths and TensorRT's own promotions are left alone.
+
+**And the latency barely moved.**
+
+| engine | plan | before | after | speedup before | after |
+|---|---|---|---|---|---|
+| Wan high-noise | 14.60 -> 14.54 GB | 9177.0 | 9096.4 | 1.008x | **1.021x** |
+| Hunyuan aggressive | 8.41 -> 8.38 GB | 9505.2 | 9302.2 | 0.939x | **0.946x** |
+
+Roughly one point of ratio each. Wan's 2.1% is outside its 0.43% repeat band so
+it is a real if negligible gain; Hunyuan's 0.7% improvement is inside its 1.4%
+band and means nothing, leaving it **5.4% slower than fp16** after a third of
+its fp32 was converted to fp16.
+
+**The falsifiable prediction, and its outcome.** Stated before the rebuild: *if
+the 46% fp32 was the cost, `Half` should return near 90% and the speedup should
+move off 1.008x and 0.939x toward the ~1.16x Amdahl ceiling; if the latency does
+not move, the fp32 was never the cost and Amdahl was the whole story.* `Half`
+went to 63%, not 90%, and the latency did not move outside the noise band.
+**The second branch is what happened.** Amdahl is reinstated as the explanation, which is where Phase 2 put
+it before any of this was built.
+
+The honest reading of the whole arc: FP8's entire benefit on these two models is
+**memory, not time** - the plan halves, within 0.34% of an arithmetic floor
+predicted from a meta-device model, and the clock does not care. For serving
+that is not worthless (14.54 GB against 28.61 GB changes what fits beside the
+VAE and the text encoder), but it is a capacity argument and must not be sold as
+a latency one.
+
+The one lever left untried is the `optimize=True` export, which would hand
+TensorRT a fused attention pattern instead of a decomposition. That is a
+plausible route to a faster *fp16* engine; it is not a route to making FP8 pay,
+because the thing FP8 shrinks is not what the clock is spending.
+
+### TensorRT wins, and by less than the NaN engines claimed
+
+The fp16 figures this section used to quote - 1.31x and 2.03x - came from
+engines that compute nothing. Re-measured against bf16 plans verified finite,
+with a PyTorch baseline taken in the **same envelope and the same container
+configuration** as the engines (the quality-gate reference renders, rather than
+Phase 2's separate run):
+
+| | PyTorch, this envelope | TensorRT bf16 | gain |
 |---|---|---|---|
-| Wan high-noise | 12,106 ms | 9,251 ms | **1.31x** |
-| Hunyuan, trimmed | ~18,088 ms | 8,924 ms | **2.03x** |
+| Wan high-noise | 12,664 ms (fp16) | 10,789 ms | **1.17x** |
+| Wan low-noise | 12,582 ms (fp16) | 10,765 ms | **1.17x** |
+| Hunyuan, trimmed | ~18,088 ms (Phase 3) | 10,079 ms | **1.79x** |
 
-And it pays most where PyTorch was worst. Phase 2 measured Hunyuan at 17% of
-an H200 (34% after the attention-mask trim) against Wan's 54%; that headroom is
-what TensorRT recovered.
+The Wan baseline is the per-call median from the five-container floor render at
+1280x720/81f/40 steps, so it is a like-for-like comparison in everything but
+the dtype of the reference (PyTorch fp16 against a bf16 engine; Phase 2's bf16
+PyTorch figure of 12,106 ms is 4.6% away, and using it instead gives 1.12x).
+The Hunyuan baseline is still Phase 3's trimmed estimate and is the weakest
+number here - it is owed a same-envelope PyTorch render.
 
-It also partly inverts Phase 2's headline. Per transformer call Hunyuan is now
-*faster* than Wan - 8,924 ms against 9,251 - having been 1.5x slower in
-PyTorch. Per clip the ordering holds, since Hunyuan runs 50 steps over 111,600
-tokens against Wan's 40 over 75,600 (~892 s against ~740 s), but "model choice
-is worth 3.7x" (1.86x after the trim) becomes about **1.21x** once both run as
-engines. Most of what Phase 2 attributed to architecture was a PyTorch
-utilisation problem.
+TensorRT still pays most where PyTorch was worst, which is the shape Phase 2
+predicted: Hunyuan ran at 17% of an H200 (34% after the trim) against Wan's
+54%, and that headroom is what the engine recovers.
+
+**Phase 2's headline still partly inverts, by a smaller margin.** Per
+transformer call Hunyuan is now faster than Wan - 10,079 ms against 10,789 -
+having been 1.5x slower in PyTorch. Per clip Wan still wins, since Hunyuan runs
+100 calls against Wan's 80 (1,008 s against 863 s), so "model choice is worth
+3.7x" (1.86x after the trim) becomes about **1.17x** once both run as engines.
+Most of what Phase 2 attributed to architecture was a PyTorch utilisation
+problem, and that conclusion survives the correction intact.
 
 ### What would be worth trying next
 
-The fp32 promotion is a property of the graph, not of FP8, so it is fixable:
+The fp32 promotion is a property of the graph, not of FP8, so it was fixable:
 strip the model's `.float()` casts from the exported graph so a strongly-typed
-build has fp16 to honour. That is a concrete experiment with a measurable
-payoff and it has not been run. Until it is, the honest answer to the brief is
-that **FP8 does not pay on either video model, and TensorRT does.**
+build has fp16 to honour. **That experiment has now been run** - see "Stripping
+the fp32" above - and it moved the latency by about a point of ratio while
+leaving Hunyuan 5.4% slower than fp16. The answer to the brief stands, now with
+the last alternative tested rather than merely conceded: **FP8 does not pay on
+either video model, and TensorRT does.**
 
 ## Plan sizes: four engines, four predictions, all within 0.34% of their floors
 
@@ -1263,10 +1449,15 @@ that **FP8 does not pay on either video model, and TensorRT does.**
 | Wan 2.2 low-noise | 1.63% | 0.5081 | **0.5102** | +0.0021 | 14.60 GB |
 | Hunyuan aggressive | 0.59% | 0.5030 | **0.5064** | +0.0034 | 8.41 GB |
 | Hunyuan conservative | **33.4%** | **0.6670** | **0.6680** | **+0.0009** | 11.09 GB |
+| Wan high-noise, fp32 demoted | 1.63% | 0.5081 | **0.5082** | **+0.0000** | 14.54 GB |
+| Hunyuan aggressive, fp32 demoted | 0.59% | 0.5030 | **0.5046** | +0.0017 | 8.38 GB |
 
 Every floor was computed in Phase 0 from a meta-device model, before a byte was
 exported, from weight counts alone. Every plan landed within **0.34%** of it,
-across **two architectures** and a **56-fold range of kept weight**. Wan's two
+across **two architectures** and a **56-fold range of kept weight**. The two
+demoted engines landed closer still - Wan's **+0.0000** is the floor exactly,
+which makes sense: demoting fp32 removed the last weights that were not being
+counted at one byte. Wan's two
 experts agree to four decimal places, which is the internal check that the
 pipeline is deterministic - they are architecturally identical.
 
@@ -1422,8 +1613,23 @@ useful consequence: **the plan-size ratio is insensitive to which reference it
 is taken against**, so only the *quality* comparison needs the fp16 baseline.
 Section 8.5's denominator does not depend on the dtype question at all.
 
-All three from the **unoptimised** graphs, so every parameter name survives and
-the keep-list still reaches `proj_out`. Three unquantised plans each weighing
+Plus six FP8 plans, four first-build and two with the graph's fp32 demoted:
+
+| FP8 plan | kept share | first build | fp32 demoted |
+|---|---|---|---|
+| Wan high-noise, conservative | 1.63% | 14.60 GB | **14.54 GB** |
+| Wan low-noise, conservative | 1.63% | 14.60 GB | not built |
+| Hunyuan, aggressive | 0.59% | 8.41 GB | **8.38 GB** |
+| Hunyuan, conservative | 33.4% | 11.09 GB | not built |
+
+**Twelve plans in all.** The two demoted engines were not rebuilt for their
+siblings because the latency result closed the question - demotion bought about
+a point of ratio and left Hunyuan slower than fp16, so building Wan low-noise
+and Hunyuan conservative again would only confirm a plan size already predicted
+to four decimal places.
+
+All six reference plans come from the **unoptimised** graphs, so every parameter
+name survives and the keep-list still reaches `proj_out`. Three unquantised plans each weighing
 essentially their own weights is the cross-check that the whole
 export-canonicalise-build pipeline is sound, and it is the first end-to-end
 confirmation this phase has had.
@@ -1491,24 +1697,365 @@ setting repairs a bisected pattern.
 And ModelOpt needs that inference: two exclusion analyses plus calibration, all
 on the full graph. `disable_mha_qdq` skips one; the other is unconditional.
 
-### Two routes remain, both needing a decision
+### Two routes remained; the first was built
 
-1. **Scales from PyTorch, Q/DQ inserted here.** Calibrate with hooks in
-   PyTorch, where attention fuses and Phase 2 already ran the whole pipeline in
-   77.9 GB, then insert QuantizeLinear/DequantizeLinear into the graph using the
-   weight names `optimize=False` preserves. No third-party inference anywhere,
-   and it reuses four graph passes that already exist and are tested.
+1. **Scales from PyTorch, Q/DQ inserted here. Built, and it is what produced
+   every FP8 plan above.** `capture_quant_amax` takes per-module weight and
+   input amax with hooks in PyTorch, where attention fuses and Phase 2 already
+   ran the whole pipeline in 77.9 GB; `insert_fp8_qdq` then writes
+   QuantizeLinear/DequantizeLinear onto both operands of every quantisable GEMM
+   the keep-list misses, using the weight names `optimize=False` preserves. No
+   third-party inference anywhere. This is the route that closed the phase.
 2. **The torch route's missing lowering** - one `custom_translation_table` entry
    for `tensorrt.quantize_op`, which also unlocks `export_fp8_mha` and therefore
-   attention in FP8.
+   **attention** in FP8. Still unbuilt, and it is the only remaining route that
+   could change the verdict rather than confirm it: every FP8 result here
+   quantises projections while attention stays in fp16, and attention is where
+   the time goes. It is new infrastructure and outside what Phase 4 was
+   green-lit for.
 
-Both are new infrastructure and outside what Phase 4 was green-lit for.
+### Rendering through a plan: the shim, and what reading the call site changed
+
+`benchmark_video_plans` feeds an engine random tensors, which answers "how fast"
+and deliberately not "is it the same clip". Closing the second question needs
+the engine standing where the diffusers transformer stands, inside the real
+pipeline, so the VAE, the scheduler and the text encoders are the ones the
+reference used and precision is the only variable.
+
+`EngineTransformer` is that stand-in. It refuses far more than it coerces,
+because every input it could mishandle produces a video rather than an
+exception: a dropped mask makes the engine attend to padding, a wrong envelope
+broadcasts, a positional call feeds the right name the wrong tensor.
+
+**The interface was read, not assumed.** The first draft carried a hand-written
+list of "what the pipelines probably pass", which is the species of guess that
+has cost this project an expensive failure in every phase. CPU-only, no weights:
+`inspect_transformer_call_site` parses the installed diffusers source and
+reports the actual call. Two things it found that the guess had wrong:
+
+| | guessed | measured |
+|---|---|---|
+| Hunyuan's conditioning | passed by keyword | arrives via `**cond_kwargs`, built from `guider_inputs` |
+| `cache_context` | not modelled | **required** - both loops wrap the call in it |
+| Wan's call site | `self.transformer(...)` | `current_model(...)`, rebound per step |
+
+The exact calls, from diffusers' source:
+
+    # WanPipeline, per step, after selecting the expert by timestep
+    current_model = self.transformer if t >= boundary_timestep else self.transformer_2
+    with current_model.cache_context("cond", step_index=i, sigma=..., num_inference_steps=...):
+        noise_pred = current_model(hidden_states=..., timestep=...,
+                                   encoder_hidden_states=...,
+                                   attention_kwargs=..., return_dict=False)[0]
+
+    # HunyuanVideo15Pipeline, per guider batch
+    with self.transformer.cache_context(context_name):
+        guider_state_batch.noise_pred = self.transformer(
+            hidden_states=..., image_embeds=..., timestep=...,
+            attention_kwargs=..., return_dict=False, **cond_kwargs)[0]
+
+Three consequences worth recording:
+
+1. **`cache_context` is mandatory and correctly a no-op here.** What it caches
+   is block-level activation reuse across steps; a plan has no blocks to reuse,
+   because the engine *is* the whole forward. Accepting the call and discarding
+   the hint is exact rather than approximate - there is no caching being skipped.
+2. **Classifier-free guidance does not double the batch.** Both loops call the
+   transformer once per conditioning and combine afterwards, so a plan with a
+   batch-1 profile is sufficient. The shim still names guidance if a doubled
+   batch ever arrives, because the opposite assumption would broadcast.
+3. **Wan's two experts are two separate stand-ins**, bound to `transformer` and
+   `transformer_2`, selected by `t >= boundary_ratio * num_train_timesteps`.
+   One shim over one plan would silently render the whole trajectory with the
+   wrong expert for part of it.
+
+### The mask-free engine cannot take an arbitrary prompt, and the shim says so
+
+The most consequential thing reading the call site surfaced. Hunyuan's loop
+passes `encoder_attention_mask` and `encoder_attention_mask_2` - the real
+`prompt_embeds_mask` from the text encoder, which for any prompt shorter than
+the padded width is **not** all-ones.
+
+Those two arguments are exactly the ones this phase *neutralised* to get Phase
+3's mask-free fast path. The engine cannot see them. So handing it a padded
+prompt means it attends to the padding and renders a clip that looks fine and is
+not the reference, with nothing downstream to catch it.
+
+`EngineTransformer._verify_neutral` refuses that case and names both legitimate
+remedies: trim the conditioning to its valid prefix so the mask really is
+all-ones (what the engine was built for), or rebuild with the masks bound and
+give up the fast path. A `mask_tolerance` exists for a caller who has *measured*
+that a particular padding is harmless, and defaults to zero.
+
+This tightens the FP8 verdict rather than changing it. The Hunyuan FP8 plan
+already could not carry a dynamic text axis; now it is clear that it also
+requires the valid token count to equal the length it was exported at. Combined
+with being 5.4% slower than fp16, there is no envelope in which that plan is the
+right thing to serve. **The quality gate's first job is therefore to establish
+the prompt-length policy for the fp16 engines**, which have no such constraint,
+rather than to score an FP8 plan that cannot take the prompts.
+
+### The quality gate: what it costs, and why the floor has to be cross-container
+
+The harness itself already existed from Phase 3 (`inference/video_score.py`:
+metrics, `reference_profile`, `judge`) along with its scoring functions
+(`serverless/modal_video_score.py`). What was missing was a render that goes
+*through* a plan, which `render_wan_through_plans` now provides.
+
+**The floor is cross-container, and this halves the cost.** The first estimate
+assumed six seeds per configuration. `measure_noise_floor` already records why
+that is the wrong shape:
+
+> four runs in one process are byte-identical, and the same config rendered from
+> a separate `modal run` is not. The cross-container floor is the one an FP8
+> comparison has to clear, because an FP8 candidate is never built in the same
+> process as its reference.
+
+Runs inside one container would produce a near-zero floor and fail every honest
+candidate. So the floor is N *containers* at one seed, not N seeds in one
+container - which needs `MIN_REFERENCE_RUNS = 4` single-run containers rather
+than six multi-run ones, because `pixel_delta` is taken against the first run
+and n runs give n-1 samples of it. Both renders gained a `run_offset` so
+separate containers write distinct run indices under one tag, which is the
+layout `compare` reads.
+
+Measured per-clip costs at the envelope, from this phase's own numbers (both
+pipelines call the transformer twice per step, which Phase 2's totals confirm:
+984 s / 12.106 s = 81 calls for Wan's 40 steps):
+
+| per clip | calls | through the engine | PyTorch |
+|---|---|---|---|
+| Wan | 80 | 743 s + 12 s VAE = **12.6 min** | 984 s = **16.4 min** |
+| Hunyuan | 100 | 880 s + 16 s VAE = **14.9 min** | 1829 s = **30.5 min** |
+
+So Tier A - Wan's fp16 floor, its fp16 engine, and its FP8 engine - is about
+**3 GPU-hours**, not the 4.7 first quoted. The reduction is entirely the floor's
+shape.
+
+**The reference is rendered at fp16, not bf16.** `render_wan` gained a
+`precision` parameter for this. Comparing an fp16 engine against Phase 2's bf16
+reference would make dtype a second variable beside quantisation, and this is
+the re-baseline recorded as owed above. It is a parameter rather than a second
+function so the two renders cannot drift in any other respect.
+
+**One confound to record rather than hide.** The Wan FP8 plans on the volume are
+a mismatched pair: the high-noise plan is the fp32-demoted rebuild (14.54 GB)
+while the low-noise plan is the first build (14.60 GB), because only the
+high-noise expert was rebuilt once the latency question was settled. For a
+*latency* comparison that is irrelevant - they were timed separately. For a
+*quality* comparison it is a second variable, so either the low-noise plan is
+rebuilt demoted to match, or the FP8 verdict is reported with the mismatch
+stated. The fp16 pair has no such problem, which is another reason to run the
+fp16 gate first: if the fp16 engine does not reproduce the PyTorch reference,
+the FP8 question does not arise.
+
+### Measured: a plan's weights are not its footprint, and two Wan experts do not fit
+
+The first gate render died, and the cause is a property of these plans rather
+than of the render:
+
+    Error Code 2: OutOfMemory (Requested size was 67790131712 bytes.)
+
+**Each Wan plan at 720p asks TensorRT for 63.1 GiB of activation scratch**, on
+top of 25.4 GiB of weights (26.6 GB, as the plan file measures). Units are
+spelled out because mixing them is how a memory budget goes wrong: the raw
+figure is 67,790,131,712 bytes, which is 67.8 **GB** and 63.1 **GiB**, and an
+H200's 141 GB is 131.3 GiB. So two resident experts need:
+
+| | weights | scratch | total |
+|---|---|---|---|
+| two contexts, each its own | 2 x 25.4 GiB | 2 x 63.1 GiB | **~177 GiB** |
+| two contexts, one buffer | 2 x 25.4 GiB | 1 x 63.1 GiB | **~114 GiB** |
+
+An H200 offers 139.79 GiB to the process, so the first does not fit and the
+second does, with the measured denoise peak at **82.0 GB**.
+
+This corrects a figure this project has been carrying since Phase 0: "both Wan
+experts fit one H200 at bf16 (57.2 GB of 141 GB)". That counted **weights**, in
+PyTorch, where the caching allocator shares activation memory between the two
+modules. TensorRT reserves fixed scratch per execution context, so the engine
+footprint is not the plan size and is not what Phase 0 measured.
+`benchmark_video_plans` never saw it because it times one plan at a time.
+
+The fix is a property of the model, not a trick: the experts **never run
+concurrently**, because the denoising loop selects one per step by comparing the
+timestep against `boundary_ratio * num_train_timesteps`. So one activation
+buffer serves both, which is what `load_engines_sharing_scratch` does - the same
+reasoning that already licensed one buffer across a single engine's profiles,
+extended across engines, with the non-concurrency condition stated as the
+caller's to guarantee rather than assumed.
+
+It also means the swap strategy Phase 0 contemplated is unnecessary: the doc
+anticipated that "an engine that cannot hold both experts can load the
+high-noise one first, finish with it, and swap exactly once". With a shared
+buffer there is nothing to swap.
+
+**The second defect the same incident exposed.**
+`create_execution_context()` returns `None` when it cannot allocate, rather
+than raising. Unchecked, the 63.1 GiB failure surfaced from inside `infer()` as
+
+    AttributeError: 'NoneType' object has no attribute 'set_input_shape'
+
+which names neither the memory nor the engine. That is the third time in this
+repo that an unchecked TensorRT return has turned a clear resource failure into
+a confusing one - `inference/trt_runtime.py` already carries comments about the
+dtype mapping and the `set_input_shape` return for exactly this reason. It now
+raises with the scratch it asked for, the card's free memory, and the remedy.
+
+**For serving, when that phase comes:** the number to budget is the activation
+scratch, not the plan size, and one shared buffer per model is the difference
+between two experts fitting and not.
+
+This probably narrows FP8's remaining argument, and the word is "probably"
+because only the fp16 scratch has been measured. The FP8 plans halve the
+weights (14.54 GB against 27.3 GB each); *if* their scratch is also 63.1 GiB,
+the resident footprint goes 122 GB -> 97 GB, a 1.26x rather than the 1.97x the
+weights alone imply. That conditional is worth resolving rather than assuming:
+FP8 kernels are different kernels and may well ask for a different workspace.
+`render_wan_through_plans` prints the shared scratch it allocated, so the FP8
+gate render measures it as a side effect.
+
+### The gate render's memory, and a lesson about where to look
+
+Six runs and five wrong explanations, so the whole thing is written out. Every
+number measured on one H200 (139.79 GiB) at the 81-frame envelope.
+
+**The engine side, which is healthy:**
+
+| step | measured |
+|---|---|
+| denoise, both plans resident, shared scratch | **82.0 GB peak**, 58 GB spare |
+| `close()` both engines | **releases 116.6 GiB**, 125.7 free |
+| text encoder moved off the card | **+12.5 GiB**, 138.2 free |
+
+**The VAE decode, isolated in a fresh container with a synthetic latent of the
+shape the plan emits** (`probe_wan_vae_decode_memory`):
+
+| frames | dtype | tiling off | tiling on |
+|---|---|---|---|
+| 49 | fp16 | 9.9 GiB | 1.2 GiB |
+| 49 | fp32 | 18.5 GiB | 2.4 GiB |
+| 81 | fp16 | 10.1 GiB | 1.9 GiB |
+| 81 | fp32 | **18.9 GiB** | **3.9 GiB** |
+
+All eight fit easily. The decode costs at most 18.9 GiB, tiling saves about 5x,
+and the frame count barely matters - 49 to 81 adds 0.2 GiB untiled. This also
+retires the apparent conflict with Phase 2: its ~20 GB of headroom is exactly
+an untiled fp32 decode, so Phase 2 was never anomalous.
+
+**The cause was a missing `torch.no_grad()`.** `WanPipeline.__call__` carries
+`@torch.no_grad()`, so the pipeline's own decode inherits it. Lifting the decode
+out of the pipeline - which the engines' residency forces - silently dropped it,
+and the VAE then retained an autograd graph across 21 latent frames and every
+tile: **3.9 GiB became 137 GiB**.
+
+That also explains the two measurements that made no sense at the time. fp32
+versus fp16 and tiled versus untiled both looked irrelevant, all landing near
+137 GB, because graph retention dominated both axes. Two real effects were
+invisible underneath a bug.
+
+**Five explanations, each refuted by the next measurement:**
+
+1. the plans are too large - no, 82 GB peak with 58 GB spare
+2. the engines leak - no, `close()` returns 116.6 GiB
+3. tiling is missing - it was already on, and the traceback is inside
+   `tiled_decode`
+4. fp32 is pathological - no, fp32 tiled is 3.9 GiB
+5. the dtype is the variable - no, fp16 failed identically
+
+Two of those were asserted in a commit message or this document *before* the
+measurement that refuted them, and twice while that measurement was already
+running. The isolating probe settled it in one run and should have been built
+after the second failure, not the sixth. The tell was available throughout:
+every explanation was local and plausible, and none of them distinguished this
+render from a known-good baseline. **When nothing separates your case from one
+that works, stop theorising and build the comparison.**
+
+A smaller one from the same stretch: the monitor watching that probe sat silent
+for its full 30 minutes on a run that had already succeeded, because the filter
+stripped only `m`-terminated ANSI codes and Modal's `\x1b[2K` survived to
+prefix every line, so `^\[vmem\]` never matched. Silence from a monitor is not
+evidence of silence from the job.
+
+### The quality gate, run at last: the bf16 engine renders, and adds flicker
+
+The gate is what found the NaN plans, and on a valid engine it produces a
+result rather than a refusal. Both clips at 1280x720/81f/40 steps, seed
+20261019, same VAE (fp32, tiled), same scheduler, same text encoder - the only
+difference is which object the denoising loop calls:
+
+| | PyTorch bf16 | TensorRT bf16 |
+|---|---|---|
+| frame 0 statistics | mean 156.97, 256 unique | **mean 157.23, 256 unique** |
+| expert split | 26 high / 54 low | 26 high / 54 low |
+| transformer, per call | 12,848 / 12,755 ms | **10,789 / 10,765 ms** |
+| per clip | 1,036.5 s | **884 s** |
+
+So **PyTorch bf16 -> TensorRT bf16 is 1.19x per call and 1.17x per clip**, and
+this is the like-for-like figure: same dtype on both sides, same envelope, same
+container configuration. The 1.17x quoted earlier against an fp16 PyTorch
+baseline was within 2% of it.
+
+The clip is real - not the black frames the fp16 engine produced - and its
+frame statistics are indistinguishable from the reference's. The temporal
+metrics are not:
+
+| metric | PyTorch bf16 | TensorRT bf16 | delta |
+|---|---|---|---|
+| **motion_energy** | 13.5849 | 13.5876 | **+0.02%** |
+| jerk | 9.3687 | 9.7825 | +4.42% |
+| warp_residual | 9.9813 | 11.0051 | **+10.26%** |
+| flicker | 4.8740 | 5.7441 | **+17.85%** |
+| pixel_delta | - | 21.64 of 255 | 8.49% |
+
+**This is a different signature from everything Phase 3 catalogued**, and the
+difference is what makes it worth taking seriously. Phase 3's rule was that
+every lever trades motion for time, and that flicker, jerk and warp all
+*improve* when motion is traded away - which is why `motion_energy` is reported
+and never scored:
+
+| lever | motion_energy | the quality-looking metrics |
+|---|---|---|
+| trim padded text (exact arithmetic) | -3.5%, n.s. | improve |
+| caching @ 0.020 | -31.9%, t=-3.62 | improve |
+| CFG distillation | -49.7%, t=-7.32 | improve |
+| **TensorRT bf16 engine** | **+0.02%** | **worse** |
+
+The engine keeps all the motion and degrades temporal consistency. Phase 3
+predicted that an approximation "will cost motion too"; this one does not cost
+motion, it adds flicker. That is a mode the harness was built to catch and the
+catalogue did not anticipate.
+
+**One clip is not a finding, and this document has been wrong about that twice.**
+Phase 3's own single-sample 42-52% motion drop became -31.9% over four paired
+seeds, and its single-sample read of the trim became -3.5% n.s. over six. So
+the result above is a signal, not a verdict, and what it calls for is the same
+paired design: the reference and the engine over four to six seeds, scored per
+seed. Until that exists the honest statement is **the bf16 engine is 1.19x and
+its temporal fidelity is unmeasured, with one clip suggesting it is worse.**
+
+Two things the single clip does establish, because they are not statistical:
+the engine renders a real clip at all, and it selects the same 26/54 expert
+split as the model - so the trajectory boundary and both plans are wired
+correctly.
 
 ### Still owed regardless
 
-The fp16 re-baseline, which the estimate did not include because it assumed
-bf16 throughout. It is a full reference clip per model on an H200, and until it
-exists every FP8 comparison is cross-dtype.
+* **The fp16 quality re-baseline**, which the estimate did not include because
+  it assumed bf16 throughout. A full reference clip per model on an H200. The
+  *speed* comparisons above are already fp16-vs-fp16 and same-container, so this
+  is owed for the quality gate rather than for the latency numbers; bf16 and
+  fp16 plans agree to 0.03%, so the plan-size ratios never depended on it.
+* **Hunyuan's mask-aware recalibration.** Its scales were captured over padded
+  conditioning - all-ones masks across 1,000 Qwen positions of which 17 to 20
+  carry real tokens - so the amax values include padding. The plan ratio is
+  unaffected (it counts weights), but any quality claim about Hunyuan FP8 is
+  not yet supportable.
+* **Hunyuan's dynamic text axis is unavailable under FP8.** Q/DQ plus a dynamic
+  text dimension cannot be built - identical failure at 118 and at 10 kept
+  modules - so `pin_text` is required, which costs the mask-free dynamic axis
+  and therefore part of Phase 3's 2.00x. Either pad the text or build one plan
+  per length.
 
 ### An accounting of what this phase got wrong
 
@@ -1526,3 +2073,23 @@ Worth keeping, because the pattern is more useful than the individual errors.
 * **A proof sized to be free could not discover a cost.** The two-layer CPU
   proof validated the ONNX route's mechanism and said nothing about its
   feasibility at the envelope, which was the harder question.
+* **Numbers from two models were compared twice.** First a claim that Hunyuan's
+  2,823 fp32 declarations "matched" Wan's 2,829 `Float` tensors - a coincidence
+  between unrelated quantities. Then, worse, a dtype table whose `fp16` and
+  `FP8 before` columns were Wan while its `FP8 demoted` column was Hunyuan,
+  which produced a confident and entirely false mechanism: that demotion had
+  doubled FP8 coverage from 723 to 1,329 tensors and "unblocked FP8 tactic
+  selection on neighbouring kernels". Hunyuan's coverage was 1,329 both before
+  and after. The fix is structural rather than attentional: **every dtype table
+  in this document now names its model in the header.**
+* **A measurement was compared against a baseline from another container.**
+  Wan's first FP8 result was reported as a 1.008x "gain" against an fp16 median
+  taken from a different run. Repeat runs put Hunyuan's cross-container spread
+  at 1.4%, which is larger than most of the effects being chased.
+* **A benchmark read a stale artifact, and only an incidental print caught it.**
+  Both the first demoted benchmark and its inspection started before the Modal
+  volume commit propagated, so they timed the previous plan. The only reason it
+  surfaced is that `benchmark_video_plans` prints the plan's byte size beside
+  its timing, and 8.41 GB did not match the 8.38 GB just built. A measurement
+  that reports only a number cannot be audited; **every timing in this document
+  is printed next to the size of the artifact it timed.**
