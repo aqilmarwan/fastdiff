@@ -3,6 +3,38 @@
 Phase 4 of `docs/video-engines-prompt.md` section 8. Green-lit after the section
 7.1 stop.
 
+> ## CORRECTION, 2026-10-27: every fp16 plan output 100% NaN
+>
+> The quality gate, run for the first time against a built plan, found that the
+> fp16 engines compute nothing. `verify_plan_numerics` confirmed it on each:
+>
+> | plan | output |
+> |---|---|
+> | Wan fp16 high_noise, low_noise | **100% NaN** |
+> | HunyuanVideo 1.5 fp16 | **100% NaN** |
+> | Wan bf16 high/low, Hunyuan bf16 | finite |
+> | all four FP8 plans | finite |
+>
+> Both models are bf16-native. A **weakly-typed** fp16 TensorRT build lets
+> attention accumulate in fp16, which overflows 65504 at 75,600 and 111,600
+> tokens; PyTorch survives the same inputs because SDPA accumulates in fp32.
+> The bf16 plan reproduces PyTorch's output statistics to ~1%.
+>
+> **Every speed number taken against an fp16 plan is withdrawn**, including the
+> PyTorch -> TensorRT figures and every FP8-vs-fp16 ratio. The dead fp16 engines
+> were also *faster* than the valid bf16 ones, because the fp16 attention
+> kernels they selected are the ones that overflowed - so they flattered every
+> comparison they appeared in, in both directions.
+>
+> **The plan-size results are unaffected.** Those are file sizes against an
+> arithmetic floor and do not depend on what the engine computes.
+>
+> The structural cause: `benchmark_video_plans` fed random tensors and never
+> inspected the output, and its FP8 pairing hardcoded fp16 as the denominator.
+> It now probes every output and refuses to time a degenerate engine, and takes
+> `reference_precision` (bf16 by default). Sections below are annotated where
+> their numbers are affected; re-measured values replace them once landed.
+
 Section 8 asks for three things to be settled **before anything is built** - the
 frames axis, Wan's expert residency, and the keep-list - because each one changes
 what gets exported, and an export is the expensive step. All three are settled

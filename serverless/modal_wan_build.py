@@ -2839,6 +2839,7 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
               volumes={"/onnx": onnx_cache, "/engines": engine_cache},
               memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
 def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
+                          reference_precision: str = "bf16",
                           text_len: int = 0) -> dict:
     """Time the transformer engines against each other. The speed answer.
 
@@ -2859,6 +2860,7 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
     Shapes come from each plan's own `dims.json`, so an engine is timed at the
     shape it was built for rather than at one assumed here.
     """
+    import gc
     import json
     import pathlib
     import sys
@@ -2973,21 +2975,29 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
               f"median over {iters} ({rows[plan.stem]['min_ms']:.1f}-"
               f"{rows[plan.stem]['max_ms']:.1f}), {plan.stat().st_size / 1e9:.2f} GB",
               flush=True)
+        # Released deterministically, not by rebinding. Each Wan plan holds
+        # 25.4 GiB of weights plus 63.1 GiB of activation scratch, and
+        # TensorRT's pybind objects do not return device memory on refcount
+        # alone - that cost this phase a day.
+        engine.close()
         del engine
+        gc.collect()
         torch.cuda.empty_cache()
 
-    # Pair each FP8 plan with the fp16 reference of the same model and shape.
+    # Pair each FP8 plan with the reference of the same model and shape.
     out: dict = {"plans": rows, "speedups": {}}
     for name, row in rows.items():
         if "fp8" not in name or "error" in row:
             continue
-        reference = name.split("-fp8-")[0] + "-fp16"
+        reference = name.split("-fp8-")[0] + f"-{reference_precision}"
         suffix = name.rsplit("-", 1)[-1]
         if suffix in ("high_noise", "low_noise"):
             reference = f"{reference}-{suffix}"
         base = rows.get(reference)
         if not base or "error" in base:
-            out["speedups"][name] = f"no fp16 reference {reference} timed"
+            out["speedups"][name] = (
+                f"no usable {reference_precision} reference: {reference} was "
+                f"not timed (refused as degenerate, or absent)")
             continue
         out["speedups"][name] = {
             "reference": reference,
