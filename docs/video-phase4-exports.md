@@ -32,8 +32,22 @@ Phase 4 of `docs/video-engines-prompt.md` section 8. Green-lit after the section
 > The structural cause: `benchmark_video_plans` fed random tensors and never
 > inspected the output, and its FP8 pairing hardcoded fp16 as the denominator.
 > It now probes every output and refuses to time a degenerate engine, and takes
-> `reference_precision` (bf16 by default). Sections below are annotated where
-> their numbers are affected; re-measured values replace them once landed.
+> `reference_precision` (bf16 by default).
+>
+> **Re-measured, the phase's answer is the opposite of what it was.** Against
+> bf16 engines each verified to compute:
+>
+> | | gain |
+> |---|---|
+> | FP8 on Wan 2.2 | **1.199x** (was reported 1.021x) |
+> | FP8 on HunyuanVideo 1.5 | **1.093x** (was reported 0.939x) |
+> | PyTorch -> TensorRT bf16, Wan | **1.18x** (was reported 1.31x) |
+> | composed, Wan transformer | **1.41x** |
+>
+> FP8 pays on both models, and the plan-size ratio does predict speed once
+> discounted by the attention share. The quality gate on four paired seeds
+> returns a null result: no metric clears `t = 3.18`, and an earlier flicker
+> flag taken from a single clip did not replicate.
 
 Section 8 asks for three things to be settled **before anything is built** - the
 frames axis, Wan's expert residency, and the keep-list - because each one changes
@@ -2068,13 +2082,51 @@ predicted that an approximation "will cost motion too"; this one does not cost
 motion, it adds flicker. That is a mode the harness was built to catch and the
 catalogue did not anticipate.
 
-**One clip is not a finding, and this document has been wrong about that twice.**
-Phase 3's own single-sample 42-52% motion drop became -31.9% over four paired
-seeds, and its single-sample read of the trim became -3.5% n.s. over six. So
-the result above is a signal, not a verdict, and what it calls for is the same
-paired design: the reference and the engine over four to six seeds, scored per
-seed. Until that exists the honest statement is **the bf16 engine is 1.19x and
-its temporal fidelity is unmeasured, with one clip suggesting it is worse.**
+**One clip was not a finding, and it did not replicate.** The paired study ran
+four seeds both ways. Nothing clears the threshold, and flicker reversed:
+
+| metric | mean delta | relative | split | paired t |
+|---|---|---|---|---|
+| warp_residual | +0.2111 | +2.65% | 1 down / 3 up | +0.52 |
+| **flicker** | +0.0765 | **+1.74%** | **3 down / 1 up** | +0.29 |
+| jerk | +0.5009 | +6.11% | 1 down / 3 up | +1.30 |
+| motion_energy | +0.6393 | +5.69% | 0 down / 4 up | +1.34 |
+
+Three degrees of freedom need `t = 3.18` two-tailed at p = 0.05. **The largest
+statistic is 1.34.** Per seed:
+
+| metric | 20261019 | 20261020 | 20261021 | 20261022 |
+|---|---|---|---|---|
+| flicker | **+0.8701** | -0.1981 | -0.2214 | -0.1448 |
+| warp_residual | **+1.0238** | -0.8569 | +0.0680 | +0.6093 |
+| jerk | +0.4138 | -0.1102 | +0.0868 | **+1.6134** |
+| motion_energy | +0.0027 | +0.3312 | +0.1706 | **+2.0529** |
+
+The first column is the clip the previous version of this section was written
+from, and on flicker it is **four times the magnitude of any other seed, with
+all three others going the other way**. The +17.85% was one draw of a chaotic
+process. That is now the third time in this project that a confident
+single-sample read dissolved under pairing - the trim's apparent motion loss
+and caching's 42-52% were the first two - and the pattern is consistent enough
+to state as a rule: **on this harness, a single pair of clips carries no
+information about a systematic change.**
+
+**So the conclusion is a null result:** across four paired seeds the bf16
+engine's temporal fidelity is indistinguishable from PyTorch's, and the earlier
+flicker flag is withdrawn.
+
+Two honest caveats on the null. Four seeds at this threshold can only detect a
+fairly large effect, so this rules out a gross regression rather than
+establishing equivalence; and `motion_energy` is the one metric where all four
+seeds moved the same way (+5.69%, t=1.34), driven mostly by seed 20261022's
++2.05. That is not significant and is not being reported as an effect, but it
+is the direction worth watching if the study is ever widened - and it is
+*opposite* to Phase 3's prediction that an approximation would cost motion.
+
+What the gate does establish, without needing statistics: the engine renders a
+real clip, its frame statistics match the reference's, and it selects the same
+26/54 expert split - so the trajectory boundary and both plans are wired
+correctly.
 
 Two things the single clip does establish, because they are not statistical:
 the engine renders a real clip at all, and it selects the same 26/54 expert
