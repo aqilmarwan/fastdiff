@@ -28,6 +28,7 @@ from video_engines import (  # noqa: E402
     LIGHTNING_DIRS,
     LIGHTNING_REPO,
     fuse_lightning,
+    weight_fingerprint,
     EnginePlacementError,
     EngineTransformer,
     demote_fp32_in_graph,
@@ -1805,6 +1806,46 @@ def test_lightning_dirs_cover_both_tasks():
     print("[vid]   OK Lightning repo and per-task subdirs are pinned")
 
 
+def test_fingerprint_sees_through_pefts_renaming():
+    """The bug that made the guard cry wolf.
+
+    A fused LoRA leaves the module wrapped, so `to_q.weight` becomes
+    `to_q.base_layer.weight`. Comparing raw names before and after found no
+    overlap and read a working fuse as a no-op, which cost two diagnostic runs
+    and a wrong diagnosis blaming the LoRA.
+    """
+    plain = _FakeTransformer(["blocks.0.attn1.to_q.weight"])
+    before = weight_fingerprint(plain)
+
+    # After PEFT wraps and merges: the base weight is renamed and moved, and the
+    # adapter's own tensors now exist alongside it.
+    wrapped = _FakeTransformer([])
+    wrapped._params = {
+        "blocks.0.attn1.to_q.base_layer.weight": _FakeParam(1.5),
+        "blocks.0.attn1.to_q.lora_A.default.weight": _FakeParam(99.0),
+        "blocks.0.attn1.to_q.lora_B.default.weight": _FakeParam(99.0),
+    }
+    after = weight_fingerprint(wrapped)
+
+    assert set(before) == set(after) == {"blocks.0.attn1.to_q.weight"}, \
+        f"FAIL: names must normalise to the same key, got {set(before)} vs {set(after)}"
+    assert after != before, "FAIL: the merged weight moved and should register"
+    print("[vid]   OK the fingerprint normalises PEFT's wrapper names")
+
+
+def test_fingerprint_ignores_the_adapters_own_tensors():
+    """lora_A/lora_B exist only after the load, so counting them would make any
+    load look effective whether or not it merged into the base weights."""
+    wrapped = _FakeTransformer([])
+    wrapped._params = {
+        "blocks.0.attn1.to_q.lora_A.default.weight": _FakeParam(7.0),
+        "blocks.0.attn1.to_q.lora_B.default.weight": _FakeParam(7.0),
+    }
+    assert weight_fingerprint(wrapped) == {}, \
+        "FAIL: adapter tensors must not be sampled"
+    print("[vid]   OK adapter tensors are excluded from the fingerprint")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -1854,5 +1895,7 @@ if __name__ == "__main__":
     test_fuse_lightning_accepts_a_fuse_that_moves_weights()
     test_fuse_lightning_refuses_a_fuse_that_changes_nothing()
     test_lightning_dirs_cover_both_tasks()
+    test_fingerprint_sees_through_pefts_renaming()
+    test_fingerprint_ignores_the_adapters_own_tensors()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
 

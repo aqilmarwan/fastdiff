@@ -3963,3 +3963,149 @@ def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
 
     print("[light] " + json.dumps(out, indent=2), flush=True)
     return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=900,
+              volumes={"/cache/hf": hf_cache}, memory=32_000)
+def inspect_lightning_keys(task: str = "t2v", role: str = "high_noise",
+                           repo: str = WAN_CANDIDATES[0]) -> dict:
+    """Do the Lightning LoRA's keys match Wan's module names?
+
+    The LoRA weights are small, and the transformer is materialised on the meta
+    device, so this downloads a few hundred MB and no model weights at all.
+
+    `fuse_lightning` refused its first real run, reporting that the fuse moved
+    none of eight sampled weights. Two explanations fit: the LoRA keys do not
+    address this checkpoint's modules, or the guard is comparing names that PEFT
+    renamed underneath it (a fused `to_q.weight` becomes
+    `to_q.base_layer.weight`). This separates them before either is "fixed".
+    """
+    import json
+    import sys
+
+    import torch
+    from huggingface_hub import hf_hub_download
+    from safetensors.torch import load_file
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import materialise_from_config, read_config
+
+    from video_engines import LIGHTNING_DIRS, LIGHTNING_REPO
+
+    weight_name = f"{LIGHTNING_DIRS[task]}/{role}_model.safetensors"
+    path = hf_hub_download(LIGHTNING_REPO, weight_name)
+    lora = load_file(path)
+    print(f"[keys] {weight_name}: {len(lora)} tensors", flush=True)
+    for k in sorted(lora)[:6]:
+        print(f"[keys]   lora  {k}  {tuple(lora[k].shape)}", flush=True)
+
+    cfg = read_config(repo, "transformer/config.json")
+    with torch.device("meta"):
+        tf = materialise_from_config(cfg)
+    names = [n for n, p in tf.named_parameters() if p.ndim >= 2]
+    print(f"[keys] transformer: {len(names)} 2-D+ parameters", flush=True)
+    for n in names[:6]:
+        print(f"[keys]   model {n}", flush=True)
+
+    # Does a LoRA key, stripped of its lora_A/lora_B and prefix decoration,
+    # name a real module?
+    def base_of(key: str) -> str:
+        k = key
+        for strip in ("diffusion_model.", "transformer.", "base_model.model."):
+            if k.startswith(strip):
+                k = k[len(strip):]
+        for suffix in (".lora_A.weight", ".lora_B.weight", ".lora_down.weight",
+                       ".lora_up.weight", ".lora_A.default.weight",
+                       ".lora_B.default.weight", ".alpha"):
+            if k.endswith(suffix):
+                return k[: -len(suffix)]
+        return k
+
+    modules = {n.rsplit(".", 1)[0] for n in names}
+    bases = sorted({base_of(k) for k in lora})
+    hit = [b for b in bases if b in modules]
+    miss = [b for b in bases if b not in modules]
+    report = {
+        "weight_name": weight_name, "lora_tensors": len(lora),
+        "lora_bases": len(bases), "model_modules": len(modules),
+        "matched": len(hit), "unmatched": len(miss),
+        "sample_matched": hit[:8], "sample_unmatched": miss[:8],
+        "sample_lora_keys": sorted(lora)[:6],
+        "sample_model_params": names[:6],
+    }
+    print(f"[keys] {len(hit)} of {len(bases)} LoRA target modules exist in the "
+          f"model; {len(miss)} do not", flush=True)
+    for b in miss[:8]:
+        print(f"[keys]   MISS {b}", flush=True)
+    for b in hit[:4]:
+        print(f"[keys]   hit  {b}", flush=True)
+    print("[keys] " + json.dumps(report, indent=2)[:2000], flush=True)
+    return report
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_wan_lora_converter() -> dict:
+    """Does diffusers already convert original-format Wan LoRAs?
+
+    CPU only, no downloads. The Lightning LoRA addresses
+    `diffusion_model.blocks.N.cross_attn.k` with `lora_down`/`lora_up`, while
+    this checkpoint's modules are `blocks.N.attn2.to_k`; 0 of 400 target modules
+    matched. diffusers ships `_convert_non_diffusers_*_lora_to_diffusers`
+    helpers for several families, so the question is whether one exists for Wan
+    and why `lora_state_dict` did not apply it.
+
+    Writing the mapping by hand is the fallback, but a converter that already
+    exists and is tested against released checkpoints is worth finding first -
+    the mapping has about eight rules and each wrong one silently leaves part of
+    the model undistilled.
+    """
+    import inspect
+    import json
+
+    out: dict = {}
+    try:
+        from diffusers.loaders import lora_conversion_utils as lcu
+    except ImportError as exc:
+        return {"error": f"lora_conversion_utils unavailable: {exc}"}
+
+    converters = sorted(n for n in dir(lcu) if "convert" in n.lower())
+    out["converters"] = converters
+    out["wan_converters"] = [n for n in converters if "wan" in n.lower()]
+    print(f"[conv] {len(converters)} converters; wan: {out['wan_converters']}",
+          flush=True)
+
+    for name in out["wan_converters"]:
+        fn = getattr(lcu, name)
+        entry = {"signature": str(inspect.signature(fn))}
+        try:
+            src = inspect.getsource(fn)
+            entry["lines"] = len(src.splitlines())
+            for needle in ("cross_attn", "self_attn", "lora_down", "ffn",
+                           "diffusion_model", "alpha"):
+                if needle in src:
+                    entry.setdefault("handles", []).append(needle)
+        except (OSError, TypeError):
+            pass
+        out[name] = entry
+        print(f"[conv] {name}{entry['signature']}", flush=True)
+        print(f"[conv]   handles: {', '.join(entry.get('handles', []))}",
+              flush=True)
+
+    # And why lora_state_dict did not reach for it.
+    try:
+        from diffusers.loaders.lora_pipeline import WanLoraLoaderMixin
+        src = inspect.getsource(WanLoraLoaderMixin.lora_state_dict)
+        out["lora_state_dict_lines"] = len(src.splitlines())
+        picked = [ln.strip() for ln in src.splitlines()
+                  if "convert" in ln or "is_original" in ln
+                  or "diffusion_model" in ln or "any(" in ln]
+        out["lora_state_dict_decision"] = picked[:12]
+        print("[conv] WanLoraLoaderMixin.lora_state_dict decision lines:",
+              flush=True)
+        for ln in picked[:12]:
+            print(f"[conv]   {ln}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        out["mixin_error"] = str(exc)[:200]
+
+    print("[conv] " + json.dumps(out, indent=2)[:2000], flush=True)
+    return out

@@ -3861,19 +3861,46 @@ LIGHTNING_DIRS = {
 }
 
 
-def weight_fingerprint(module, limit: int = 8) -> dict:
+#: Name fragments PEFT inserts around a wrapped layer. A fused LoRA leaves the
+#: module as a `lora.Linear`, so `blocks.0.attn1.to_q.weight` becomes
+#: `blocks.0.attn1.to_q.base_layer.weight`. Comparing raw names before and after
+#: therefore finds no overlap and reads a perfectly good fuse as a no-op - which
+#: is exactly what the first version of this guard did.
+_PEFT_NAME_NOISE = (".base_layer", ".default")
+_PEFT_OWN_PARAMS = ("lora_A", "lora_B", "lora_down", "lora_up",
+                    "lora_magnitude", "lora_embedding")
+
+
+def normalise_param_name(name: str) -> str:
+    """A parameter name with PEFT's wrapper decoration removed."""
+    for noise in _PEFT_NAME_NOISE:
+        name = name.replace(noise, "")
+    return name
+
+
+def weight_fingerprint(module, limit: int = 8, block: str = "blocks.0.") -> dict:
     """A few weight checksums, for proving a fuse landed.
 
     Deliberately a sum rather than a hash: a LoRA fuse is an additive update, so
     a changed sum is positive evidence the weights moved, and an unchanged sum on
     every sampled tensor is the signature of a no-op.
+
+    Names are normalised because PEFT renames what it wraps, and the adapter's
+    own tensors are skipped - they exist only after the load, so counting them
+    would make any load look effective whether or not it merged.
     """
     out = {}
     for name, p in module.named_parameters():
-        if p.ndim >= 2 and "blocks.0." in name:
-            out[name] = float(p.detach().float().abs().sum())
-            if len(out) >= limit:
-                break
+        if p.ndim < 2 or block not in name:
+            continue
+        if any(own in name for own in _PEFT_OWN_PARAMS):
+            continue
+        key = normalise_param_name(name)
+        if key in out:
+            continue
+        out[key] = float(p.detach().float().abs().sum())
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -3902,6 +3929,19 @@ def fuse_lightning(pipe, task: str = "t2v", scale: float = 1.0,
         state = type(pipe).lora_state_dict(repo, weight_name=weight_name)
         if isinstance(state, tuple):          # (state_dict, metadata)
             state = state[0]
+        # Lightning ships the original Wan naming
+        # (`diffusion_model.blocks.N.cross_attn.k.lora_down.weight`) while this
+        # checkpoint's modules are `blocks.N.attn2.to_k`. `lora_state_dict`
+        # applies `_convert_non_diffusers_wan_lora_to_diffusers` when it sees the
+        # `diffusion_model.` prefix; if that ever stops happening, every key
+        # misses silently, so it is checked rather than trusted.
+        raw = [k for k in state if k.startswith("diffusion_model.")]
+        if raw:
+            raise RuntimeError(
+                f"{role}: {len(raw)} of {len(state)} LoRA keys still carry the "
+                f"`diffusion_model.` prefix, so diffusers did not convert them "
+                f"to its own module naming. Loading them would match nothing "
+                f"and report success. First: {raw[0]}")
         type(pipe).load_lora_into_transformer(
             state, tf, adapter_name=f"lightning_{role}")
         report["experts"][role] = {"weight_name": weight_name,
