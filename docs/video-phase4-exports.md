@@ -1189,7 +1189,8 @@ against bf16 plans that were each verified finite first:
 |---|---|---|---|---|---|
 | Wan high-noise bf16 | 28.60 GB | - | 10788.9 | - | - |
 | Wan low-noise bf16 | 28.60 GB | - | 10764.7 | - | - |
-| **Wan high-noise fp8** | 14.54 GB | 0.5082 | **9001.6** | **1.199x** | 1.021x |
+| **Wan high-noise fp8** | 14.54 GB | 0.5083 | **9001.6** | **1.199x** | 1.021x |
+| **Wan low-noise fp8** | 14.54 GB | 0.5083 | **8998.6** | **1.196x** | not timed |
 | HunyuanVideo 1.5 bf16 | 16.62 GB | - | 10079.0 | - | - |
 | **Hunyuan fp8 aggressive** | 8.38 GB | 0.5046 | **9219.3** | **1.093x** | 0.939x |
 | **Hunyuan fp8 conservative** | 11.09 GB | 0.6680 | **9284.4** | **1.086x** | 0.939x |
@@ -1201,9 +1202,10 @@ the guard working:
     4838400 unique value(s). The engine runs and computes nothing; timing it
     would produce a reproducible meaningless number.
 
-Wan's two bf16 experts agree to 0.22%, which is the internal check that the
-harness is stable - they are architecturally identical and differ only in
-weights.
+Wan's two bf16 experts agree to 0.22% and its two FP8 experts to 0.03%, which
+is the internal check that the harness is stable - the experts are
+architecturally identical and differ only in weights. Their speedups agree to
+0.3% (1.199x and 1.196x), measured from separate references.
 
 **Why the sign flipped.** The dead fp16 engines were *faster* than the valid
 bf16 ones (Hunyuan 8800.5 against 10079.0), because a weakly-typed fp16 build
@@ -1974,6 +1976,68 @@ for its full 30 minutes on a run that had already succeeded, because the filter
 stripped only `m`-terminated ANSI codes and Modal's `\x1b[2K` survived to
 prefix every line, so `^\[vmem\]` never matched. Silence from a monitor is not
 evidence of silence from the job.
+
+### The quality gate, run at last: the bf16 engine renders, and adds flicker
+
+The gate is what found the NaN plans, and on a valid engine it produces a
+result rather than a refusal. Both clips at 1280x720/81f/40 steps, seed
+20261019, same VAE (fp32, tiled), same scheduler, same text encoder - the only
+difference is which object the denoising loop calls:
+
+| | PyTorch bf16 | TensorRT bf16 |
+|---|---|---|
+| frame 0 statistics | mean 156.97, 256 unique | **mean 157.23, 256 unique** |
+| expert split | 26 high / 54 low | 26 high / 54 low |
+| transformer, per call | 12,848 / 12,755 ms | **10,789 / 10,765 ms** |
+| per clip | 1,036.5 s | **884 s** |
+
+So **PyTorch bf16 -> TensorRT bf16 is 1.19x per call and 1.17x per clip**, and
+this is the like-for-like figure: same dtype on both sides, same envelope, same
+container configuration. The 1.17x quoted earlier against an fp16 PyTorch
+baseline was within 2% of it.
+
+The clip is real - not the black frames the fp16 engine produced - and its
+frame statistics are indistinguishable from the reference's. The temporal
+metrics are not:
+
+| metric | PyTorch bf16 | TensorRT bf16 | delta |
+|---|---|---|---|
+| **motion_energy** | 13.5849 | 13.5876 | **+0.02%** |
+| jerk | 9.3687 | 9.7825 | +4.42% |
+| warp_residual | 9.9813 | 11.0051 | **+10.26%** |
+| flicker | 4.8740 | 5.7441 | **+17.85%** |
+| pixel_delta | - | 21.64 of 255 | 8.49% |
+
+**This is a different signature from everything Phase 3 catalogued**, and the
+difference is what makes it worth taking seriously. Phase 3's rule was that
+every lever trades motion for time, and that flicker, jerk and warp all
+*improve* when motion is traded away - which is why `motion_energy` is reported
+and never scored:
+
+| lever | motion_energy | the quality-looking metrics |
+|---|---|---|
+| trim padded text (exact arithmetic) | -3.5%, n.s. | improve |
+| caching @ 0.020 | -31.9%, t=-3.62 | improve |
+| CFG distillation | -49.7%, t=-7.32 | improve |
+| **TensorRT bf16 engine** | **+0.02%** | **worse** |
+
+The engine keeps all the motion and degrades temporal consistency. Phase 3
+predicted that an approximation "will cost motion too"; this one does not cost
+motion, it adds flicker. That is a mode the harness was built to catch and the
+catalogue did not anticipate.
+
+**One clip is not a finding, and this document has been wrong about that twice.**
+Phase 3's own single-sample 42-52% motion drop became -31.9% over four paired
+seeds, and its single-sample read of the trim became -3.5% n.s. over six. So
+the result above is a signal, not a verdict, and what it calls for is the same
+paired design: the reference and the engine over four to six seeds, scored per
+seed. Until that exists the honest statement is **the bf16 engine is 1.19x and
+its temporal fidelity is unmeasured, with one clip suggesting it is worse.**
+
+Two things the single clip does establish, because they are not statistical:
+the engine renders a real clip at all, and it selects the same 26/54 expert
+split as the model - so the trajectory boundary and both plans are wired
+correctly.
 
 ### Still owed regardless
 

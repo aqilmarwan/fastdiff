@@ -3001,19 +3001,24 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
             continue
         out["speedups"][name] = {
             "reference": reference,
-            "fp16_ms": base["median_ms"],
+            # Named for what it is, not for what it used to be. This key said
+            # "fp16_ms" after the reference moved to bf16, which is the kind of
+            # stale label that makes a later reader believe the wrong
+            # comparison was run.
+            "reference_precision": reference_precision,
+            "reference_ms": base["median_ms"],
             "fp8_ms": row["median_ms"],
             "speedup": round(base["median_ms"] / row["median_ms"], 3),
             "plan_size_ratio": round(row["plan_bytes"] / base["plan_bytes"], 4),
         }
         pair = out["speedups"][name]
         print(f"\n[bench] {name}\n"
-              f"[bench]   fp16 {pair['fp16_ms']:.1f} ms -> fp8 "
-              f"{pair['fp8_ms']:.1f} ms = **{pair['speedup']:.3f}x**, plan "
-              f"ratio {pair['plan_size_ratio']:.4f}", flush=True)
+              f"[bench]   {reference_precision} {pair['reference_ms']:.1f} ms "
+              f"-> fp8 {pair['fp8_ms']:.1f} ms = **{pair['speedup']:.3f}x**, "
+              f"plan ratio {pair['plan_size_ratio']:.4f}", flush=True)
     print(f"\n[bench] {json.dumps(out, indent=2)}", flush=True)
     print("\n[bench] latency only - a faster engine that renders a different "
-          "clip is not a faster engine, and that comparison needs the fp16 "
+          "clip is not a faster engine, and that comparison needs the "
           "reference re-measured for quality.", flush=True)
     return out
 
