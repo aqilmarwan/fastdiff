@@ -25,7 +25,16 @@ type Shot = {
   keys?: string[];
   /** Why the prompt changed after it was first proposed, when it did. */
   revised?: string;
+  /** The public-domain icon it reimagines (scripts/media/icons.json). */
+  icon?: string;
+  /** Feed category, for feed and model-row shots. */
+  category?: string;
+  /** What the icon lab (scripts/media/lab.json) showed for this icon or prompt. */
+  lab?: string;
 };
+
+type Icon = { id: string; name: string; work: string; source: { page: string; license: string; credit: string } };
+const { icons } = JSON.parse(readFileSync(join(import.meta.dirname, "icons.json"), "utf8")) as { icons: Icon[] };
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const { shots, negativePrompt } = JSON.parse(readFileSync(join(import.meta.dirname, "shots.json"), "utf8")) as {
@@ -38,7 +47,7 @@ const GROUPS: Record<string, string> = {
   B: "Same-quality pairs (Fast against Max, same seed)",
   C: "Modes: one prompt, every mode",
   D: "Typography (Sharp, FLUX)",
-  E: "Living feed additions",
+  E: "Feed and model rows",
   F: "Motion loops",
 };
 
@@ -62,8 +71,9 @@ const lines: string[] = [
   "# Shot list",
   "",
   "Generated from `web/scripts/media/shots.json` by `pnpm media:shot-list`; do not edit by hand.",
-  "The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18. Approved at gate 1",
-  "(2026-10-17, docs/media/gate-1.md); the renders come back as contact sheets for the second gate.",
+  "The plan these shots serve is docs/frontend-rebuild-prompt.md, section 18 (Reimagined). For",
+  "approval at gate 1: nothing here is rendered until it is approved; the renders then come back",
+  "as contact sheets for the second gate. The icon lab behind it is docs/media/reimagined/lab.md.",
   "",
   `Every SDXL shot uses the negative prompt: "${negativePrompt}". FLUX (Sharp) takes none.`,
   "",
@@ -101,6 +111,12 @@ for (const [group, title] of Object.entries(GROUPS)) {
     } else {
       lines.push(`> ${shot.prompt}`);
     }
+    if (shot.icon) {
+      const icon = icons.find((each) => each.id === shot.icon);
+      if (!icon) throw new Error(`${shot.id}: no icon ${shot.icon} in icons.json`);
+      lines.push("", `Reimagines: ${icon.work} ([source](${icon.source.page}), ${icon.source.license}).${shot.category ? ` Category: ${shot.category}.` : ""}`);
+    }
+    if (shot.lab) lines.push("", `Lab: ${shot.lab}.`);
     if (shot.revised) lines.push("", `Revised: ${shot.revised}.`);
     lines.push("");
   }

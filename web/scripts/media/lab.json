@@ -1,0 +1,184 @@
+{
+  "source": "the icon lab before the Reimagined shot list (docs/frontend-rebuild-prompt.md, 18.6): does each icon read as itself, in every mode?",
+  "negativePrompt": "text, letters, watermark, logo, signature, blurry, low quality, deformed, extra fingers, distorted face, oversaturated",
+  "shots": [
+    {
+      "id": "L01",
+      "icon": "mona-lisa",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "the Mona Lisa from Leonardo da Vinci's painting, faint smile, dark veil over long dark hair, working the window of a late-night fast-food drive-thru, handing out a paper bag, cobalt-blue neon menu glow, centered, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L02",
+      "icon": "pearl-earring",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "Vermeer's Girl with a Pearl Earring, blue and yellow turban, glancing over her shoulder, wearing one glossy white wireless earbud in place of the pearl, luxury tech product photograph, dark studio, soft window light from the left, centered, 85mm portrait, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L03",
+      "icon": "american-gothic",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "the stern farmer couple from Grant Wood's American Gothic, pitchfork in hand, posing for a real estate listing photo in front of a black glass modernist house at dusk, one warm window glowing, mint green front door, centered, 35mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L04",
+      "icon": "the-scream",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, staring at a very long paper receipt at a supermarket self-checkout, harsh fluorescent light, one cobalt-blue checkout screen, centered, 35mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L05",
+      "icon": "great-wave",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "Hokusai's Great Wave off Kanagawa, claw-like white foam, a tiny cobalt-blue wave curling out of a white ceramic espresso cup on a black marble cafe counter, morning window light, centered, macro product photography, shallow depth of field, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L06",
+      "icon": "the-thinker",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "Rodin's bronze statue The Thinker, chin resting on his hand, seated on a bench in an empty laundromat at night, watching one washing machine spin, cold fluorescent light, one mint green machine door, centered, 35mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L07",
+      "icon": "napoleon",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "Napoleon Bonaparte in his black bicorne hat and dark military coat with gold epaulettes, riding an electric kick scooter down an empty Paris street at blue hour, cobalt-blue headlight, wet cobblestones, centered, 35mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L08",
+      "icon": "lincoln",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "Abraham Lincoln with his chin beard, black frock coat and bow tie, smiling for a corporate headshot in a glass-walled startup office, soft window key light, cobalt-blue lanyard, centered, 85mm portrait, shallow depth of field, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L09",
+      "icon": "cleopatra",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "Cleopatra, queen of ancient Egypt, gold headdress, heavy black kohl eyeliner, braided black hair, applying face cream in a dark marble bathroom, skincare advertisement, one mint green jar on the counter, soft window light, centered, 85mm portrait, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L10",
+      "icon": "nefertiti",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "Queen Nefertiti as in her famous painted bust, tall flat-topped cobalt-blue crown with a gold band, long elegant neck, wearing a sleek white VR headset, tech product photograph, dark studio, hard rim light, centered, 85mm portrait, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L11",
+      "icon": "mansa-musa",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "Mansa Musa, the medieval king of Mali, gold crown, gold sceptre and royal robes, carefully comparing prices in a discount store aisle, holding a coupon, fluorescent light, one mint green price tag, centered, 35mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L12",
+      "icon": "beethoven",
+      "mode": "draft+fast+max+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 2,
+      "prompt": "Ludwig van Beethoven with wild swept grey hair, stern frown, dark coat and white cravat, DJing in a nightclub booth, hands on the mixer, cobalt-blue stage light through haze, crowd silhouettes, centered, 35mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L01b",
+      "icon": "mona-lisa",
+      "round": 2,
+      "mode": "fast+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 3,
+      "prompt": "candid photograph of a real woman dressed and posed exactly like the Mona Lisa, faint smile, dark veil over long dark hair, leaning out of a fast-food drive-thru window at night handing over a paper bag, cobalt-blue neon menu glow, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L02b",
+      "icon": "pearl-earring",
+      "round": 2,
+      "mode": "fast+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 3,
+      "prompt": "Vermeer's Girl with a Pearl Earring come to life, glancing over her shoulder, blue and yellow turban, a glossy white wireless earbud in her ear where the pearl should be, tech product photograph, dark studio, soft window light from the left, 85mm portrait, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L03b",
+      "icon": "american-gothic",
+      "round": 2,
+      "mode": "fast+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 3,
+      "prompt": "the American Gothic farmer couple come to life, bald farmer in round glasses gripping a pitchfork, his wife with a centre-parted bun beside him, posing stiffly for a real estate listing photo outside a black glass modernist house at dusk, mint green front door, 35mm, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L05b",
+      "icon": "great-wave",
+      "round": 2,
+      "mode": "fast+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 3,
+      "prompt": "a tiny Great Wave off Kanagawa with Hokusai's claw-like white foam rising and curling out of a white espresso cup, spray in the air, black marble cafe counter, morning window light, cobalt-blue water, macro product photography, shallow depth of field, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L09b",
+      "icon": "cleopatra",
+      "round": 2,
+      "mode": "fast+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 3,
+      "prompt": "Cleopatra, queen of ancient Egypt, gold headdress, heavy black kohl eyeliner, braided black hair, in a white linen robe applying face cream at a dark marble bathroom mirror, skincare advertisement, one mint green jar on the counter, soft window light, 85mm portrait, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L10b",
+      "icon": "nefertiti",
+      "round": 2,
+      "mode": "fast+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 3,
+      "prompt": "photograph of a real woman as Queen Nefertiti, tall flat-topped blue crown with a gold band, natural skin, a sleek white VR headset over her eyes, tech product photograph, dark studio, hard rim light, 85mm portrait, deep black shadows, muted palette, 35mm film grain"
+    },
+    {
+      "id": "L11b",
+      "icon": "mansa-musa",
+      "round": 2,
+      "mode": "fast+sharp",
+      "width": 1024,
+      "height": 1024,
+      "candidates": 3,
+      "prompt": "a discount store aisle under fluorescent light, where Mansa Musa, the medieval king of Mali, in a gold crown and gold robes, compares two price tags with a coupon in hand, one mint green price tag, candid photograph, 35mm, deep black shadows, muted palette, 35mm film grain"
+    }
+  ]
+}

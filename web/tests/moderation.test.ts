@@ -52,7 +52,7 @@ beforeEach(() => {
 describe("prompt rules", () => {
   it("allow every prompt the site itself was made from", () => {
     const prompts = [
-      ...JSON.parse(readFileSync(join(ROOT, "scripts/media/shots.json"), "utf8")).shots.map((s: { prompt: string }) => s.prompt),
+      ...JSON.parse(readFileSync(join(ROOT, "scripts/media/shots.json"), "utf8")).shots.flatMap((s: { prompt: string; keys?: string[] }) => s.keys ?? [s.prompt]),
       ...JSON.parse(readFileSync(join(ROOT, "scripts/showcase/prompts.json"), "utf8")).items.map((s: { prompt: string }) => s.prompt),
       "a child flying a kite in a park",
       "a woman in a swimsuit walking on a beach",
