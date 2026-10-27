@@ -9,13 +9,13 @@ Every SDXL shot uses the negative prompt: "text, letters, watermark, logo, signa
 
 | Group | Shots | Generations to render | At customer prices |
 |---|---|---|---|
-| A. Stage: hero Resolve shots | 8 | 32 | $0.04 |
+| A. Stage: hero Resolve shots | 8 | 40 | $0.06 |
 | B. Same-quality pairs (Fast against Max, same seed) | 3 | 24 | $0.04 |
 | C. Modes: one prompt, every mode | 2 | 18 | $0.03 |
-| D. Typography (Sharp, FLUX) | 4 | 12 | $0.02 |
-| E. Feed and model rows | 22 | 83 | $0.13 |
+| D. Typography (Sharp, FLUX) | 4 | 36 | $0.07 |
+| E. Feed and model rows | 22 | 95 | $0.15 |
 | F. Motion loops | 5 | 1,176 | $1.74 |
-| **Total** | **44** | **1,345** | **$2.00** |
+| **Total** | **44** | **1,389** | **$2.08** |
 
 Customer prices are what the renders would cost a customer; the GPU cost is the container
 time in docs/media/production-log.md, against the pass's $50 cap.
@@ -44,7 +44,7 @@ Lab: L07: recognisable in every mode; new framing.
 
 ### A2-wide Lincoln's night bus
 
-21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
+21:9 at 1536x640 · fast · 8 candidates · resolve + upscale 2x + depth · for: home stage
 
 > Abraham Lincoln with his chin beard, black top hat and frock coat, waiting alone at a rain-soaked bus stop at night, holding a takeaway coffee, the shelter's cobalt-blue light, Lincoln on the right third, dark empty road on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
 
@@ -52,15 +52,19 @@ Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([so
 
 Lab: L08: recognisable in every SDXL mode; new scene.
 
+Revised: 8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
+
 ### A2-vert Lincoln's night bus
 
-9:16 at 768x1344 · fast · 4 candidates · resolve + depth · for: home stage (phones)
+9:16 at 768x1344 · fast · 8 candidates · resolve + depth · for: home stage (phones)
 
 > Abraham Lincoln with his chin beard, black top hat and frock coat, waiting alone at a rain-soaked bus stop at night, holding a takeaway coffee, the shelter's cobalt-blue light, Lincoln in the lower third, dark rain above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain
 
 Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain).
 
 Lab: L08: recognisable in every SDXL mode; new scene.
+
+Revised: 8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
 
 ### A3-wide Beethoven's set
 
@@ -86,11 +90,13 @@ Lab: L12: recognisable in every mode; new framing.
 
 21:9 at 1536x640 · fast · 4 candidates · resolve + upscale 2x + depth · for: home stage
 
-> Cleopatra, queen of ancient Egypt, gold headdress, black kohl eyeliner, driving a mint green vintage convertible across a white salt flat at deep dusk, water mirroring a dark indigo sky, car on the right third, vast empty horizon on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
+> Cleopatra, queen of ancient Egypt, gold headdress, at the wheel of a mint green vintage convertible, close side view, parked on a white salt flat at deep dusk under a dark indigo sky, car on the right third, empty dark horizon on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain
 
 Reimagines: Portrait head of Cleopatra VII, Altes Museum Berlin, 40-30 BC ([source](https://commons.wikimedia.org/wiki/File:Kleopatra-VII.-Altes-Museum-Berlin1.jpg), Public domain).
 
 Lab: L09: recognisable by costume in every mode; new scene.
+
+Revised: Cleopatra at the wheel and seen close, dusk named plainly; round 1 drew the car alone in daylight (gate 2 prep).
 
 ### A4-vert Cleopatra's road trip
 
@@ -160,7 +166,7 @@ Lab: L09b: recognisable in Fast and Sharp; reject any candidate with the robe of
 
 ### D1 Ludwig Live
 
-1:1 at 1024x1024 · sharp · 3 candidates · typography · for: typography reveal, feed
+1:1 at 1024x1024 · sharp · 9 candidates · typography · for: typography reveal, feed
 
 > A concert poster on a matte black background. Ludwig van Beethoven, wild swept grey hair, stern frown, dark coat and white cravat, stands behind DJ decks under a single cobalt blue spotlight. Large bold condensed sans-serif capitals across the top read "LUDWIG LIVE". Small white capitals at the bottom read "ONE NIGHT ONLY". Clean grid layout, generous margins, high contrast, subtle print texture, professional graphic design.
 
@@ -168,9 +174,11 @@ Reimagines: Joseph Karl Stieler, Portrait of Ludwig van Beethoven, 1820 ([source
 
 Lab: new; Beethoven proven in Sharp (L12).
 
+Revised: 9 candidates: round 1's letters were misspelled in every one (gate 2 prep).
+
 ### D2 Mona's
 
-1:1 at 1024x1024 · sharp · 3 candidates · typography · for: feed
+1:1 at 1024x1024 · sharp · 9 candidates · typography · for: feed
 
 > A small fast-food drive-thru at night, photographed straight on with a 35mm lens. A real woman dressed and posed exactly like the Mona Lisa, faint smile, dark veil over long dark hair, leans out of the window holding a paper bag. A glowing sign above her reads "MONA'S" in cobalt blue neon script. Wet asphalt reflects the light. Cinematic grade with deep, true blacks and a single cobalt accent; fine 35mm film grain.
 
@@ -178,9 +186,11 @@ Reimagines: Leonardo da Vinci, Mona Lisa, 1503-1506 ([source](https://commons.wi
 
 Lab: new; Mona Lisa proven in Sharp (L01, L01b).
 
+Revised: 9 candidates: round 1's letters were misspelled in every one (gate 2 prep).
+
 ### D3 Big Wave
 
-1:1 at 1024x1024 · sharp · 3 candidates · typography · for: feed
+1:1 at 1024x1024 · sharp · 9 candidates · typography · for: feed
 
 > Studio product photograph of a matte white aluminium can standing on wet black stone, wrapped in a print of Hokusai's Great Wave off Kanagawa, claw-like white foam on deep blue water. The label reads "BIG WAVE" in bold black sans-serif capitals. Cold droplets bead on the metal and a sharp cobalt rim light outlines the can against a pure black background. Advertising photography, crisp, shallow depth of field.
 
@@ -188,9 +198,11 @@ Reimagines: Katsushika Hokusai, The Great Wave off Kanagawa, c. 1830-1832 ([sour
 
 Lab: new; the Great Wave prints faithfully in every mode (L05).
 
+Revised: 9 candidates: round 1's letters were misspelled in every one (gate 2 prep).
+
 ### D4 Thumbnail
 
-1:1 at 1024x1024 · sharp · 3 candidates · typography · for: feed, social
+1:1 at 1024x1024 · sharp · 9 candidates · typography · for: feed, social
 
 > A video thumbnail composition. On the right, the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, holds up a very long paper receipt. On the left, huge bold white sans-serif capitals read "MY BILL??". Dark charcoal background with a soft cobalt glow, strong rim light on the figure, high contrast, crisp, colours limited to blue, white and black.
 
@@ -198,17 +210,21 @@ Reimagines: Edvard Munch, The Scream, 1893 ([source](https://commons.wikimedia.o
 
 Lab: new; The Scream proven in Sharp (L04).
 
+Revised: 9 candidates: round 1's letters were misspelled in every one (gate 2 prep).
+
 ## E. Feed and model rows
 
 ### E1 Flat-pack
 
 1:1 at 1024x1024 · draft · 4 candidates · still · for: feed, model rows
 
-> Napoleon Bonaparte in his black bicorne hat and military coat with gold epaulettes, sitting on a living room floor puzzling over a flat-pack furniture manual, screws scattered, one cobalt-blue allen key, warm lamp light, centered, 35mm, deep black shadows, muted palette, 35mm film grain
+> candid photograph of a modern living room floor covered in flat-pack furniture boards and screws, where Napoleon Bonaparte in his black bicorne hat and military coat sits puzzling over the instruction manual, one cobalt-blue allen key, warm lamp light, centered, 35mm, deep black shadows, muted palette, 35mm film grain
 
 Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain). Category: photoreal.
 
 Lab: new gag; Napoleon proven (L07).
+
+Revised: the scene and the manual lead, as a photograph; round 1 drew period oil paintings with no flat-pack (gate 2 prep).
 
 ### E2 House blend
 
@@ -240,15 +256,17 @@ Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([so
 
 Lab: new gag; Lincoln proven (L08).
 
-### E5 Passport photo
+### E5 Escalator
 
 1:1 at 1024x1024 · fast · 4 candidates · still · for: feed, model rows
 
-> Napoleon Bonaparte in his black bicorne hat, one hand tucked into his waistcoat, posing very seriously inside a photo booth, harsh flash, cobalt-blue curtain behind him, centered, 35mm, deep black shadows, muted palette, 35mm film grain
+> candid photograph of a modern shopping mall at night, Napoleon Bonaparte in his black bicorne hat and dark military coat riding an escalator, one hand tucked into his coat, shoppers around him, cobalt-blue store lights, centered, 35mm, deep black shadows, muted palette, 35mm film grain
 
-Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain). Category: social.
+Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain). Category: photoreal.
 
 Lab: new gag; Napoleon proven (L07).
+
+Revised: a new gag, the photo booth dropped: twice SDXL drew formal portraits with no booth, and Napoleon reads as himself only as a full figure in a place (gate 2 prep).
 
 ### E6 Headshot
 
@@ -284,11 +302,13 @@ Lab: L09b as tested; distinct seed from C2.
 
 1:1 at 1024x1024 · max · 4 candidates · still · for: feed, model rows
 
-> the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, in the front car of a rollercoaster at the top of the drop, night sky, cobalt-blue track lights, centered, 35mm, deep black shadows, muted palette, 35mm film grain
+> the front car of a rollercoaster at the top of the drop at night, cobalt-blue track lights, where the screaming figure from Edvard Munch's The Scream sits strapped in, hands pressed to cheeks, mouth open, candid photograph, centered, 35mm, deep black shadows, muted palette, 35mm film grain
 
 Reimagines: Edvard Munch, The Scream, 1893 ([source](https://commons.wikimedia.org/wiki/File:Edvard_Munch,_1893,_The_Scream,_oil,_tempera_and_pastel_on_cardboard,_91_x_73_cm,_National_Gallery_of_Norway.jpg), Public domain). Category: social.
 
 Lab: new gag; The Scream proven (L04).
+
+Revised: the rollercoaster leads; round 1 redrew the painting with no ride (gate 2 prep).
 
 ### E10 Leg day
 
@@ -304,11 +324,13 @@ Lab: new gag; The Thinker proven (L06).
 
 1:1 at 1024x1024 · max · 4 candidates · still · for: feed, model rows
 
-> Napoleon Bonaparte in his black bicorne hat, wearing a glossy cobalt-blue puffer jacket over his military coat, streetwear lookbook photograph against a concrete wall, hard side light, centered, 50mm, deep black shadows, muted palette, 35mm film grain
+> streetwear lookbook photograph against a concrete wall: Napoleon Bonaparte in his black bicorne hat wearing a modern glossy cobalt-blue puffer jacket, hard side light, centered, 50mm, deep black shadows, muted palette, 35mm film grain
 
 Reimagines: Jacques-Louis David, The Emperor Napoleon in His Study at the Tuileries, 1812 ([source](https://commons.wikimedia.org/wiki/File:Jacques-Louis_David_-_The_Emperor_Napoleon_in_His_Study_at_the_Tuileries_-_Google_Art_Project.jpg), Public domain). Category: product.
 
 Lab: new gag; Napoleon proven (L07).
+
+Revised: the lookbook and the puffer jacket lead; round 1 drew period uniforms (gate 2 prep).
 
 ### E12 Unboxing
 
@@ -322,7 +344,7 @@ Lab: new gag; Lincoln proven (L08).
 
 ### E13 Drive-thru
 
-1:1 at 1024x1024 · sharp · 3 candidates · still · for: feed, model rows
+1:1 at 1024x1024 · sharp · 7 candidates · still · for: feed, model rows
 
 > candid photograph of a real woman dressed and posed exactly like the Mona Lisa, faint smile, dark veil over long dark hair, leaning out of a fast-food drive-thru window at night handing over a paper bag, cobalt-blue neon menu glow, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain
 
@@ -330,15 +352,19 @@ Reimagines: Leonardo da Vinci, Mona Lisa, 1503-1506 ([source](https://commons.wi
 
 Lab: L01b: Sharp lands it; SDXL draws the painting.
 
+Revised: 7 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
+
 ### E14 Earbud
 
-1:1 at 1024x1024 · sharp · 4 candidates · still · for: feed, model rows
+1:1 at 1024x1024 · sharp · 8 candidates · still · for: feed, model rows
 
 > Vermeer's Girl with a Pearl Earring come to life, glancing over her shoulder, blue and yellow turban, a glossy white wireless earbud in her ear where the pearl should be, tech product photograph, dark studio, soft window light from the left, 85mm portrait, deep black shadows, muted palette, 35mm film grain
 
 Reimagines: Johannes Vermeer, Girl with a Pearl Earring, c. 1665 ([source](https://commons.wikimedia.org/wiki/File:1665_Girl_with_a_Pearl_Earring.jpg), Public domain). Category: product.
 
 Lab: L02b: only Sharp swaps the pearl for the earbud.
+
+Revised: 8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
 
 ### E15 Headset
 
@@ -362,13 +388,15 @@ Lab: L11b: only Sharp keeps him in the store.
 
 ### E17 Espresso wave
 
-1:1 at 1024x1024 · sharp · 3 candidates · still · for: feed, model rows
+1:1 at 1024x1024 · sharp · 7 candidates · still · for: feed, model rows
 
 > a tiny Great Wave off Kanagawa with Hokusai's claw-like white foam rising and curling out of a white espresso cup, spray in the air, black marble cafe counter, morning window light, cobalt-blue water, macro product photography, shallow depth of field, deep black shadows, muted palette, 35mm film grain
 
 Reimagines: Katsushika Hokusai, The Great Wave off Kanagawa, c. 1830-1832 ([source](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg), Public domain). Category: product.
 
 Lab: L05b: only Sharp raises the wave out of the cup.
+
+Revised: 7 candidates: round 1's seeds missed the composition or the prop (gate 2 prep).
 
 ### E18 Listing photo
 
@@ -394,11 +422,13 @@ Lab: L12 as tested, vertical.
 
 9:16 at 768x1344 · fast · 4 candidates · still · for: feed
 
-> Abraham Lincoln with his chin beard and black frock coat, jogging through a misty park at dawn in bright mint green running shoes, running shoe advertisement, low sun behind him, vertical shot, 50mm, deep black shadows, muted palette, 35mm film grain
+> running shoe advertisement: Abraham Lincoln with his chin beard, black frock coat and top hat, running mid-stride through a misty park at dawn in bright mint green running shoes, low sun behind him, vertical shot, 50mm, deep black shadows, muted palette, 35mm film grain
 
 Reimagines: Alexander Gardner, portrait of Abraham Lincoln, 8 November 1863 ([source](https://commons.wikimedia.org/wiki/File:Abraham_Lincoln_O-77_matte_collodion_print.jpg), Public domain). Category: product.
 
 Lab: new gag; Lincoln proven (L08).
+
+Revised: the ad and the running lead; round 1 had him walking in plain shoes (gate 2 prep).
 
 ### E21 Monday call
 

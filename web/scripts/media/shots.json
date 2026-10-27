@@ -45,10 +45,11 @@
       "width": 1536,
       "height": 640,
       "mode": "fast",
-      "candidates": 4,
+      "candidates": 8,
       "treatment": "resolve + upscale 2x + depth",
       "prompt": "Abraham Lincoln with his chin beard, black top hat and frock coat, waiting alone at a rain-soaked bus stop at night, holding a takeaway coffee, the shelter's cobalt-blue light, Lincoln on the right third, dark empty road on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L08: recognisable in every SDXL mode; new scene"
+      "lab": "L08: recognisable in every SDXL mode; new scene",
+      "revised": "8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
     },
     {
       "id": "A2-vert",
@@ -61,10 +62,11 @@
       "width": 768,
       "height": 1344,
       "mode": "fast",
-      "candidates": 4,
+      "candidates": 8,
       "treatment": "resolve + depth",
       "prompt": "Abraham Lincoln with his chin beard, black top hat and frock coat, waiting alone at a rain-soaked bus stop at night, holding a takeaway coffee, the shelter's cobalt-blue light, Lincoln in the lower third, dark rain above, vertical cinematic shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L08: recognisable in every SDXL mode; new scene"
+      "lab": "L08: recognisable in every SDXL mode; new scene",
+      "revised": "8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
     },
     {
       "id": "A3-wide",
@@ -111,8 +113,9 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "resolve + upscale 2x + depth",
-      "prompt": "Cleopatra, queen of ancient Egypt, gold headdress, black kohl eyeliner, driving a mint green vintage convertible across a white salt flat at deep dusk, water mirroring a dark indigo sky, car on the right third, vast empty horizon on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L09: recognisable by costume in every mode; new scene"
+      "prompt": "Cleopatra, queen of ancient Egypt, gold headdress, at the wheel of a mint green vintage convertible, close side view, parked on a white salt flat at deep dusk under a dark indigo sky, car on the right third, empty dark horizon on the left, anamorphic wide shot, deep black shadows, muted palette, 35mm film grain",
+      "lab": "L09: recognisable by costume in every mode; new scene",
+      "revised": "Cleopatra at the wheel and seen close, dusk named plainly; round 1 drew the car alone in daylight (gate 2 prep)"
     },
     {
       "id": "A4-vert",
@@ -221,10 +224,11 @@
       "width": 1024,
       "height": 1024,
       "mode": "sharp",
-      "candidates": 3,
+      "candidates": 9,
       "treatment": "typography",
       "prompt": "A concert poster on a matte black background. Ludwig van Beethoven, wild swept grey hair, stern frown, dark coat and white cravat, stands behind DJ decks under a single cobalt blue spotlight. Large bold condensed sans-serif capitals across the top read \"LUDWIG LIVE\". Small white capitals at the bottom read \"ONE NIGHT ONLY\". Clean grid layout, generous margins, high contrast, subtle print texture, professional graphic design.",
-      "lab": "new; Beethoven proven in Sharp (L12)"
+      "lab": "new; Beethoven proven in Sharp (L12)",
+      "revised": "9 candidates: round 1's letters were misspelled in every one (gate 2 prep)"
     },
     {
       "id": "D2",
@@ -237,10 +241,11 @@
       "width": 1024,
       "height": 1024,
       "mode": "sharp",
-      "candidates": 3,
+      "candidates": 9,
       "treatment": "typography",
       "prompt": "A small fast-food drive-thru at night, photographed straight on with a 35mm lens. A real woman dressed and posed exactly like the Mona Lisa, faint smile, dark veil over long dark hair, leans out of the window holding a paper bag. A glowing sign above her reads \"MONA'S\" in cobalt blue neon script. Wet asphalt reflects the light. Cinematic grade with deep, true blacks and a single cobalt accent; fine 35mm film grain.",
-      "lab": "new; Mona Lisa proven in Sharp (L01, L01b)"
+      "lab": "new; Mona Lisa proven in Sharp (L01, L01b)",
+      "revised": "9 candidates: round 1's letters were misspelled in every one (gate 2 prep)"
     },
     {
       "id": "D3",
@@ -253,10 +258,11 @@
       "width": 1024,
       "height": 1024,
       "mode": "sharp",
-      "candidates": 3,
+      "candidates": 9,
       "treatment": "typography",
       "prompt": "Studio product photograph of a matte white aluminium can standing on wet black stone, wrapped in a print of Hokusai's Great Wave off Kanagawa, claw-like white foam on deep blue water. The label reads \"BIG WAVE\" in bold black sans-serif capitals. Cold droplets bead on the metal and a sharp cobalt rim light outlines the can against a pure black background. Advertising photography, crisp, shallow depth of field.",
-      "lab": "new; the Great Wave prints faithfully in every mode (L05)"
+      "lab": "new; the Great Wave prints faithfully in every mode (L05)",
+      "revised": "9 candidates: round 1's letters were misspelled in every one (gate 2 prep)"
     },
     {
       "id": "D4",
@@ -269,10 +275,11 @@
       "width": 1024,
       "height": 1024,
       "mode": "sharp",
-      "candidates": 3,
+      "candidates": 9,
       "treatment": "typography",
       "prompt": "A video thumbnail composition. On the right, the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, holds up a very long paper receipt. On the left, huge bold white sans-serif capitals read \"MY BILL??\". Dark charcoal background with a soft cobalt glow, strong rim light on the figure, high contrast, crisp, colours limited to blue, white and black.",
-      "lab": "new; The Scream proven in Sharp (L04)"
+      "lab": "new; The Scream proven in Sharp (L04)",
+      "revised": "9 candidates: round 1's letters were misspelled in every one (gate 2 prep)"
     },
     {
       "id": "E1",
@@ -287,8 +294,9 @@
       "mode": "draft",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Napoleon Bonaparte in his black bicorne hat and military coat with gold epaulettes, sitting on a living room floor puzzling over a flat-pack furniture manual, screws scattered, one cobalt-blue allen key, warm lamp light, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Napoleon proven (L07)"
+      "prompt": "candid photograph of a modern living room floor covered in flat-pack furniture boards and screws, where Napoleon Bonaparte in his black bicorne hat and military coat sits puzzling over the instruction manual, one cobalt-blue allen key, warm lamp light, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new gag; Napoleon proven (L07)",
+      "revised": "the scene and the manual lead, as a photograph; round 1 drew period oil paintings with no flat-pack (gate 2 prep)"
     },
     {
       "id": "E2",
@@ -341,9 +349,9 @@
     {
       "id": "E5",
       "group": "E",
-      "name": "Passport photo",
+      "name": "Escalator",
       "icon": "napoleon",
-      "category": "social",
+      "category": "photoreal",
       "surface": "feed, model rows",
       "aspect": "1:1",
       "width": 1024,
@@ -351,8 +359,9 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Napoleon Bonaparte in his black bicorne hat, one hand tucked into his waistcoat, posing very seriously inside a photo booth, harsh flash, cobalt-blue curtain behind him, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Napoleon proven (L07)"
+      "prompt": "candid photograph of a modern shopping mall at night, Napoleon Bonaparte in his black bicorne hat and dark military coat riding an escalator, one hand tucked into his coat, shoppers around him, cobalt-blue store lights, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new gag; Napoleon proven (L07)",
+      "revised": "a new gag, the photo booth dropped: twice SDXL drew formal portraits with no booth, and Napoleon reads as himself only as a full figure in a place (gate 2 prep)"
     },
     {
       "id": "E6",
@@ -415,8 +424,9 @@
       "mode": "max",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "the screaming figure from Edvard Munch's The Scream, hands pressed to cheeks, mouth open, in the front car of a rollercoaster at the top of the drop, night sky, cobalt-blue track lights, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; The Scream proven (L04)"
+      "prompt": "the front car of a rollercoaster at the top of the drop at night, cobalt-blue track lights, where the screaming figure from Edvard Munch's The Scream sits strapped in, hands pressed to cheeks, mouth open, candid photograph, centered, 35mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new gag; The Scream proven (L04)",
+      "revised": "the rollercoaster leads; round 1 redrew the painting with no ride (gate 2 prep)"
     },
     {
       "id": "E10",
@@ -447,8 +457,9 @@
       "mode": "max",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Napoleon Bonaparte in his black bicorne hat, wearing a glossy cobalt-blue puffer jacket over his military coat, streetwear lookbook photograph against a concrete wall, hard side light, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Napoleon proven (L07)"
+      "prompt": "streetwear lookbook photograph against a concrete wall: Napoleon Bonaparte in his black bicorne hat wearing a modern glossy cobalt-blue puffer jacket, hard side light, centered, 50mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new gag; Napoleon proven (L07)",
+      "revised": "the lookbook and the puffer jacket lead; round 1 drew period uniforms (gate 2 prep)"
     },
     {
       "id": "E12",
@@ -477,10 +488,11 @@
       "width": 1024,
       "height": 1024,
       "mode": "sharp",
-      "candidates": 3,
+      "candidates": 7,
       "treatment": "still",
       "prompt": "candid photograph of a real woman dressed and posed exactly like the Mona Lisa, faint smile, dark veil over long dark hair, leaning out of a fast-food drive-thru window at night handing over a paper bag, cobalt-blue neon menu glow, 50mm, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L01b: Sharp lands it; SDXL draws the painting"
+      "lab": "L01b: Sharp lands it; SDXL draws the painting",
+      "revised": "7 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
     },
     {
       "id": "E14",
@@ -493,10 +505,11 @@
       "width": 1024,
       "height": 1024,
       "mode": "sharp",
-      "candidates": 4,
+      "candidates": 8,
       "treatment": "still",
       "prompt": "Vermeer's Girl with a Pearl Earring come to life, glancing over her shoulder, blue and yellow turban, a glossy white wireless earbud in her ear where the pearl should be, tech product photograph, dark studio, soft window light from the left, 85mm portrait, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L02b: only Sharp swaps the pearl for the earbud"
+      "lab": "L02b: only Sharp swaps the pearl for the earbud",
+      "revised": "8 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
     },
     {
       "id": "E15",
@@ -541,10 +554,11 @@
       "width": 1024,
       "height": 1024,
       "mode": "sharp",
-      "candidates": 3,
+      "candidates": 7,
       "treatment": "still",
       "prompt": "a tiny Great Wave off Kanagawa with Hokusai's claw-like white foam rising and curling out of a white espresso cup, spray in the air, black marble cafe counter, morning window light, cobalt-blue water, macro product photography, shallow depth of field, deep black shadows, muted palette, 35mm film grain",
-      "lab": "L05b: only Sharp raises the wave out of the cup"
+      "lab": "L05b: only Sharp raises the wave out of the cup",
+      "revised": "7 candidates: round 1's seeds missed the composition or the prop (gate 2 prep)"
     },
     {
       "id": "E18",
@@ -591,8 +605,9 @@
       "mode": "fast",
       "candidates": 4,
       "treatment": "still",
-      "prompt": "Abraham Lincoln with his chin beard and black frock coat, jogging through a misty park at dawn in bright mint green running shoes, running shoe advertisement, low sun behind him, vertical shot, 50mm, deep black shadows, muted palette, 35mm film grain",
-      "lab": "new gag; Lincoln proven (L08)"
+      "prompt": "running shoe advertisement: Abraham Lincoln with his chin beard, black frock coat and top hat, running mid-stride through a misty park at dawn in bright mint green running shoes, low sun behind him, vertical shot, 50mm, deep black shadows, muted palette, 35mm film grain",
+      "lab": "new gag; Lincoln proven (L08)",
+      "revised": "the ad and the running lead; round 1 had him walking in plain shoes (gate 2 prep)"
     },
     {
       "id": "E21",

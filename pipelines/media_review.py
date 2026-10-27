@@ -209,7 +209,7 @@ def sheets(round_: int) -> None:
                 draw = ImageDraw.Draw(tile)
                 if picked:
                     draw.rectangle((0, 0, image.width - 1, height - 1), outline="#3d5afe", width=6)
-                    text = "★ " + text
+                    text = "PICK · " + text  # the sheet font has no star glyph
                 draw.text((8, height + 5), text, fill="#f5f5f5", font=font)
                 draw.text((8, height + 25), sub, fill="#9a9a9a", font=font)
                 images.append(tile)
