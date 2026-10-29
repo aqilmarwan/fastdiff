@@ -1,0 +1,118 @@
+# Wan 2.2 A14B video catalog.
+#
+# Its own file because a catalog is one base model, and video is a different
+# serving plane from the image ones: two transformer experts selected per step,
+# a 3D VAE, 81-frame clips, and renders measured in tens of seconds rather than
+# hundreds of milliseconds. Serve it with
+#   STUDIO_CATALOGS=inference/video.yaml
+# or alongside the others in a comma-separated list.
+#
+# WHAT THIS DOES AND DOES NOT COVER. Section 13 of docs/video-launch-prompt.md
+# gates the launch on five things, for each of Quick and Cinema, for T2V and
+# I2V, at 1280x720 and 720x1280. This catalog covers **Cinema T2V at 1280x720
+# only**, and of the five gate items delivers the served app (1), the measured
+# metrics (3) and the licence records (5). Still outstanding:
+#
+#   * I2V and 720x1280 engines are not exported. Four of the required
+#     (task, orientation) combinations exist; one is listed here.
+#   * The async contract (gate item 2) needs presigned R2 URLs, an HMAC
+#     callback secret and the output moderation hook. None of those credentials
+#     exist yet, so the served app writes to the clips Volume and takes an
+#     optional presigned URL for when they do.
+#   * The motion band (gate item 4) is unstated and the by-eye review is not
+#     done. Both are the founder's; the measurement is below.
+#   * Quick (Wan 2.2 TI2V-5B) has never been exported. Decision 3 names it as
+#     the cheap mode and it is absent entirely.
+#
+# So: do not expose this to customers on the strength of this file.
+
+architecture: wan22
+
+base_model: Wan-AI/Wan2.2-T2V-A14B-Diffusers
+base_label: Wan 2.2 A14B
+
+# Two 14.54 GB expert plans plus one shared 63.1 GiB activation buffer is about
+# 114 GiB, and the VAE decode needs another 4 GiB tiled. One resident bundle,
+# and only on a 141 GB H200. Measured: 81.2 GB peak through the denoise.
+max_resident: 1
+
+# Licences, recorded rather than assumed (gate item 5). Verified on the Hub by
+# serverless/modal_wan_build.py::find_lightning_loras, which also found two
+# mirrors that are NOT usable: Osrivers/Wan2.2-Lightning is
+# creativeml-openrail-m, and magespace's T2V conversion declares no licence.
+licences:
+  base: Apache-2.0          # Wan-AI/Wan2.2-T2V-A14B-Diffusers
+  distillation: Apache-2.0  # lightx2v/Wan2.2-Lightning
+
+variants:
+  # MEASURED on an H200, 1280x720, 81 frames, 4 steps, no CFG, seed 20261019
+  # over four paired seeds. Both plans were verified to compute before any
+  # timing was quoted - see the note below, it is the reason this field exists.
+  #
+  #   stage                     per call    plan       ratio vs floor
+  #   bf16 high / low noise     10731.6 / 10676.3 ms   28.60 GB   -
+  #   fp8  high / low noise      8974.1 /  8930.5 ms   14.54 GB   +0.0002
+  #
+  #   clip (2 high + 2 low + one VAE decode)
+  #   PyTorch bf16              62.7 s   $0.0696
+  #   TensorRT bf16             54.8 s   $0.0609
+  #   TensorRT fp8              47.8 s   $0.0531   <- this variant
+  #
+  # The full-step bf16 reference is 875 s and $0.972 a clip, so this is 18.3x
+  # cheaper. The line to beat is $0.10 (Replicate wan-2.2-t2v-fast at 720p,
+  # read 2026-10-19), which this clears by 1.88x.
+  - id: cinema-t2v-720p
+    label: "Cinema - 1280x720, 5s"
+    precision: FP8
+    task: t2v
+    distillation: Wan2.2-Lightning Seko-V2.0 (4 steps, no CFG)
+    blurb: "Best motion and detail. Five seconds at 1280x720, silent."
+    # The engine binds one envelope. The frames axis is static by design: at
+    # 111,600 tokens the attention term moves 961x across the frame range, so a
+    # dynamic axis would cost kernel selection across all of it.
+    width: 1280
+    height: 720
+    frames: 81
+    fps: 16
+    steps: 4
+    guidance: 1.0          # pinned, not tuned: Lightning is distilled without CFG
+    # Lightning's own published workflow, read from its NativeComfy.json rather
+    # than inherited from the checkpoint's defaults. The checkpoint ships
+    # UniPCMultistepScheduler at flow_shift 3.0; using it instead of these
+    # values is not a tuning difference, it changes where every one of the four
+    # steps lands.
+    scheduler: FlowMatchEulerDiscreteScheduler
+    shift: 5.0
+    plans:
+      high_noise: wan22-a14b-t2v-1280x720-81f-fp8-conservative-high_noise-v20
+      low_noise: wan22-a14b-t2v-1280x720-81f-fp8-conservative-low_noise-v20
+    registry:
+      gpu: H200
+      transformer_calls: 4
+      ms_per_call_high: 8974.1
+      ms_per_call_low: 8930.5
+      clip_seconds: 47.8
+      gpu_cost_usd: 0.0531
+      gpu_cost_rate_usd_per_hour: 4.0
+      peak_vram_gb: 81.2
+      plan_bytes_per_expert: 14538000000
+      plan_size_ratio: 0.5083
+      speedup_vs_bf16: 1.196
+      # Against the bf16 full-step reference over four paired seeds. Motion
+      # energy is SCORED, not reported: gate item 4 requires it, because every
+      # lever this project has measured that skips work in the denoising loop
+      # costs motion, and the metrics that look like quality - flicker, jerk,
+      # warp residual - all IMPROVE when a clip merely moves less.
+      motion_energy_delta: -0.2312
+      motion_energy_paired_t: -4.81
+      flicker_delta: -0.0337          # not significant, 2 seeds up 2 down, t=-0.34
+      warp_residual_delta: -0.1644    # not significant, t=-1.71
+      jerk_delta: -0.4924
+      quality_seeds: 4
+      # NOT a pass. The band is unstated and the by-eye review is not done.
+      quality_gate: pending-founder
+      # p50/p95 over at least ten clips is gate item 3 and is NOT here. These
+      # are medians of 20 iterations of the transformer forward on one
+      # container, which is a different measurement.
+      p50_p95_clips: null
+      cold_start_seconds: null
