@@ -4010,16 +4010,45 @@ def fuse_lightning_expert(transformer, role: str, subdir: str,
             f"its own module naming. Loading them would match nothing and "
             f"report success. First: {raw[0]}")
 
+    params_before = sum(p.numel() for p in transformer.parameters())
     before = weight_fingerprint(transformer, limit=limit)
     transformer.load_lora_adapter(state, adapter_name=f"lightning_{role}")
     transformer.fuse_lora(lora_scale=scale)
+
+    # Merge, then unload. `fuse_lora` folds the update into the base weights but
+    # leaves the adapter modules attached, which shows up two ways: the
+    # calibration enumerates 800 `lora_A`/`lora_B` modules that have no input
+    # range because nothing routes through them, and the parameter count comes
+    # back 14.60B against the base expert's 14.29B. `unload_lora` strips the
+    # wrappers and keeps the merged weights - the standard merge-and-unload
+    # idiom - so what gets exported and calibrated is a plain transformer whose
+    # weights happen to be distilled.
+    unloaded = False
+    if hasattr(transformer, "unload_lora"):
+        transformer.unload_lora()
+        unloaded = True
     after = weight_fingerprint(transformer, limit=limit)
+    params_after = sum(p.numel() for p in transformer.parameters())
+
+    if unloaded and params_after != params_before:
+        raise RuntimeError(
+            f"{role}: after fuse and unload the parameter count is "
+            f"{params_after / 1e9:.2f}B against {params_before / 1e9:.2f}B "
+            f"before. Unloading should strip the adapter and leave the base "
+            f"weights merged, so a changed count means either the adapter is "
+            f"still attached or the merge was reverted with it.")
+    if unloaded and any("lora" in n for n, _ in transformer.named_modules()):
+        raise RuntimeError(
+            f"{role}: adapter modules remain after unload_lora. They would be "
+            f"carried into the export as dead weight and priced into the "
+            f"keep-list.")
 
     moved = [k for k in before
              if k in after and abs(after[k] - before[k]) > 1e-3]
     report = {"repo": repo, "subdir": subdir, "role": role, "scale": scale,
               "weight_name": weight_name, "keys": len(state),
-              "sampled": len(before), "moved": len(moved)}
+              "sampled": len(before), "moved": len(moved),
+              "unloaded": unloaded, "params": params_after}
     if not moved:
         raise RuntimeError(
             f"{role}: fusing {weight_name} changed none of {len(before)} "

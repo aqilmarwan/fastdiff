@@ -3043,9 +3043,16 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
         if "fp8" not in name or "error" in row:
             continue
         reference = name.split("-fp8-")[0] + f"-{reference_precision}"
-        suffix = name.rsplit("-", 1)[-1]
-        if suffix in ("high_noise", "low_noise"):
-            reference = f"{reference}-{suffix}"
+        # Find the expert anywhere in the tail, not just as the last segment.
+        # A tagged plan ends in its variant (`...-high_noise-v20`), so taking
+        # the last segment read "v20" as the expert and then looked for a
+        # reference that cannot exist - reporting "no usable reference" for a
+        # plan whose reference was sitting right there.
+        tail = name.split("-fp8-")[-1]
+        expert_in_name = next(
+            (e for e in ("high_noise", "low_noise") if e in tail), "")
+        if expert_in_name:
+            reference = f"{reference}-{expert_in_name}"
         base = rows.get(reference)
         if not base or "error" in base:
             out["speedups"][name] = (
