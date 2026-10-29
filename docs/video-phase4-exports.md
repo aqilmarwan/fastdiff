@@ -2559,6 +2559,62 @@ the cheap kind; the useful question was "what else varies that I have not
 varied", and the fuse fingerprints were already answering it, since each
 variant moves a different set of sampled weights.
 
+### The V2.0 engine, built and measured: $0.0531 a clip
+
+Lightning Seko-V2.0 fused into both experts, calibrated on the fused weights,
+exported, quantised, built, verified and timed. Every artifact variant-scoped
+by a `v20` tag.
+
+**Structurally identical to the base model, which is the point.** Lightning
+changes weight values, not architecture, so equality here is the evidence that
+the fuse landed in the weights and the adapters stayed out of the graph:
+
+| | base | V2.0 high | V2.0 low |
+|---|---|---|---|
+| graph | 28.7 GB | 28.7 GB | 28.7 GB |
+| keep-list share | 1.6288% | 1.6288%, drift 0 | same |
+| weight initializers | 407 | 407 | 407 |
+| GEMMs quantised | 400 / 7 held / 0 skipped | same | same |
+| plan | 14.54 GB | 14.54 GB | 14.54 GB |
+| ratio vs 0.5081 floor | +0.0000 | **+0.0002** | **+0.0002** |
+
+Five Wan plans have now landed within 0.0002 of a floor computed in Phase 0
+from a meta-device model, and these two carry *distilled* weights the floor
+never saw. Reasonable - the floor counts parameters, and distillation changes
+their values - but it is a genuine out-of-sample confirmation.
+
+**Measured, and both plans passed the health probe rather than being refused:**
+
+| plan | median ms | vs bf16 |
+|---|---|---|
+| bf16 high / low | 10731.6 / 10676.3 | - |
+| **FP8 v20 high / low** | **8974.1 / 8930.5** | **1.196x / 1.195x** |
+
+The two experts agree to 0.001x on speedup, measured against separate
+references.
+
+**Cost per clip at $4 an H200-hour.** Lightning is 4 steps without CFG, so a
+clip is 2 high-noise calls, 2 low-noise, and one VAE decode:
+
+| | per clip | GPU cost | against the $0.10 line |
+|---|---|---|---|
+| bf16 full-step reference, 40 steps | 875 s | $0.972 | **9.7x over** |
+| Lightning V2.0, PyTorch | 62.7 s | $0.0696 | under |
+| Lightning V2.0, TensorRT bf16 | 54.8 s | $0.0609 | under |
+| **Lightning V2.0, TensorRT FP8** | **47.8 s** | **$0.0531** | **1.88x under** |
+
+**18.3x cheaper than the full-step reference**, and the $0.053 this document
+has been projecting is now a measurement. The PyTorch figure also validates the
+earlier end-to-end render: 62.7 s here against 63 s measured with the text
+encoder included.
+
+**Keep the proportions honest.** The engine is a 24% cost reduction on a
+configuration that already cleared the line in PyTorch at $0.0696. What
+unblocked video was the *checkpoint* - Seko-V2.0 over V1.1, eighteen minutes of
+GPU, motion from -85% to -23%. The engine buys margin and satisfies the gate's
+requirement that cost per clip be measured rather than projected; it is not
+what decided whether Cinema can ship.
+
 ### Still owed regardless
 
 * **The fp16 quality re-baseline**, which the estimate did not include because
