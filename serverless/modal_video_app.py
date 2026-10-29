@@ -75,6 +75,16 @@ serve_image = (
     .add_local_dir("inference", "/root/inference", copy=True)
 )
 
+# The catalog without the GPU stack, as modal_app.py does for the image planes.
+# Listing what is servable should not pull a 10 GB TensorRT image: the first
+# version of this ran the catalog on `serve_image` and the endpoint cold-started
+# for minutes before failing on a missing fastapi.
+catalog_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("fastapi[standard]", "pyyaml")
+    .add_local_dir("inference", "/root/inference", copy=True)
+)
+
 MAX_MEMORY_MIB = 344_000
 
 
@@ -348,7 +358,7 @@ def _put(url: str, path) -> dict:
         return {"error": str(exc)[:200], "bytes": len(data), "ok": False}
 
 
-@app.function(image=serve_image, cpu=0.25, memory=512, timeout=60)
+@app.function(image=catalog_image, cpu=0.25, memory=512, timeout=60)
 def submit(job_id: str, prompt: str, variant: str = "cinema-t2v-720p",
            seed: int = 0, put_url: str = "", poster_put_url: str = "") -> dict:
     """Spawn a render and return at once with its call id. Section 9.1 step 2."""
@@ -359,7 +369,7 @@ def submit(job_id: str, prompt: str, variant: str = "cinema-t2v-720p",
             "state": "queued"}
 
 
-@app.function(image=serve_image, cpu=0.25, memory=512, timeout=60)
+@app.function(image=catalog_image, cpu=0.25, memory=512, timeout=60)
 def status(call_id: str, timeout: int = 0) -> dict:
     """Where a spawned render has got to. Section 9.1 step 6 polls this.
 
@@ -378,7 +388,8 @@ def status(call_id: str, timeout: int = 0) -> dict:
                 "error": str(exc)[:500]}
 
 
-@app.function(image=serve_image, cpu=0.25, memory=512, timeout=60)
+@app.function(image=catalog_image, cpu=0.25, memory=512,
+              scaledown_window=300, timeout=60)
 @modal.asgi_app()
 def catalog():
     """The catalog without a GPU, as the image planes have.
