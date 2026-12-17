@@ -81,6 +81,10 @@ export_image = (
         # and the dynamo exporter cannot trace a quantised model at all.
         "nvidia-modelopt[onnx]>=0.46",
         "pulp",
+        # diffusers imports peft lazily inside load_lora_adapter, so a missing
+        # peft surfaces only once a LoRA is loaded. The Lightning fuse runs in
+        # both the export and the calibration stage, which use this image.
+        "peft>=0.14",
         "ftfy",
         extra_index_url="https://download.pytorch.org/whl/cu128",
     )
@@ -487,6 +491,10 @@ render_image = (
         "sentencepiece>=0.2",
         "protobuf>=4.25",
         "ftfy",
+        # diffusers' load_lora_adapter imports peft lazily, so a missing peft
+        # surfaces only once a LoRA is actually loaded. Needed for the Lightning
+        # 4-step fuse.
+        "peft>=0.14",
         "pillow>=10.3",
         "opencv-python-headless",
         "numpy",
@@ -753,6 +761,7 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                          legacy: bool = False,
                          precision: str = "bf16",
                          optimize: bool = False,
+                         lightning: str = "", lora_scale: float = 1.0,
                          tag: str = "") -> dict:
     """The high-precision ONNX for one Wan expert. CPU, one expert per call.
 
@@ -814,6 +823,20 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
 
     tf = cls.from_pretrained(repo, subfolder=subfolder,
                              dtype=dtypes[precision]).eval()
+
+    # Lightning fused before anything is traced. The LoRA rewrites the weights
+    # the graph will carry, so fusing after export would quantise the base model
+    # and ship an engine that is not the model that passed the gate.
+    fused = None
+    if lightning:
+        from video_engines import fuse_lightning_expert
+
+        role = "high_noise" if expert == "high_noise" else "low_noise"
+        fused = fuse_lightning_expert(tf, role, lightning, scale=lora_scale)
+        print(f"[exp] fused {lightning} {role}: {fused['keys']} LoRA keys, "
+              f"{fused['moved']}/{fused['sampled']} sampled weights moved",
+              flush=True)
+
     n = sum(p.numel() for p in tf.parameters())
     # Measured, not asserted. "28.6 GB bf16" was this function's own arithmetic
     # and said nothing about what was actually loaded, while the export failed
@@ -845,6 +868,10 @@ def export_wan_reference(repo: str = WAN_CANDIDATES[0],
                                       optimize=optimize)
     result["expert"] = expert
     result["subfolder"] = subfolder
+    # Recorded in the graph's own result so a later reader can tell a fused
+    # export from a base one without inferring it from the directory name.
+    result["lightning"] = lightning or None
+    result["lightning_fuse"] = fused
     result["params"] = n
     profiles = {k: [list(s) for s in v]
                 for k, v in video_profiles(spec, shape).items()}
@@ -2275,7 +2302,7 @@ def build_wan_plan(precision: str = "fp16",
                    keep_list: str = "conservative",
                    height: int = 720, width: int = 1280,
                    frames: int = 81, reference: str = "fp16",
-                   force: bool = False,
+                   force: bool = False, tag: str = "",
                    workspace_gib: int = 64) -> dict:
     """Build one TensorRT plan, and price it against its reference. Section 8.5.
 
@@ -2314,8 +2341,9 @@ def build_wan_plan(precision: str = "fp16",
     root, out = pathlib.Path("/onnx"), pathlib.Path("/engines")
 
     def directory(prec: str) -> pathlib.Path:
-        return root / (f"{stem}-fp8-{keep_list}-{expert}" if prec == "fp8"
-                       else f"{stem}-{prec}-{expert}")
+        suffix = f"-{tag}" if tag else ""
+        return root / (f"{stem}-fp8-{keep_list}-{expert}{suffix}"
+                       if prec == "fp8" else f"{stem}-{prec}-{expert}{suffix}")
 
     onnx_dir = directory(precision)
     if not (onnx_dir / "transformer.onnx").exists():
@@ -2556,7 +2584,8 @@ def inspect_amax_guard() -> dict:
               memory=MAX_MEMORY_MIB, cpu=16.0, timeout=14400)
 def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
                      precision: str = "fp16", samples: int = 8,
-                     force: bool = False) -> dict:
+                     lightning: str = "", lora_scale: float = 1.0,
+                     tag: str = "", force: bool = False) -> dict:
     """Per-module amax for one Wan expert, in PyTorch. The FP8 scales.
 
     Replaces the calibration half of a route that cannot run here. ModelOpt's
@@ -2596,7 +2625,14 @@ def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
 
     root = pathlib.Path("/onnx")
     calib_dir = root / f"{spec.name}-calibration"
-    out = root / f"{spec.name}-amax-{precision}-{expert}.json"
+    # Variant-scoped. Fusing Lightning rewrites every targeted weight, so its
+    # per-module amax is a different measurement from the base model's; writing
+    # both to one filename would silently quantise the fused graph with the
+    # base model's scales. That is the precise shape of error this phase has
+    # been bitten by repeatedly, and it would present as "the distillation does
+    # not survive quantisation".
+    suffix = f"-{tag}" if tag else ""
+    out = root / f"{spec.name}-amax-{precision}-{expert}{suffix}.json"
     if out.exists() and not force:
         print(f"[amax] already captured, reusing {out}", flush=True)
         return {**json.loads(out.read_text()), "reused": True}
@@ -2615,6 +2651,18 @@ def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
     cls = getattr(diffusers, cfg["_class_name"])
     tf = cls.from_pretrained(repo, subfolder=subfolder,
                              dtype=dtypes[precision]).to("cuda").eval()
+
+    # Fused before the forwards that measure amax, for the same reason the
+    # export fuses before tracing: these scales describe the weights the engine
+    # will carry, and the base model's weights are not those.
+    fused = None
+    if lightning:
+        from video_engines import fuse_lightning_expert
+
+        fused = fuse_lightning_expert(tf, expert, lightning, scale=lora_scale)
+        print(f"[amax] fused {lightning} {expert}: {fused['keys']} LoRA keys, "
+              f"{fused['moved']}/{fused['sampled']} sampled weights moved",
+              flush=True)
     print(f"[amax] {cfg['_class_name']} {expert} in {precision}, "
           f"{sum(p.numel() for p in tf.parameters()) / 1e9:.2f}B params",
           flush=True)
@@ -2646,7 +2694,7 @@ def capture_wan_amax(repo: str = WAN_CANDIDATES[0], expert: str = "high_noise",
 def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
                   height: int = 720, width: int = 1280, frames: int = 81,
                   precision: str = "fp16", force: bool = False,
-                  demote_fp32: bool = True) -> dict:
+                  tag: str = "", demote_fp32: bool = True) -> dict:
     """Write the FP8 graph from PyTorch-captured scales. CPU, no ModelOpt.
 
     The second half of the route that replaces the blocked one. The reference
@@ -2684,10 +2732,15 @@ def write_wan_fp8(expert: str = "high_noise", keep_list: str = "conservative",
     subfolder = "transformer" if expert == "high_noise" else "transformer_2"
     shape = latent_shape(spec, height, width, frames)
     root = pathlib.Path("/onnx")
+    # `tag` carries a variant through every artifact: the source graph, the
+    # scales, and the FP8 output. The scales are the dangerous one - fusing
+    # Lightning rewrites the weights, so the base model's amax would quantise
+    # the fused graph with scales measured on different tensors, silently.
     stem = f"{spec.name}-{width}x{height}-{frames}f"
-    src_dir = root / f"{stem}-{precision}-{expert}"
-    out = root / f"{stem}-fp8-{keep_list}-{expert}"
-    amax_path = root / f"{spec.name}-amax-{precision}-{expert}.json"
+    suffix = f"-{tag}" if tag else ""
+    src_dir = root / f"{stem}-{precision}-{expert}{suffix}"
+    out = root / f"{stem}-fp8-{keep_list}-{expert}{suffix}"
+    amax_path = root / f"{spec.name}-amax-{precision}-{expert}{suffix}.json"
 
     if (out / "transformer.onnx").exists() and not force:
         print(f"[fp8] already written, reusing {out}", flush=True)
@@ -2990,9 +3043,16 @@ def benchmark_video_plans(plans: str = "", warmup: int = 3, iters: int = 20,
         if "fp8" not in name or "error" in row:
             continue
         reference = name.split("-fp8-")[0] + f"-{reference_precision}"
-        suffix = name.rsplit("-", 1)[-1]
-        if suffix in ("high_noise", "low_noise"):
-            reference = f"{reference}-{suffix}"
+        # Find the expert anywhere in the tail, not just as the last segment.
+        # A tagged plan ends in its variant (`...-high_noise-v20`), so taking
+        # the last segment read "v20" as the expert and then looked for a
+        # reference that cannot exist - reporting "no usable reference" for a
+        # plan whose reference was sitting right there.
+        tail = name.split("-fp8-")[-1]
+        expert_in_name = next(
+            (e for e in ("high_noise", "low_noise") if e in tail), "")
+        if expert_in_name:
+            reference = f"{reference}-{expert_in_name}"
         base = rows.get(reference)
         if not base or "error" in base:
             out["speedups"][name] = (
@@ -3724,3 +3784,689 @@ def verify_plan_numerics(plan: str = "", expert: str = "high_noise",
 
     print("[vnum] " + json.dumps(report, indent=2), flush=True)
     return report
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=900)
+def find_lightning_loras(query: str = "Wan2.2-Lightning") -> dict:
+    """Which Lightning distillation checkpoints exist, and under what licence.
+
+    CPU only, no weights downloaded. Decision 4 of docs/video-launch-prompt.md
+    makes distillation a launch precondition - an undistilled clip costs $0.814
+    against a $0.10 line - and decision 5 of its engine gate requires the
+    licence recorded, not assumed. lightx2v's Wan2.2-Lightning is cited there as
+    Apache-2.0 with 4-step LoRAs for the A14B T2V and I2V models, one per
+    expert; this checks that against the Hub rather than trusting the citation.
+
+    Lists the repo's files too, because "one LoRA per expert" is the detail that
+    decides whether the fuse step is one operation or two, and a wrong guess
+    there produces a model that renders with half its trajectory undistilled.
+    """
+    import json
+
+    from huggingface_hub import HfApi
+
+    api = HfApi()
+    out: dict = {"query": query, "models": []}
+    try:
+        found = list(api.list_models(search=query, limit=25))
+    except Exception as exc:  # noqa: BLE001 - a Hub outage is not a finding
+        return {"error": f"Hub search failed: {exc}"}
+
+    for m in found:
+        row = {"id": m.id, "likes": getattr(m, "likes", None),
+               "downloads": getattr(m, "downloads", None)}
+        try:
+            info = api.model_info(m.id, files_metadata=False)
+            row["license"] = (info.card_data or {}).get("license") \
+                if info.card_data else None
+            row["tags"] = [t for t in (info.tags or []) if "license" in t]
+            names = [s.rfilename for s in (info.siblings or [])]
+            row["n_files"] = len(names)
+            # The files that matter: per-expert LoRA weights.
+            row["lora_files"] = sorted(
+                n for n in names
+                if n.endswith((".safetensors", ".ckpt", ".pt"))
+                and ("lora" in n.lower() or "lightning" in n.lower()
+                     or "noise" in n.lower()))[:20]
+        except Exception as exc:  # noqa: BLE001
+            row["error"] = str(exc)[:200]
+        out["models"].append(row)
+        print(f"[light] {row['id']}  licence={row.get('license')}  "
+              f"files={row.get('n_files')}", flush=True)
+        for f in row.get("lora_files", [])[:8]:
+            print(f"[light]     {f}", flush=True)
+
+    print("[light] " + json.dumps(out, indent=2)[:3000], flush=True)
+    return out
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_wan_lora_api() -> dict:
+    """How a per-expert LoRA goes into Wan 2.2, read from diffusers' source.
+
+    CPU only, no weights. Wan 2.2 A14B has two transformers and Lightning ships
+    one LoRA per expert, so the fuse is two targeted loads rather than one. If
+    `load_lora_weights` has no way to say *which* transformer, loading it twice
+    would put the high-noise LoRA on both experts and render half the trajectory
+    with the wrong distillation - a failure that produces a plausible clip, which
+    is the species this phase has already been caught by.
+
+    Reports the signature and the component-targeting argument if one exists,
+    plus whether fuse_lora is available and what it takes.
+    """
+    import inspect
+    import json
+
+    out: dict = {}
+    try:
+        from diffusers import WanPipeline
+    except ImportError as exc:
+        return {"error": f"WanPipeline unavailable: {exc}"}
+
+    out["mro"] = [c.__name__ for c in WanPipeline.__mro__][:12]
+    out["lora_methods"] = sorted(
+        n for n in dir(WanPipeline)
+        if "lora" in n.lower() and not n.startswith("__"))
+
+    for name in ("load_lora_weights", "load_lora_into_transformer",
+                 "fuse_lora", "unfuse_lora", "lora_state_dict",
+                 "_maybe_expand_lora_state_dict"):
+        attr = getattr(WanPipeline, name, None)
+        if attr is None:
+            out[name] = {"error": "absent"}
+            continue
+        entry = {}
+        try:
+            entry["signature"] = str(inspect.signature(attr))
+        except (TypeError, ValueError) as exc:
+            entry["signature"] = f"unavailable: {exc}"
+        try:
+            src = inspect.getsource(attr)
+            entry["lines"] = len(src.splitlines())
+            # The one thing that decides the fuse: can the caller name a target?
+            for needle in ("transformer_2", "load_into_transformer",
+                           "components", "adapter_name", "target_module"):
+                if needle in src:
+                    entry.setdefault("mentions", []).append(needle)
+        except (OSError, TypeError):
+            pass
+        out[name] = entry
+        print(f"[lora] {name}{entry.get('signature', '')}", flush=True)
+        if entry.get("mentions"):
+            print(f"[lora]     mentions: {', '.join(entry['mentions'])}",
+                  flush=True)
+
+    print(f"[lora] lora methods on WanPipeline: {out['lora_methods']}",
+          flush=True)
+    print("[lora] " + json.dumps(out, indent=2)[:2500], flush=True)
+    return out
+
+
+@app.function(image=render_image, secrets=[HF_SECRET], gpu="H200",
+              volumes={"/cache/hf": hf_cache, "/clips": clips},
+              memory=MAX_MEMORY_MIB, timeout=3600)
+def render_wan_lightning(tag: str = "lightning-4step", steps: int = 4,
+                         task: str = "t2v", scale: float = 1.0,
+                         repo: str = WAN_CANDIDATES[0], prompt_index: int = 0,
+                         seed: int = 20261019, seeds: str = "", runs: int = 1,
+                         run_offset: int = 0, shift: float = 5.0,
+                         euler: bool = True, subdir: str = "",
+                         height: int = 720,
+                         width: int = 1280, frames: int = 81,
+                         gif: bool = True, fp32_vae: bool = True,
+                         tile_vae: bool = True) -> dict:
+    """Wan 2.2 with the Lightning 4-step LoRA fused, rendered without CFG.
+
+    The cheapest decisive test of the only configuration that can be sold.
+    Decision 4 of docs/video-launch-prompt.md requires a video mode to price
+    under the cheapest comparable seller; at 40 steps the measured engine is
+    $0.814 a clip against a $0.10 line, and Lightning's 4 steps without CFG is
+    4 transformer calls instead of 80.
+
+    Run in PyTorch before anything is exported, because the expensive path
+    (export, quantise, build, benchmark) is worth nothing if the LoRA does not
+    fuse or 4 steps does not hold up. `fuse_lightning` refuses to continue if
+    the fuse changed no weights.
+
+    No CFG is not a tuning choice: Lightning is distilled to run without it, so
+    guidance is pinned to 1.0 and the per-step call count drops to one. That is
+    where the 20x comes from, and it is also why the quality gate matters - on
+    this project every lever that skipped computation cost motion.
+    """
+    import json
+    import sys
+    import time
+
+    import torch
+
+    sys.path.insert(0, "/root/pipelines")
+    sys.path.insert(0, "/root/inference")
+    from render_timing import peak_vram_gb, reset_peak_vram, save_frames, timed_calls
+    from video_score import SCORING_PROMPTS
+
+    from video_engines import fuse_lightning
+
+    from diffusers import AutoencoderKLWan, WanPipeline
+
+    prompt = SCORING_PROMPTS[prompt_index]
+    print(f"[light] {repo}, Lightning {task} at scale {scale}", flush=True)
+    print(f"[light] {width}x{height}, {frames} frames, {steps} steps, "
+          f"seed {seed}, no CFG", flush=True)
+
+    load_start = time.perf_counter()
+    kwargs = {"torch_dtype": torch.bfloat16}
+    if fp32_vae:
+        kwargs["vae"] = AutoencoderKLWan.from_pretrained(
+            repo, subfolder="vae", torch_dtype=torch.float32)
+    pipe = WanPipeline.from_pretrained(repo, **kwargs)
+
+    fused = fuse_lightning(pipe, task=task, scale=scale, subdir=subdir)
+    for role, entry in fused["experts"].items():
+        print(f"[light] {role}: {entry['keys']} LoRA keys, "
+              f"{entry['moved']}/{entry['sampled']} sampled weights moved",
+              flush=True)
+
+    # The sampler Lightning was distilled for, read off its published workflow
+    # rather than assumed. `ModelSamplingSD3: 5.0` is the flow-match shift and
+    # the workflow samples with `euler` on the `simple` schedule; this
+    # checkpoint ships UniPCMultistepScheduler with flow_shift 3.0. The shift
+    # decides where every step lands, so at four steps the wrong one is the
+    # difference between a moving clip and a sharp static one - which is exactly
+    # what the first run of this measured, at 86% less motion energy, before
+    # any of these values had been checked.
+    scheduler_before = type(pipe.scheduler).__name__
+    if euler:
+        from diffusers import FlowMatchEulerDiscreteScheduler
+
+        pipe.scheduler = FlowMatchEulerDiscreteScheduler(
+            num_train_timesteps=1000, shift=shift, use_dynamic_shifting=False)
+    elif shift:
+        pipe.scheduler.config.flow_shift = shift
+    print(f"[light] scheduler {scheduler_before} -> "
+          f"{type(pipe.scheduler).__name__}, shift {shift}", flush=True)
+
+    pipe.to("cuda")
+    if tile_vae and hasattr(pipe.vae, "enable_tiling"):
+        pipe.vae.enable_tiling()
+    load_seconds = time.perf_counter() - load_start
+    print(f"[light] loaded and fused in {load_seconds:.0f}s", flush=True)
+
+    out: dict = {"repo": repo, "task": task, "scale": scale, "steps": steps,
+                 "subdir": fused["subdir"], "shift": shift, "euler": euler,
+                 "scheduler": type(pipe.scheduler).__name__,
+                 "prompt": prompt, "height": height, "width": width,
+                 "frames": frames, "seed": seed, "fused": fused,
+                 "fp32_vae": fp32_vae, "vae_tiling": tile_vae,
+                 "load_seconds": round(load_seconds, 1), "runs": []}
+
+    # Several seeds in one container, because the fuse costs 258 s and the render
+    # costs 63 s - paying the fuse once per seed would quadruple the bill for a
+    # four-seed gate comparison.
+    seed_list = ([int(x) for x in seeds.split(",") if x.strip()]
+                 if seeds else [seed] * runs)
+    out["seeds"] = seed_list
+    for index, this_seed in enumerate(seed_list):
+        run = run_offset + index
+        where = f"/clips/wan/{tag}/run{run}"
+        reset_peak_vram()
+        targets = [("transformer_high_noise", pipe.transformer, "forward"),
+                   ("transformer_low_noise", pipe.transformer_2, "forward"),
+                   ("vae_decode", pipe.vae, "decode")]
+        start = time.perf_counter()
+        with timed_calls(targets) as timing:
+            result = pipe(prompt=prompt, height=height, width=width,
+                          num_frames=frames, num_inference_steps=steps,
+                          # Pinned, not tuned: Lightning is distilled without it.
+                          guidance_scale=1.0, guidance_scale_2=1.0,
+                          generator=torch.Generator("cuda").manual_seed(this_seed),
+                          output_type="np")
+        seconds = time.perf_counter() - start
+        video = result.frames[0]
+        save_frames(video, where)
+        if gif:
+            _write_gif(video, f"/clips/wan/{tag}/run{run}.gif")
+        clips.commit()
+
+        hi = timing.records.get("transformer_high_noise")
+        lo = timing.records.get("transformer_low_noise")
+        calls = (hi.calls if hi else 0) + (lo.calls if lo else 0)
+        row = {"run": run, "seed": this_seed, "where": where,
+               "seconds": round(seconds, 1),
+               "transformer_calls": calls,
+               "high_calls": hi.calls if hi else 0,
+               "low_calls": lo.calls if lo else 0,
+               "peak_vram_gb": round(peak_vram_gb(), 1),
+               "gpu_cost_usd_at_4_per_hour": round(seconds / 3600 * 4.0, 4)}
+        out["runs"].append(row)
+        print(f"[light] run{run} seed {this_seed}: {seconds:.0f}s, "
+              f"{calls} transformer calls "
+              f"({row['high_calls']} high + {row['low_calls']} low), "
+              f"{row['peak_vram_gb']:.1f} GB peak, "
+              f"${row['gpu_cost_usd_at_4_per_hour']:.4f} of GPU", flush=True)
+        if calls != steps:
+            print(f"[light] NOTE {calls} calls for {steps} steps - expected "
+                  f"one per step without CFG; if it is 2x, guidance did not "
+                  f"actually switch off and the price is double", flush=True)
+
+    print("[light] " + json.dumps(out, indent=2), flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=900,
+              volumes={"/cache/hf": hf_cache}, memory=32_000)
+def inspect_lightning_keys(task: str = "t2v", role: str = "high_noise",
+                           repo: str = WAN_CANDIDATES[0]) -> dict:
+    """Do the Lightning LoRA's keys match Wan's module names?
+
+    The LoRA weights are small, and the transformer is materialised on the meta
+    device, so this downloads a few hundred MB and no model weights at all.
+
+    `fuse_lightning` refused its first real run, reporting that the fuse moved
+    none of eight sampled weights. Two explanations fit: the LoRA keys do not
+    address this checkpoint's modules, or the guard is comparing names that PEFT
+    renamed underneath it (a fused `to_q.weight` becomes
+    `to_q.base_layer.weight`). This separates them before either is "fixed".
+    """
+    import json
+    import sys
+
+    import torch
+    from huggingface_hub import hf_hub_download
+    from safetensors.torch import load_file
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import materialise_from_config, read_config
+
+    from video_engines import LIGHTNING_DIRS, LIGHTNING_REPO
+
+    weight_name = f"{LIGHTNING_DIRS[task]}/{role}_model.safetensors"
+    path = hf_hub_download(LIGHTNING_REPO, weight_name)
+    lora = load_file(path)
+    print(f"[keys] {weight_name}: {len(lora)} tensors", flush=True)
+    for k in sorted(lora)[:6]:
+        print(f"[keys]   lora  {k}  {tuple(lora[k].shape)}", flush=True)
+
+    cfg = read_config(repo, "transformer/config.json")
+    with torch.device("meta"):
+        tf = materialise_from_config(cfg)
+    names = [n for n, p in tf.named_parameters() if p.ndim >= 2]
+    print(f"[keys] transformer: {len(names)} 2-D+ parameters", flush=True)
+    for n in names[:6]:
+        print(f"[keys]   model {n}", flush=True)
+
+    # Does a LoRA key, stripped of its lora_A/lora_B and prefix decoration,
+    # name a real module?
+    def base_of(key: str) -> str:
+        k = key
+        for strip in ("diffusion_model.", "transformer.", "base_model.model."):
+            if k.startswith(strip):
+                k = k[len(strip):]
+        for suffix in (".lora_A.weight", ".lora_B.weight", ".lora_down.weight",
+                       ".lora_up.weight", ".lora_A.default.weight",
+                       ".lora_B.default.weight", ".alpha"):
+            if k.endswith(suffix):
+                return k[: -len(suffix)]
+        return k
+
+    modules = {n.rsplit(".", 1)[0] for n in names}
+    bases = sorted({base_of(k) for k in lora})
+    hit = [b for b in bases if b in modules]
+    miss = [b for b in bases if b not in modules]
+    report = {
+        "weight_name": weight_name, "lora_tensors": len(lora),
+        "lora_bases": len(bases), "model_modules": len(modules),
+        "matched": len(hit), "unmatched": len(miss),
+        "sample_matched": hit[:8], "sample_unmatched": miss[:8],
+        "sample_lora_keys": sorted(lora)[:6],
+        "sample_model_params": names[:6],
+    }
+    print(f"[keys] {len(hit)} of {len(bases)} LoRA target modules exist in the "
+          f"model; {len(miss)} do not", flush=True)
+    for b in miss[:8]:
+        print(f"[keys]   MISS {b}", flush=True)
+    for b in hit[:4]:
+        print(f"[keys]   hit  {b}", flush=True)
+    print("[keys] " + json.dumps(report, indent=2)[:2000], flush=True)
+    return report
+
+
+@app.function(image=probe_image, timeout=900)
+def inspect_wan_lora_converter() -> dict:
+    """Does diffusers already convert original-format Wan LoRAs?
+
+    CPU only, no downloads. The Lightning LoRA addresses
+    `diffusion_model.blocks.N.cross_attn.k` with `lora_down`/`lora_up`, while
+    this checkpoint's modules are `blocks.N.attn2.to_k`; 0 of 400 target modules
+    matched. diffusers ships `_convert_non_diffusers_*_lora_to_diffusers`
+    helpers for several families, so the question is whether one exists for Wan
+    and why `lora_state_dict` did not apply it.
+
+    Writing the mapping by hand is the fallback, but a converter that already
+    exists and is tested against released checkpoints is worth finding first -
+    the mapping has about eight rules and each wrong one silently leaves part of
+    the model undistilled.
+    """
+    import inspect
+    import json
+
+    out: dict = {}
+    try:
+        from diffusers.loaders import lora_conversion_utils as lcu
+    except ImportError as exc:
+        return {"error": f"lora_conversion_utils unavailable: {exc}"}
+
+    converters = sorted(n for n in dir(lcu) if "convert" in n.lower())
+    out["converters"] = converters
+    out["wan_converters"] = [n for n in converters if "wan" in n.lower()]
+    print(f"[conv] {len(converters)} converters; wan: {out['wan_converters']}",
+          flush=True)
+
+    for name in out["wan_converters"]:
+        fn = getattr(lcu, name)
+        entry = {"signature": str(inspect.signature(fn))}
+        try:
+            src = inspect.getsource(fn)
+            entry["lines"] = len(src.splitlines())
+            for needle in ("cross_attn", "self_attn", "lora_down", "ffn",
+                           "diffusion_model", "alpha"):
+                if needle in src:
+                    entry.setdefault("handles", []).append(needle)
+        except (OSError, TypeError):
+            pass
+        out[name] = entry
+        print(f"[conv] {name}{entry['signature']}", flush=True)
+        print(f"[conv]   handles: {', '.join(entry.get('handles', []))}",
+              flush=True)
+
+    # And why lora_state_dict did not reach for it.
+    try:
+        from diffusers.loaders.lora_pipeline import WanLoraLoaderMixin
+        src = inspect.getsource(WanLoraLoaderMixin.lora_state_dict)
+        out["lora_state_dict_lines"] = len(src.splitlines())
+        picked = [ln.strip() for ln in src.splitlines()
+                  if "convert" in ln or "is_original" in ln
+                  or "diffusion_model" in ln or "any(" in ln]
+        out["lora_state_dict_decision"] = picked[:12]
+        print("[conv] WanLoraLoaderMixin.lora_state_dict decision lines:",
+              flush=True)
+        for ln in picked[:12]:
+            print(f"[conv]   {ln}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        out["mixin_error"] = str(exc)[:200]
+
+    print("[conv] " + json.dumps(out, indent=2)[:2000], flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=600,
+              volumes={"/cache/hf": hf_cache})
+def read_wan_scheduler_config(repo: str = WAN_CANDIDATES[0]) -> dict:
+    """What shift does this checkpoint's scheduler default to?
+
+    Lightning's own workflow sets `ModelSamplingSD3` to 5.0, which is the
+    flow-match shift, and the shift determines the whole sigma schedule. At four
+    steps a wrong schedule puts every step in the wrong place, which would
+    produce a sharp but nearly static clip - the exact symptom measured. This
+    reads the default rather than assuming it matches.
+    """
+    import json
+    import sys
+
+    sys.path.insert(0, "/root/pipelines")
+    from model_probe import read_config
+
+    out: dict = {"repo": repo}
+    for sub in ("scheduler/scheduler_config.json", "model_index.json"):
+        try:
+            cfg = read_config(repo, sub)
+        except Exception as exc:  # noqa: BLE001
+            out[sub] = f"unavailable: {exc}"
+            continue
+        if sub.startswith("scheduler"):
+            out["scheduler"] = cfg
+            for k in ("_class_name", "shift", "use_dynamic_shifting",
+                      "base_shift", "max_shift", "num_train_timesteps",
+                      "flow_shift"):
+                if k in cfg:
+                    print(f"[sched] {k} = {cfg[k]}", flush=True)
+        else:
+            out["pipeline_class"] = cfg.get("_class_name")
+            out["boundary_ratio"] = cfg.get("boundary_ratio")
+            print(f"[sched] pipeline {cfg.get('_class_name')}, "
+                  f"boundary_ratio {cfg.get('boundary_ratio')}", flush=True)
+    print("[sched] " + json.dumps(out.get("scheduler", {}), indent=2)[:900],
+          flush=True)
+    print("[sched] Lightning's workflow uses shift 5.0, euler, the `simple` "
+          "sigma schedule, cfg 1, and switches experts at step 2 of 4 "
+          "(a fixed half, not a sigma boundary)", flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=600)
+def read_lightning_card() -> dict:
+    """What inference settings does Lightning actually require?
+
+    CPU only, no weights. The 4-step and 8-step clips both come back at about
+    2 px of flow per frame against the reference's 18 to 35, so the step count
+    is not what costs the motion. Before concluding it is the CFG-free
+    distillation, check the setting that would produce the same symptom and has
+    not been verified: a flow-match scheduler's `shift`. Wan 2.2 and the
+    Lightning LoRAs may expect a specific sigma schedule, and sampling the
+    wrong one puts every step in the wrong place.
+
+    This session has already paid twice for assuming a config rather than
+    reading it, so the card and any config files are read before the conclusion
+    is written.
+    """
+    import json
+
+    from huggingface_hub import HfApi, hf_hub_download
+
+    api = HfApi()
+    repo = "lightx2v/Wan2.2-Lightning"
+    out: dict = {"repo": repo}
+    try:
+        info = api.model_info(repo)
+        names = [s.rfilename for s in (info.siblings or [])]
+        out["files"] = [n for n in names if not n.endswith(".safetensors")]
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"model_info failed: {exc}"}
+
+    print(f"[card] non-weight files: {out['files']}", flush=True)
+
+    for candidate in ("README.md",):
+        if candidate not in out["files"]:
+            continue
+        try:
+            path = hf_hub_download(repo, candidate)
+            with open(path, errors="replace") as fh:
+                text = fh.read()
+        except Exception as exc:  # noqa: BLE001
+            out[candidate] = f"download failed: {exc}"
+            continue
+        # The lines that carry inference settings.
+        keep = [ln.strip() for ln in text.splitlines()
+                if any(k in ln.lower() for k in
+                       ("shift", "guidance", "cfg", "step", "scheduler",
+                        "flow", "sigma", "lora_scale", "strength"))]
+        out["card_settings"] = keep[:40]
+        print(f"[card] {len(keep)} setting-bearing lines in {candidate}:",
+              flush=True)
+        for ln in keep[:40]:
+            print(f"[card]   {ln[:150]}", flush=True)
+
+    print("[card] " + json.dumps({k: v for k, v in out.items()
+                                  if k != "card_settings"}, indent=2)[:800],
+          flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=600)
+def read_lightning_workflow(
+        subdir: str = "Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V1.1") -> dict:
+    """The sampler settings Lightning's own workflow uses.
+
+    The model card claims "the model retains excellent motion dynamics" at 4
+    steps, and this phase measured 86% less motion energy. One of those is
+    wrong, and the likeliest explanation is that the sampler is not configured
+    the way the distillation expects - shift, sigma schedule, the boundary at
+    which Wan 2.2 switches experts, or the guidance value - none of which were
+    read before the first render.
+
+    The published ComfyUI workflow is the authoritative record of those values,
+    so it is read rather than inferred.
+    """
+    import json
+
+    from huggingface_hub import hf_hub_download
+
+    repo = "lightx2v/Wan2.2-Lightning"
+    name = f"{subdir}/{subdir}-NativeComfy.json"
+    try:
+        path = hf_hub_download(repo, name)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"{name}: {exc}"}
+    with open(path, errors="replace") as fh:
+        wf = json.load(fh)
+
+    nodes = wf.get("nodes", wf) if isinstance(wf, dict) else wf
+    interesting = ("KSampler", "Sampler", "Sigmas", "Scheduler", "ModelSampling",
+                   "CFG", "Guid", "Shift", "LoraLoader", "Boundary", "Steps")
+    out: dict = {"workflow": name, "nodes": []}
+    seq = nodes if isinstance(nodes, list) else nodes.get("nodes", [])
+    for n in seq:
+        if not isinstance(n, dict):
+            continue
+        t = str(n.get("type") or n.get("class_type") or "")
+        if not any(k.lower() in t.lower() for k in interesting):
+            continue
+        row = {"type": t,
+               "widgets": n.get("widgets_values") or n.get("inputs")}
+        out["nodes"].append(row)
+        print(f"[wf] {t}: {json.dumps(row['widgets'])[:220]}", flush=True)
+
+    if not out["nodes"]:
+        # Fall back to dumping any node type present, so the shape is visible.
+        types = sorted({str(n.get("type") or n.get("class_type"))
+                        for n in seq if isinstance(n, dict)})
+        out["all_types"] = types
+        print(f"[wf] no sampler nodes matched; types present: {types}",
+              flush=True)
+    return out
+
+
+@app.function(image=probe_image, secrets=[HF_SECRET], timeout=600)
+def list_lightning_variants() -> dict:
+    """Every Lightning variant with per-expert weights, and its workflow shift.
+
+    CPU only. The phase concluded "Cinema does not launch on Wan2.2-Lightning"
+    after testing one variant, Seko-V1.1. The repo carries several, and the
+    README ships a `v1.1-vs-250928.mp4` comparison, which implies they trade off
+    differently. A negative result about one checkpoint is not a negative result
+    about the family, and the difference is a few minutes of GPU per variant.
+    """
+    import json
+
+    from huggingface_hub import HfApi, hf_hub_download
+
+    repo = "lightx2v/Wan2.2-Lightning"
+    api = HfApi()
+    info = api.model_info(repo)
+    names = [s.rfilename for s in (info.siblings or [])]
+
+    variants: dict = {}
+    for n in names:
+        if "/" not in n:
+            continue
+        subdir, leaf = n.split("/", 1)
+        v = variants.setdefault(subdir, {"experts": [], "other": []})
+        if leaf.endswith(".safetensors"):
+            v["experts"].append(leaf)
+        else:
+            v["other"].append(leaf)
+
+    out: dict = {"repo": repo, "variants": {}}
+    for subdir in sorted(variants):
+        v = variants[subdir]
+        both = sorted(e for e in v["experts"]
+                      if "high_noise" in e or "low_noise" in e)
+        task = "i2v" if "I2V" in subdir else "t2v"
+        row = {"task": task, "expert_files": both,
+               "complete": len(both) >= 2, "other": v["other"][:4]}
+        # The shift its own workflow asks for, where one is published.
+        wf = [o for o in v["other"] if o.endswith("NativeComfy.json")]
+        if wf:
+            try:
+                path = hf_hub_download(repo, f"{subdir}/{wf[0]}")
+                with open(path, errors="replace") as fh:
+                    text = fh.read()
+                blob = json.loads(text)
+                seq = blob.get("nodes", []) if isinstance(blob, dict) else []
+                shifts, steps = [], []
+                for node in seq:
+                    t = str(node.get("type", ""))
+                    wv = node.get("widgets_values") or []
+                    if "ModelSamplingSD3" in t and wv:
+                        shifts.append(wv[0])
+                    if "KSampler" in t and len(wv) > 3:
+                        steps.append(wv[3])
+                row["workflow_shift"] = shifts[:1]
+                row["workflow_steps"] = steps[:1]
+            except Exception as exc:  # noqa: BLE001
+                row["workflow_error"] = str(exc)[:120]
+        out["variants"][subdir] = row
+        mark = "OK " if row["complete"] else "   "
+        print(f"[var] {mark}{subdir}", flush=True)
+        print(f"[var]      task {task}, experts {len(both)}, "
+              f"shift {row.get('workflow_shift')}, "
+              f"steps {row.get('workflow_steps')}", flush=True)
+
+    usable = [k for k, v in out["variants"].items()
+              if v["complete"] and v["task"] == "t2v"]
+    out["usable_t2v"] = usable
+    print(f"[var] usable T2V variants with both experts: {usable}", flush=True)
+    return out
+
+
+@app.function(image=probe_image, timeout=600)
+def inspect_transformer_lora_api() -> dict:
+    """Can a bare WanTransformer3DModel load and fuse a LoRA on its own?
+
+    CPU only, no weights. The export and calibration stages load one expert's
+    transformer directly (`from_pretrained(subfolder=...)`), not a pipeline, so
+    the pipeline-level fuse that is already tested does not apply. Either the
+    model class carries `load_lora_adapter` and `fuse_lora` from
+    PeftAdapterMixin, or those stages have to build a pipeline just to fuse -
+    which costs both experts' weights to quantise one.
+    """
+    import inspect
+    import json
+
+    try:
+        from diffusers import WanTransformer3DModel
+    except ImportError as exc:
+        return {"error": f"WanTransformer3DModel unavailable: {exc}"}
+
+    out: dict = {"mro": [c.__name__ for c in WanTransformer3DModel.__mro__][:10]}
+    out["lora_methods"] = sorted(
+        n for n in dir(WanTransformer3DModel)
+        if "lora" in n.lower() and not n.startswith("__"))
+    print(f"[tfl] mro: {out['mro']}", flush=True)
+    print(f"[tfl] lora methods: {out['lora_methods']}", flush=True)
+
+    for name in ("load_lora_adapter", "fuse_lora", "unload_lora",
+                 "set_adapters", "delete_adapters"):
+        fn = getattr(WanTransformer3DModel, name, None)
+        if fn is None:
+            out[name] = "absent"
+            print(f"[tfl] {name}: ABSENT", flush=True)
+            continue
+        try:
+            sig = str(inspect.signature(fn))
+        except (TypeError, ValueError) as exc:
+            sig = f"unavailable: {exc}"
+        out[name] = sig
+        print(f"[tfl] {name}{sig}", flush=True)
+
+    print("[tfl] " + json.dumps(out, indent=2)[:1200], flush=True)
+    return out

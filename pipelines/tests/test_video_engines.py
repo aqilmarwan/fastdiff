@@ -25,6 +25,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from video_engines import (  # noqa: E402
+    LIGHTNING_DIRS,
+    LIGHTNING_REPO,
+    fuse_lightning,
+    weight_fingerprint,
     EnginePlacementError,
     EngineTransformer,
     demote_fp32_in_graph,
@@ -1691,6 +1695,157 @@ def test_engine_transformer_handles_both_masks_hunyuan_passes():
     print("[vid]   OK both conditioning masks are checked")
 
 
+# --------------------------------------------------------------------------- #
+# fuse_lightning: the guard against a LoRA that silently does not land
+# --------------------------------------------------------------------------- #
+
+
+class _FakeParam:
+    """Enough of a tensor for weight_fingerprint, with a mutable value."""
+
+    def __init__(self, value, ndim=2):
+        self.value = float(value)
+        self.ndim = ndim
+
+    def detach(self):
+        return self
+
+    def float(self):
+        return self
+
+    def abs(self):
+        return self
+
+    def sum(self):
+        return self.value
+
+    def __float__(self):
+        return self.value
+
+
+class _FakeTransformer:
+    def __init__(self, names, value=1.0):
+        self._params = {n: _FakeParam(value) for n in names}
+
+    def named_parameters(self):
+        return list(self._params.items())
+
+
+class _FakePipe:
+    """A pipeline whose LoRA load either moves weights or silently does not."""
+
+    def __init__(self, high, low, effective=True):
+        self.transformer = high
+        self.transformer_2 = low
+        self.effective = effective
+        self.loaded: list = []
+        self.fused: list = []
+
+    @staticmethod
+    def lora_state_dict(repo, weight_name=None, **kw):
+        return {f"{weight_name}.k{i}": i for i in range(3)}
+
+    @staticmethod
+    def load_lora_into_transformer(state, transformer, adapter_name=None, **kw):
+        transformer._pending = state
+
+    def fuse_lora(self, components=("transformer",), lora_scale=1.0, **kw):
+        self.fused = list(components)
+        if not self.effective:
+            return
+        for name in components:
+            tf = getattr(self, name)
+            for p in tf._params.values():
+                p.value += 0.5 * lora_scale
+
+
+def test_fuse_lightning_accepts_a_fuse_that_moves_weights():
+    names = ["blocks.0.attn.to_q.weight", "blocks.0.ffn.net.weight"]
+    pipe = _FakePipe(_FakeTransformer(names), _FakeTransformer(names),
+                     effective=True)
+    report = fuse_lightning(pipe, task="t2v")
+    assert pipe.fused == ["transformer", "transformer_2"], \
+        f"FAIL: both experts must be fused, got {pipe.fused}"
+    for role in ("high_noise", "low_noise"):
+        entry = report["experts"][role]
+        assert entry["moved"] == entry["sampled"] == len(names), \
+            f"FAIL: {role} should report every sampled weight moved, got {entry}"
+        assert role in entry["weight_name"], \
+            f"FAIL: {role} must load its OWN LoRA, got {entry['weight_name']}"
+    print("[vid]   OK a landed fuse is accepted, one LoRA per expert")
+
+
+def test_fuse_lightning_refuses_a_fuse_that_changes_nothing():
+    """The failure this guard exists for.
+
+    diffusers reports a LoRA key-format mismatch as a warning, so an unfused
+    model renders correctly at 40 steps and only collapses at 4 - where the step
+    count takes the blame. Caught at fuse time instead.
+    """
+    names = ["blocks.0.attn.to_q.weight"]
+    pipe = _FakePipe(_FakeTransformer(names), _FakeTransformer(names),
+                     effective=False)
+    try:
+        fuse_lightning(pipe, task="t2v")
+    except RuntimeError as exc:
+        message = str(exc)
+        assert "did not land" in message, f"FAIL: unhelpful error {exc}"
+        assert "40 steps" in message or "4" in message, \
+            f"FAIL: the message should say why this is silent, got: {exc}"
+        print("[vid]   OK a no-op fuse raises instead of rendering")
+    else:
+        raise AssertionError("FAIL: a fuse that moves nothing must raise")
+
+
+def test_lightning_dirs_cover_both_tasks():
+    """The gate needs T2V and I2V; both LoRA sets exist on the Apache-2.0 repo."""
+    assert set(LIGHTNING_DIRS) == {"t2v", "i2v"}, LIGHTNING_DIRS
+    assert LIGHTNING_REPO == "lightx2v/Wan2.2-Lightning"
+    for task, subdir in LIGHTNING_DIRS.items():
+        assert "A14B" in subdir and "4steps" in subdir, (task, subdir)
+    print("[vid]   OK Lightning repo and per-task subdirs are pinned")
+
+
+def test_fingerprint_sees_through_pefts_renaming():
+    """The bug that made the guard cry wolf.
+
+    A fused LoRA leaves the module wrapped, so `to_q.weight` becomes
+    `to_q.base_layer.weight`. Comparing raw names before and after found no
+    overlap and read a working fuse as a no-op, which cost two diagnostic runs
+    and a wrong diagnosis blaming the LoRA.
+    """
+    plain = _FakeTransformer(["blocks.0.attn1.to_q.weight"])
+    before = weight_fingerprint(plain)
+
+    # After PEFT wraps and merges: the base weight is renamed and moved, and the
+    # adapter's own tensors now exist alongside it.
+    wrapped = _FakeTransformer([])
+    wrapped._params = {
+        "blocks.0.attn1.to_q.base_layer.weight": _FakeParam(1.5),
+        "blocks.0.attn1.to_q.lora_A.default.weight": _FakeParam(99.0),
+        "blocks.0.attn1.to_q.lora_B.default.weight": _FakeParam(99.0),
+    }
+    after = weight_fingerprint(wrapped)
+
+    assert set(before) == set(after) == {"blocks.0.attn1.to_q.weight"}, \
+        f"FAIL: names must normalise to the same key, got {set(before)} vs {set(after)}"
+    assert after != before, "FAIL: the merged weight moved and should register"
+    print("[vid]   OK the fingerprint normalises PEFT's wrapper names")
+
+
+def test_fingerprint_ignores_the_adapters_own_tensors():
+    """lora_A/lora_B exist only after the load, so counting them would make any
+    load look effective whether or not it merged into the base weights."""
+    wrapped = _FakeTransformer([])
+    wrapped._params = {
+        "blocks.0.attn1.to_q.lora_A.default.weight": _FakeParam(7.0),
+        "blocks.0.attn1.to_q.lora_B.default.weight": _FakeParam(7.0),
+    }
+    assert weight_fingerprint(wrapped) == {}, \
+        "FAIL: adapter tensors must not be sampled"
+    print("[vid]   OK adapter tensors are excluded from the fingerprint")
+
+
 if __name__ == "__main__":
     test_specs_reproduce_the_measured_token_counts()
     test_latent_geometry_not_just_the_token_count()
@@ -1737,5 +1892,10 @@ if __name__ == "__main__":
     test_engine_transformer_supports_the_cache_context_both_loops_use()
     test_engine_transformer_reports_an_unmodelled_attribute_clearly()
     test_engine_transformer_handles_both_masks_hunyuan_passes()
+    test_fuse_lightning_accepts_a_fuse_that_moves_weights()
+    test_fuse_lightning_refuses_a_fuse_that_changes_nothing()
+    test_lightning_dirs_cover_both_tasks()
+    test_fingerprint_sees_through_pefts_renaming()
+    test_fingerprint_ignores_the_adapters_own_tensors()
     print("\nALL VIDEO ENGINE SHAPE TESTS PASSED")
 

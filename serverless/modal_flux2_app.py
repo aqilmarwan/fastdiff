@@ -21,6 +21,8 @@ measuring it there.
 
 from __future__ import annotations
 
+import os
+
 import modal
 
 app = modal.App("fastdiff-flux2-inference")
@@ -79,7 +81,12 @@ serve_image = (
     # precision comparison cannot put its two precisions on different hardware.
     gpu="H200",
     volumes={ENGINE_MOUNT: engines},
-    min_containers=1,      # warm, for a stable warm p95 -- the benchmark's point
+    # Zero by default, 1 only for a warm-p95 benchmark run. An idle warm H200 is
+    # about $96 a day whether or not anyone generates, which is twice what
+    # modal_app.py already refuses to pay for an L40S, and launch decision 9 of
+    # docs/video-launch-prompt.md is "scale to zero, no idle GPU cost". Set
+    # FASTDIFF_MIN_CONTAINERS=1 for a benchmark, and expect the cold start below.
+    min_containers=int(os.environ.get("FASTDIFF_MIN_CONTAINERS", "0")),
     max_containers=1,      # one dedicated GPU; no cold scale-out mid-benchmark
     scaledown_window=600,
     # A cold start deserialises a 64.5 GB plan and loads a 48 GB encoder from the

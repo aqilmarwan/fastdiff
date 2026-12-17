@@ -70,6 +70,35 @@ Both numbers are cheap to get and neither requires a benchmark run:
 * FP8 tensor share from `inspect_engine` - necessary but *not* sufficient, as the near-identical
   11.7% and 10.7% above demonstrate.
 
+### The discount: the plan ratio is a ceiling, attention says how much is reachable
+
+Phase 4 of `docs/video-engines-prompt.md` measured two video transformers at
+essentially FLUX.2's plan ratio and got smaller gains, in an order that makes the
+rule sharper rather than weaker:
+
+| | plan ratio | attention share of FLOPs | FP8 gain |
+|---|---|---|---|
+| FLUX.2-dev (image) | 0.51 | lower | **1.35x** |
+| Wan 2.2 A14B (video) | 0.5083 | 72% | **1.199x** |
+| HunyuanVideo 1.5 (video) | 0.5046 | 90% | **1.093x** |
+
+FP8 shrinks **weights**, and attention has no weights - it is activation against
+activation. So the plan-size ratio sets the ceiling and the attention share sets
+how much of that ceiling is reachable. At 90% attention there is very little
+weight-linear work left for FP8 to accelerate, and the gain collapses toward 1.0
+even with a near-perfect keep-list.
+
+**Use both numbers.** A plan ratio of 0.5 on a model whose time is 90% attention
+is not the same prospect as 0.5 on an image model, and reading only the ratio
+would have predicted 1.35x for Hunyuan instead of 1.09x.
+
+A caution, because this nearly went the other way: for one day Phase 4 concluded
+that the plan ratio predicts speed *not at all* on video, from fp16 baselines
+that were later found to output 100% NaN. The lesson is not about FP8 - it is
+that a quantisation comparison needs its **baseline** verified to compute, not
+just its candidate. `verify_plan_numerics` and the health probe in
+`benchmark_video_plans` exist for that.
+
 `disable_fp8_on_fragile_layers` already refuses to run when the keep-list matches too
 little. The opposite end - a list covering a large fraction of the model's *parameters* -
 is silent and costs performance rather than quality, which is why it went unnoticed on

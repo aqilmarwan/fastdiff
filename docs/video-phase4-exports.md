@@ -32,8 +32,22 @@ Phase 4 of `docs/video-engines-prompt.md` section 8. Green-lit after the section
 > The structural cause: `benchmark_video_plans` fed random tensors and never
 > inspected the output, and its FP8 pairing hardcoded fp16 as the denominator.
 > It now probes every output and refuses to time a degenerate engine, and takes
-> `reference_precision` (bf16 by default). Sections below are annotated where
-> their numbers are affected; re-measured values replace them once landed.
+> `reference_precision` (bf16 by default).
+>
+> **Re-measured, the phase's answer is the opposite of what it was.** Against
+> bf16 engines each verified to compute:
+>
+> | | gain |
+> |---|---|
+> | FP8 on Wan 2.2 | **1.199x** (was reported 1.021x) |
+> | FP8 on HunyuanVideo 1.5 | **1.093x** (was reported 0.939x) |
+> | PyTorch -> TensorRT bf16, Wan | **1.18x** (was reported 1.31x) |
+> | composed, Wan transformer | **1.41x** |
+>
+> FP8 pays on both models, and the plan-size ratio does predict speed once
+> discounted by the attention share. The quality gate on four paired seeds
+> returns a null result: no metric clears `t = 3.18`, and an earlier flicker
+> flag taken from a single clip did not replicate.
 
 Section 8 asks for three things to be settled **before anything is built** - the
 frames axis, Wan's expert residency, and the keep-list - because each one changes
@@ -1366,37 +1380,41 @@ For scale, Wan's fp16 engine runs **5,059 of 5,473 tensors (92%) in `Half` and
 fp32 of a weakly-typed fp16 build. The demotion is partial by design:
 `stash_type` paths and TensorRT's own promotions are left alone.
 
-**And the latency barely moved.**
+**And the latency barely moved - which is the one part of this experiment the
+NaN bug did not touch.** The FP8 engines are numerically sound, so their
+absolute timings were always valid; only their *ratios* to the fp16 baseline
+were corrupt. The demotion effect is the difference between two FP8 timings, so
+it survives:
 
-| engine | plan | before | after | speedup before | after |
-|---|---|---|---|---|---|
-| Wan high-noise | 14.60 -> 14.54 GB | 9177.0 | 9096.4 | 1.008x | **1.021x** |
-| Hunyuan aggressive | 8.41 -> 8.38 GB | 9505.2 | 9302.2 | 0.939x | **0.946x** |
+| engine | plan | before | after | change |
+|---|---|---|---|---|
+| Wan high-noise fp8 | 14.60 -> 14.54 GB | 9177.0 | 9096.4 | **0.9% faster** |
+| Hunyuan aggressive fp8 | 8.41 -> 8.38 GB | 9505.2 | 9302.2 | **2.1% faster** |
 
-Roughly one point of ratio each. Wan's 2.1% is outside its 0.43% repeat band so
-it is a real if negligible gain; Hunyuan's 0.7% improvement is inside its 1.4%
-band and means nothing, leaving it **5.4% slower than fp16** after a third of
-its fp32 was converted to fp16.
+Both are at or inside the ~1% cross-container repeat band measured on these
+same plans, so demoting fp32 bought **nothing measurable**. Re-timed later in a
+different container the demoted plans came back at 9001.6 and 9219.3, which is
+another 1.0% and 0.9% away - the spread between containers is the same size as
+the effect.
 
 **The falsifiable prediction, and its outcome.** Stated before the rebuild: *if
-the 46% fp32 was the cost, `Half` should return near 90% and the speedup should
-move off 1.008x and 0.939x toward the ~1.16x Amdahl ceiling; if the latency does
-not move, the fp32 was never the cost and Amdahl was the whole story.* `Half`
-went to 63%, not 90%, and the latency did not move outside the noise band.
-**The second branch is what happened.** Amdahl is reinstated as the explanation, which is where Phase 2 put
-it before any of this was built.
+the 46% fp32 was the cost, `Half` should return near 90% and the latency should
+move toward the Amdahl ceiling; if it does not move, the fp32 was never the
+cost.* `Half` went to 63%, not 90%, and the latency did not move outside the
+noise band. **The second branch is what happened**, and that conclusion stands
+independently of the baseline bug because both sides of it are FP8 timings.
 
-The honest reading of the whole arc: FP8's entire benefit on these two models is
-**memory, not time** - the plan halves, within 0.34% of an arithmetic floor
-predicted from a meta-device model, and the clock does not care. For serving
-that is not worthless (14.54 GB against 28.61 GB changes what fits beside the
-VAE and the text encoder), but it is a capacity argument and must not be sold as
-a latency one.
+What does *not* stand is what this section used to conclude from it. It read the
+null result as "FP8's entire benefit is memory, not time", on the strength of
+FP8 appearing to lose against fp16. Against a reference that computes, FP8 is
+**1.199x on Wan and 1.093x on Hunyuan** - so FP8 buys both memory and time, and
+the demotion simply is not where the time comes from.
 
-The one lever left untried is the `optimize=True` export, which would hand
-TensorRT a fused attention pattern instead of a decomposition. That is a
-plausible route to a faster *fp16* engine; it is not a route to making FP8 pay,
-because the thing FP8 shrinks is not what the clock is spending.
+The remaining untried lever is the `optimize=True` export, which would hand
+TensorRT a fused attention pattern instead of a decomposition. On the corrected
+picture that is a plausible route to a faster engine at *any* precision, and the
+attention-in-FP8 lowering (`tensorrt.quantize_op`) is the one that could raise
+the FP8 ceiling, because attention is the share Amdahl is discounting.
 
 ### TensorRT wins, and by less than the NaN engines claimed
 
@@ -1431,15 +1449,40 @@ having been 1.5x slower in PyTorch. Per clip Wan still wins, since Hunyuan runs
 Most of what Phase 2 attributed to architecture was a PyTorch utilisation
 problem, and that conclusion survives the correction intact.
 
-### What would be worth trying next
+### The answer to the brief
 
-The fp32 promotion is a property of the graph, not of FP8, so it was fixable:
-strip the model's `.float()` casts from the exported graph so a strongly-typed
-build has fp16 to honour. **That experiment has now been run** - see "Stripping
-the fp32" above - and it moved the latency by about a point of ratio while
-leaving Hunyuan 5.4% slower than fp16. The answer to the brief stands, now with
-the last alternative tested rather than merely conceded: **FP8 does not pay on
-either video model, and TensorRT does.**
+The brief asked for "a defensible answer to does FP8 pay on video, and where".
+Measured against bf16 engines each verified to compute:
+
+**FP8 pays on both video models: 1.199x on Wan 2.2 and 1.093x on
+HunyuanVideo 1.5, on top of TensorRT's own 1.19x over PyTorch.** The two
+compose: Wan goes from 12,848 ms per call in PyTorch to 9,002 ms as an FP8
+engine, a **1.43x** end-to-end on the transformer, which is 98.6% of its wall
+clock.
+
+**And where** is the useful half of the answer. The gain is the plan-size
+ratio discounted by the attention share, because FP8 shrinks weights and
+attention has no weights:
+
+| | plan ratio | attention share | FP8 gain |
+|---|---|---|---|
+| FLUX.2 (image) | 0.51 | lower | 1.35x |
+| Wan 2.2 | 0.5083 | 72% | **1.199x** |
+| HunyuanVideo 1.5 | 0.5046 | 90% | **1.093x** |
+
+So the keep-list rule predicts the ceiling and the attention share predicts how
+much of it is reachable. That is a sharper tool than this phase expected to
+produce, and it was nearly lost: for one day this document concluded the
+opposite, from three baselines that were 100% NaN.
+
+The fp32 demotion is settled separately and negatively - it bought nothing
+measurable, and both sides of that comparison were FP8 timings, so it is
+unaffected by the baseline bug.
+
+What remains untried is the `optimize=True` export and the attention-in-FP8
+lowering (`tensorrt.quantize_op`). The second is now the interesting one: the
+attention share is exactly what is discounting the FP8 gain, so quantising
+attention is the only lever that attacks the term in the denominator.
 
 ## Plan sizes: four engines, four predictions, all within 0.34% of their floors
 
@@ -1991,10 +2034,23 @@ difference is which object the denoising loop calls:
 | transformer, per call | 12,848 / 12,755 ms | **10,789 / 10,765 ms** |
 | per clip | 1,036.5 s | **884 s** |
 
-So **PyTorch bf16 -> TensorRT bf16 is 1.19x per call and 1.17x per clip**, and
-this is the like-for-like figure: same dtype on both sides, same envelope, same
+The seed study below rendered the reference four times, which gives a better
+baseline than this one clip:
+
+| seed | high-noise | low-noise | per clip |
+|---|---|---|---|
+| 20261019 | 12,848 | 12,755 | 1,036.5 s |
+| 20261020 | 12,725 | 12,686 | 1,030.2 s |
+| 20261021 | 12,722 | 12,635 | 1,027.7 s |
+| 20261022 | 12,523 | 12,444 | 1,011.6 s |
+| **mean** | **12,705** | **12,630** | **1,026.5 s** |
+
+So **PyTorch bf16 -> TensorRT bf16 is 1.18x per call and 1.16x per clip**,
+against a four-seed mean rather than a single draw - the same correction this
+document keeps having to make. Same dtype on both sides, same envelope, same
 container configuration. The 1.17x quoted earlier against an fp16 PyTorch
-baseline was within 2% of it.
+baseline is within 1% of it, and the cross-container spread on the reference
+is 3.2%, which is itself larger than the difference between those two figures.
 
 The clip is real - not the black frames the fp16 engine produced - and its
 frame statistics are indistinguishable from the reference's. The temporal
@@ -2026,18 +2082,538 @@ predicted that an approximation "will cost motion too"; this one does not cost
 motion, it adds flicker. That is a mode the harness was built to catch and the
 catalogue did not anticipate.
 
-**One clip is not a finding, and this document has been wrong about that twice.**
-Phase 3's own single-sample 42-52% motion drop became -31.9% over four paired
-seeds, and its single-sample read of the trim became -3.5% n.s. over six. So
-the result above is a signal, not a verdict, and what it calls for is the same
-paired design: the reference and the engine over four to six seeds, scored per
-seed. Until that exists the honest statement is **the bf16 engine is 1.19x and
-its temporal fidelity is unmeasured, with one clip suggesting it is worse.**
+**One clip was not a finding, and it did not replicate.** The paired study ran
+four seeds both ways. Nothing clears the threshold, and flicker reversed:
+
+| metric | mean delta | relative | split | paired t |
+|---|---|---|---|---|
+| warp_residual | +0.2111 | +2.65% | 1 down / 3 up | +0.52 |
+| **flicker** | +0.0765 | **+1.74%** | **3 down / 1 up** | +0.29 |
+| jerk | +0.5009 | +6.11% | 1 down / 3 up | +1.30 |
+| motion_energy | +0.6393 | +5.69% | 0 down / 4 up | +1.34 |
+
+Three degrees of freedom need `t = 3.18` two-tailed at p = 0.05. **The largest
+statistic is 1.34.** Per seed:
+
+| metric | 20261019 | 20261020 | 20261021 | 20261022 |
+|---|---|---|---|---|
+| flicker | **+0.8701** | -0.1981 | -0.2214 | -0.1448 |
+| warp_residual | **+1.0238** | -0.8569 | +0.0680 | +0.6093 |
+| jerk | +0.4138 | -0.1102 | +0.0868 | **+1.6134** |
+| motion_energy | +0.0027 | +0.3312 | +0.1706 | **+2.0529** |
+
+The first column is the clip the previous version of this section was written
+from, and on flicker it is **four times the magnitude of any other seed, with
+all three others going the other way**. The +17.85% was one draw of a chaotic
+process. That is now the third time in this project that a confident
+single-sample read dissolved under pairing - the trim's apparent motion loss
+and caching's 42-52% were the first two - and the pattern is consistent enough
+to state as a rule: **on this harness, a single pair of clips carries no
+information about a systematic change.**
+
+**So the conclusion is a null result:** across four paired seeds the bf16
+engine's temporal fidelity is indistinguishable from PyTorch's, and the earlier
+flicker flag is withdrawn.
+
+Two honest caveats on the null. Four seeds at this threshold can only detect a
+fairly large effect, so this rules out a gross regression rather than
+establishing equivalence; and `motion_energy` is the one metric where all four
+seeds moved the same way (+5.69%, t=1.34), driven mostly by seed 20261022's
++2.05. That is not significant and is not being reported as an effect, but it
+is the direction worth watching if the study is ever widened - and it is
+*opposite* to Phase 3's prediction that an approximation would cost motion.
+
+What the gate does establish, without needing statistics: the engine renders a
+real clip, its frame statistics match the reference's, and it selects the same
+26/54 expert split - so the trajectory boundary and both plans are wired
+correctly.
 
 Two things the single clip does establish, because they are not statistical:
 the engine renders a real clip at all, and it selects the same 26/54 expert
 split as the model - so the trajectory boundary and both plans are wired
 correctly.
+
+### Can these engines be served? Not yet, and the reason is a price
+
+Asked 2026-10-27. The answer is governed by `docs/video-launch-prompt.md`, whose
+decision 4 is "no video mode launches at a price that is not below the cheapest
+comparable seller", and whose section 13 instructs: *if the measured cost cannot
+be priced under the cheapest comparable, that mode does not launch; report and
+stop, with the numbers.* So here are the numbers, at the $4-an-H200-hour rate
+that document uses:
+
+| | per clip | GPU cost |
+|---|---|---|
+| Wan A14B, PyTorch bf16 | 1,025 s | $1.139 |
+| Wan A14B, **bf16 engine** | 875 s | **$0.972** |
+| Wan A14B, **FP8 engine** | 733 s | **$0.814** |
+| Hunyuan 1.5, bf16 engine | 1,024 s | $1.138 |
+| Hunyuan 1.5, FP8 engine | 938 s | $1.042 |
+
+The line to beat for Cinema T2V is **$0.10** a clip (Replicate's
+`wan-2.2-t2v-fast` at 720p). The best engine this phase built is **8.1x over
+it**, so serving it would ship the one thing on the product that is not cheap.
+That is not a near miss to be argued about; it is the gate doing its job.
+
+**What closes the gap is distillation, and this phase's work makes it cheaper
+than the launch doc projected.** Wan2.2-Lightning is a 4-step distillation
+run without CFG, so a clip is 4 transformer calls rather than 80:
+
+| | per clip | GPU cost |
+|---|---|---|
+| Lightning 4-step on the **bf16** engine | 56 s | $0.062 |
+| Lightning 4-step on the **FP8** engine | **49 s** | **$0.054** |
+
+The launch doc projected 62 s and $0.068 by scaling the PyTorch run. On the FP8
+engine the projection is **$0.054, a 21% improvement on that**, and comfortably
+under the $0.10 line. These remain projections scaled by call count - the gate
+requires a measurement - but the FP8 result is now the reason to expect the
+measurement to land under the line rather than on it.
+
+**Four locked decisions also stand between these engines and serving**, and they
+are not technical gaps this phase can close by building more:
+
+1. **Hunyuan 1.5 is not a launch model** (decision 2, a fast-follow with its own
+   gate), so "serve every model" would ship something a decision excludes.
+2. **The launch models are Wan A14B *Lightning-distilled* and Wan TI2V-5B**
+   (decisions 3 and 4). Neither exists here: these engines are undistilled, and
+   TI2V-5B has never been exported.
+3. **T2V only, 16:9 only.** The gate requires T2V *and* I2V at both
+   1280x720 and 720x1280.
+4. **Async jobs, scale to zero** (decision 9), with the submit/status/callback
+   contract of section 9.1. The image serving plane is synchronous streaming; at
+   733 s a clip, video cannot use it.
+
+Of section 13's five gate items, this phase delivers part of one: the quality
+harness ran against a bf16 reference over four paired seeds and returned a null
+result. It does **not** deliver the served app, the async contract, p50/p95 over
+ten clips, cost per clip in a catalog, or motion energy *scored* against a
+stated band rather than reported.
+
+**So the honest status: the engines are benchmark artifacts, and the benchmark
+is what they were commissioned for** (decision 2 of the engine prompt,
+"benchmark first, then serve"). The next thing worth building is the Lightning
+4-step engine, because it is the only one of these numbers that can be sold.
+
+### Shipping: the three dead plans are gone, and Lightning is the path
+
+**The NaN plans are deleted.** `wan22-a14b-t2v-1280x720-81f-fp16-high_noise`,
+its low-noise twin and `hunyuanvideo15-720p-t2v-1280x720-121f-fp16` are off the
+engines volume. They rendered black video, and sitting beside the good plans
+under near-identical names they were a trap for any catalog written later. The
+seven that remain are every plan `verify_plan_numerics` passed. The graphs are
+still on `/onnx`, so an fp16 plan can be rebuilt - but it would need to be
+**strongly typed**, because a weakly-typed build of a bf16-native model is what
+produced the NaN in the first place.
+
+**Lightning, verified rather than cited.** `find_lightning_loras` read the Hub:
+
+| repo | licence | per-expert LoRAs |
+|---|---|---|
+| **`lightx2v/Wan2.2-Lightning`** | **apache-2.0** | T2V and I2V, high and low |
+| `Osrivers/Wan2.2-Lightning` | creativeml-openrail-m | mirrors |
+| `magespace/...-T2V-...-Diffusers` | none declared | - |
+
+Only the first is usable: gate item 5 wants the licence recorded, and the other
+two either carry the wrong one or none. The files confirm the shape that matters,
+`{high,low}_noise_model.safetensors` per task, so the fuse is **two targeted
+loads, not one** - the high-noise LoRA on both experts would render most of the
+trajectory with the wrong distillation and still produce a plausible clip.
+
+`fuse_lightning` therefore takes the target transformer explicitly
+(`load_lora_into_transformer` accepts one - read off diffusers, not assumed) and
+**refuses to continue if the fuse changed no weights**. That guard exists
+because diffusers reports a LoRA key-format mismatch as a *warning*: an unfused
+model renders correctly at 40 steps and only collapses at 4, where the step
+count would take the blame. It fingerprints sampled weights before and after and
+raises on a no-op. Two tests cover the accept and the refuse.
+
+**Why this is the only configuration worth building.** Lightning is 4 steps
+without CFG, so a clip is 4 transformer calls instead of 80:
+
+| | per clip | GPU at $4/hr | against the $0.10 line |
+|---|---|---|---|
+| 40-step FP8 engine (measured) | 733 s | $0.814 | **8.1x over** |
+| Lightning 4-step on FP8 (projected) | 49 s | **$0.054** | under |
+
+**The risk is motion, and it is not speculative.** Gate item 4 exists because
+dropping CFG cost HunyuanVideo 1.5 **49.7% of its on-screen motion**
+(t = -7.3, four paired seeds). Lightning drops CFG. Every lever this project has
+measured that skips work in the denoising loop cost motion roughly in proportion
+to what it skipped, and an arithmetic-exact speed-up cost none. So the expected
+outcome is a fast, cheap engine that has to clear a motion band to launch - and
+if 4 steps fails it, 8 steps is already over the line at $0.122. That is the
+decision the gate is designed to force, and it should be reached with a
+measurement rather than an argument.
+
+### The Lightning gate: the price passes, and the motion result was my bug
+
+> **RETRACTION WITHDRAWN, same day, after testing it.** The motion numbers
+> below stand. The retraction immediately under this line was itself wrong, and
+> both errors are left in place because the sequence is the lesson.
+>
+> The hypothesis was that the wrong sampler caused the motion loss. It is
+> falsified. Re-rendered with Lightning's own settings - euler,
+> `FlowMatchEulerDiscreteScheduler` at shift 5.0, cfg 1 - the flow is
+> **identical**:
+>
+> | | full res | half | quarter |
+> |---|---|---|---|
+> | bf16 reference | 18.45 | 31.85 | 34.93 |
+> | Lightning, UniPC + shift 3.0 | 2.04 | 2.03 | 1.90 |
+> | **Lightning, euler + shift 5.0** | **2.05** | **2.13** | **2.05** |
+>
+> All three of Lightning's documented settings are now matched - cfg 1, euler at
+> shift 5.0, and the 2+2 expert split its step-2-of-4 rule implies - and the
+> motion is still about a ninth of the reference's. **So the motion loss is a
+> property of the 4-step distillation, not of my configuration**, and the
+> original gate verdict holds: Cinema does not launch at 4 steps.
+>
+> **Two errors, opposite directions, same cause.** The first was concluding from
+> a run whose sampler I had not read. The second was retracting a measured
+> result on the strength of a hypothesis I had not tested - and the right move,
+> which I had written down earlier in this session and did not follow, was to
+> name the confound, test it, and leave the finding standing until the test came
+> back. A measurement is not refuted by a plausible story about it.
+>
+> Also worth keeping: the model card's claim that the model "retains excellent
+> motion dynamics" at 4 steps does not hold on this prompt, seed set and
+> envelope. That is a disagreement with the authors, measured four ways, not a
+> reason to assume our setup is wrong a third time.
+
+---
+
+> **The superseded retraction, kept for the record.** The motion numbers below
+> were measured with the wrong sampler. Lightning's published workflow sets
+> `ModelSamplingSD3: 5.0` - a flow-match **shift of 5.0** - and samples with
+> **euler** on the `simple` schedule. This checkpoint ships
+> `UniPCMultistepScheduler` with **`flow_shift = 3.0`**, and I used the default
+> without reading either. At four steps the shift decides where every step
+> lands, so the wrong schedule under the wrong solver is enough on its own to
+> produce a sharp, nearly static clip.
+>
+> The model card states "despite the reduction to just 4 steps, the model
+> retains excellent motion dynamics". When a published claim and a measurement
+> disagree by 86%, the measurement's configuration is the thing to check first,
+> and I wrote the conclusion up instead.
+>
+> **Two signals in my own data said so and were read the wrong way.** The clip
+> was 2 to 3x *sharper* than the reference, which is not what an
+> under-converged sample looks like. And 8 steps moved the flow from 2.04 to
+> 2.12 - a genuine step-count problem would have moved. Both pointed at "the
+> sampler is in the wrong regime"; both were read as "the distillation is bad".
+>
+> A second setting is still unverified: Lightning switches experts at **step 2
+> of 4**, a fixed half, while diffusers switches on `boundary_ratio` 0.875 by
+> timestep. The 4-step run gave 2+2 by luck and the 8-step run gave 3+5, which
+> does not match Lightning's rule. If the corrected run still shows low motion,
+> that boundary is the next thing to fix - not the next conclusion to draw.
+>
+> **What stands from this section:** the price measurements, which do not depend
+> on the sampler being right - $0.069 a clip at 4 steps and $0.127 at 8, both
+> measured. What is withdrawn: every motion number and the inference that
+> Cinema cannot launch at 4 steps.
+
+
+Measured 2026-10-27, four paired seeds against the bf16 full-step reference at
+the same seeds, 1280x720 / 81f.
+
+**The price is settled on a measurement rather than a projection.** Lightning
+4-step runs without CFG, which the render verified rather than assumed - 4
+transformer calls for 4 steps, 2 high-noise and 2 low-noise:
+
+| seed | seconds | GPU at $4/hr |
+|---|---|---|
+| 20261019 | 64 | $0.0711 |
+| 20261020 | 62 | $0.0688 |
+| 20261021 | 62 | $0.0689 |
+| 20261022 | 62 | $0.0690 |
+
+**$0.069 a clip against a $0.10 line**, in PyTorch, before the FP8 engine takes
+another quarter off. The launch doc projected 62 s and $0.068 by scaling the
+full-step run, which is within 2%.
+
+**And the quality gate fails, decisively, on the metric it was built to
+protect:**
+
+| metric | mean delta | relative | split | paired t |
+|---|---|---|---|---|
+| **motion_energy** | -9.6764 | **-86.15%** | **4 down / 0 up** | **-9.71** |
+| jerk | -7.5030 | -91.55% | 4 down / 0 up | -9.99 |
+| warp_residual | -4.1900 | -52.70% | 4 down / 0 up | -3.79 |
+| flicker | -1.2278 | -27.90% | 4 down / 0 up | -3.69 |
+
+Three degrees of freedom need `t = 3.18`. Motion energy clears it five-fold in
+the wrong direction.
+
+**Note what a careless reading would conclude.** Flicker, warp residual and
+jerk all fell, and on those metrics lower is better - three of four metrics
+"improved". They improved because the clip stopped moving. This is exactly the
+trade Phase 3 catalogued and exactly why `motion_energy` is reported and never
+scored, and why the launch gate requires it *scored* here.
+
+**Two checks that nearly sent this the wrong way, and the one that settled it.**
+Raw frame differences are *unchanged* - |f80-f0| is 67.9 for Lightning against
+58.7 for the reference - and the Lightning clip is **2 to 3x sharper**
+(laplacian variance 286/224/188 against 120/55/85). Neither is consistent with
+"a still clip", and on that basis the metric looked like an artifact of
+high-frequency detail defeating a coarse-to-fine tracker.
+
+Optical flow at three scales settles it:
+
+| | full res | half | quarter |
+|---|---|---|---|
+| bf16 reference | 18.45 | 31.85 | 34.93 |
+| Lightning 4-step | **2.04** | **2.03** | **1.90** |
+
+The reference's flow *rises* as the image is coarsened, which is what large
+displacements do. Lightning's is flat at about 2 px per frame at every scale. A
+tracking artifact would recover at coarse scale; this does not. **The motion
+loss is real** - 9 to 17x less coherent displacement - and the high pixel deltas
+are content that *changes without displacing*: sharp, churning texture on a
+nearly static shot. Measuring change and calling it motion is the mistake that
+check was for.
+
+**So Cinema does not launch at 4 steps** (decision 4, and gate item 4's motion
+band). The remaining question is whether more steps buy the motion back inside
+the price, and this is where the FP8 work changes the arithmetic the launch doc
+used:
+
+| Lightning steps | PyTorch | on the FP8 engine | against $0.10 |
+|---|---|---|---|
+| 4 | $0.069 | ~$0.053 | under, **fails motion** |
+| 6 | ~$0.098 | ~$0.073 | under |
+| 8 | $0.127 | **~$0.093** | **under** |
+
+The doc rejected 8 steps at $0.122, scaled from the PyTorch run. On the FP8
+engine it is about $0.093 - under the line. So the gate's question is no longer
+"4 steps or nothing"; it is how many steps restore the motion band while
+staying under ten cents, and FP8 is what buys those steps.
+
+### The variant was the variable: Seko-V2.0 has 4.8x the motion of V1.1
+
+> **The 2x2 below tested the wrong axis.** It varied step count and sampler -
+> neither of which mattered - while holding the checkpoint fixed at
+> `Seko-V1.1`. The repo ships four usable 4-step T2V LoRAs, and they are not
+> alike:
+>
+> | variant | flow, full / half / quarter | share of reference | cost |
+> |---|---|---|---|
+> | bf16 reference, 40 steps | 18.45 / 31.85 / 34.93 | - | $0.97 |
+> | **Seko-V2.0** | **9.85 / 12.66 / 12.56** | **53%** | **$0.0707** |
+> | 250928 | 4.90 / 5.22 / 5.12 | 27% | $0.0709 |
+> | Seko-V1.1 | 2.05 / 2.13 / 2.05 | 11% | $0.0707 |
+>
+> **Seko-V2.0 carries 4.8x the motion of V1.1 at identical cost** - same four
+> transformer calls, same 64 s, same seven cents. So "Cinema does not launch on
+> Wan2.2-Lightning" was wrong as written: it was true of V1.1, which is one of
+> four checkpoints and not the newest.
+>
+> Four configurations of one LoRA turned out to be worth less than one
+> configuration of four LoRAs. The 2x2 was rigorous about the axes I had already
+> thought of, which is the easy kind of rigour - and the fingerprints should have
+> hinted at it, since each variant moves a different number of sampled weights
+> (V1.1 6/8 and 6/8, the others 5/8 and 7/8, 7/8 and 7/8). Different module
+> coverage means genuinely different LoRAs, not relabels.
+>
+> V2.0 at 53% of the reference's flow is in the territory Phase 3 measured for
+> CFG distillation (-49.7%), which was recorded as a real cost rather than a
+> disqualifying one. Whether it clears the gate's motion band is the paired test
+> below, not this single-clip flow.
+
+### The superseded 2x2: step count and sampler, neither of which mattered
+
+Four configurations, four paired seeds each, against the bf16 full-step
+reference at the same seeds. Sixteen clips.
+
+| steps | sampler | motion_energy | paired t | clip cost |
+|---|---|---|---|---|
+| 4 | UniPC, shift 3.0 (default) | -86.15% | -9.71 | $0.069 |
+| 4 | **euler, shift 5.0 (Lightning's own)** | **-85.12%** | **-9.34** | $0.070 |
+| 8 | UniPC, shift 3.0 | -86.07% | -9.24 | $0.127 |
+| 8 | **euler, shift 5.0** | **-84.88%** | **-9.04** | $0.123 |
+
+Three degrees of freedom need `t = 3.18`. Every corner clears it three-fold in
+the wrong direction, 4 of 4 seeds in every arm, and the whole 2x2 spans **1.3
+percentage points**. Doubling the steps does nothing. Using Lightning's own
+sampler does nothing.
+
+**So the motion loss is a property of the distillation.** Not of the step
+count, not of the sigma schedule, not of the solver, and not of the engine -
+these are PyTorch renders, so TensorRT and FP8 are not involved at all.
+
+**The price was never the binding constraint.** Both step counts clear the
+$0.10 Cinema T2V line, and on the FP8 engine 8 steps lands near $0.093. The
+engine track delivered the cost; what fails is the distilled model's motion.
+
+### The rule that predicted this, now confirmed at an extreme
+
+Phase 3 measured three levers and drew a rule from them. Lightning is a fourth
+point, five times further out than any of the others, and it holds:
+
+| lever | transformer calls skipped | motion cost |
+|---|---|---|
+| trim padded text (arithmetic-exact) | 0% | -3.5%, n.s. |
+| caching @ 0.020 | 34% | -31.9% |
+| CFG distillation | 50% | -49.7% |
+| **Wan2.2-Lightning 4-step** | **95%** (4 calls against 80) | **-85%** |
+
+"Every optimisation that skips computation in the denoising loop costs motion,
+roughly in proportion to how much it skips. The one that skips nothing costs
+nothing." Lightning skips 95% of the calls and costs 85% of the motion.
+
+Phase 3 also predicted the failure mode precisely: *"its quality gate must watch
+`motion_energy` or it will read a quantised model's stillness as an improvement
+in temporal stability."* In all four arms, flicker, jerk and warp residual
+**improved** - by up to 93% - because the clip stopped moving. A gate scoring
+those three would have passed every corner of this 2x2.
+
+### What this means for the launch
+
+Decision 4 of `docs/video-launch-prompt.md` says a mode that cannot be priced
+under the cheapest comparable does not launch. The inverse case is now the live
+one: Cinema **can** be priced under market and cannot meet the motion band.
+
+- **Cinema does not launch on Wan2.2-Lightning**, at any step count or sampler
+  setting tested. This is the gate's "report and stop, with the numbers".
+- **The blocker is the distilled checkpoint**, so it is not addressable from the
+  engine track. The levers left are a different distillation, more steps than 8
+  (which exits the price line without evidence the motion returns, since 4 to 8
+  moved it 1.3 points), or launching Cinema undistilled above market, which
+  decision 4 forbids.
+- **The model card's claim does not hold here.** "Despite the reduction to just
+  4 steps, the model retains excellent motion dynamics" is contradicted on this
+  prompt, these four seeds and this envelope, by sixteen clips across four
+  configurations. Recorded as a disagreement with the authors rather than a
+  reason to keep assuming our setup is wrong - that assumption was tested twice
+  and cost three GPU runs.
+
+### Two errors in reaching this, both mine
+
+Worth keeping because they were opposite and had the same cause.
+
+1. **Concluded before reading the config.** The first verdict came from a run
+   whose sampler was diffusers' default, not Lightning's. Two signals in my own
+   data said so - the clip was 2 to 3x *sharper* than the reference, and 8 steps
+   moved the flow by 4% - and both were read as evidence about the distillation
+   rather than about the sampler.
+2. **Retracted a measurement on an untested hypothesis.** Having found the
+   sampler mismatch, I withdrew the finding before testing whether it mattered.
+   It did not. The correct move, which this document had already written down
+   earlier in the phase, was to name the confound, test it, and leave the
+   finding standing until the test returned. **A measurement is not refuted by a
+   plausible story about it.**
+
+### Seko-V2.0 is the launch candidate: 13.7x for 23% of the motion
+
+Four variants, four paired seeds each, same prompt and seeds, against the bf16
+full-step reference. Cost is identical across all of them - four transformer
+calls, 62 to 64 s, about seven cents - so this is a pure quality comparison.
+
+| variant | motion_energy | paired t | jerk | warp_residual | flicker |
+|---|---|---|---|---|---|
+| **Seko-V2.0** | **-23.12%** | -4.81 | -49.24% | -16.44% (n.s.) | **-3.37% (n.s., 2/2)** |
+| 250928 | -61.30% | -11.47 | -76.61% | -33.11% | -21.31% |
+| Seko-V1.1 | -85.12% | -9.34 | -90.83% | -56.42% | -37.09% |
+
+**V2.0 retains 3.7x the motion of V1.1 at the same price**, and its profile is
+qualitatively different rather than merely better. Flicker is *unchanged* - two
+seeds up, two down, `t = -0.34` - and warp residual does not clear the
+threshold. That is what a clip which genuinely moves looks like. In every V1.1
+arm those two metrics "improved" by 26 to 56%, which was the signature of a
+clip that had stopped moving.
+
+**Set against every trade this project has measured:**
+
+| lever | speed | motion cost |
+|---|---|---|
+| trim padded text (arithmetic-exact) | 2.00x | -3.5%, n.s. |
+| **Lightning Seko-V2.0, 4 steps** | **13.7x** | **-23.1%** |
+| caching @ 0.020 | 1.43x | -31.9% |
+| CFG distillation | 1.96x | -49.7% |
+| Lightning Seko-V1.1, 4 steps | 13.7x | -85.1% |
+
+V2.0 is the best trade in the table. Phase 3 recorded caching as a shippable
+cost - "caching is real and it is not free: 1.43x for about a third of the
+on-screen motion" - and V2.0 keeps more motion than caching at nearly ten times
+the speed-up.
+
+**The price, for the record:** $0.069 a clip measured in PyTorch, and about
+$0.053 on the FP8 engine, against the $0.10 Cinema T2V line. The engine track's
+contribution is real but no longer decisive - V2.0 clears the line in PyTorch
+alone.
+
+**What is decided and what is not.** Measured: V2.0 is the only variant whose
+motion is in shippable territory, and the price clears. Not decided: whether
+-23.1% passes the gate's motion band. That band is the founder's to state, and
+gate item 4 also requires a by-eye review asking "does it move as much as the
+reference?" - which no metric settles and which this track cannot perform. The
+reference, V2.0 and V1.1 clips for seed 20261019 have been handed over for it.
+
+**How close this came to being missed.** The phase concluded "Cinema does not
+launch on Wan2.2-Lightning" after testing V1.1 alone, then spent four
+configurations and sixteen clips varying step count and sampler - neither of
+which mattered - while holding the checkpoint fixed. The answer was one
+directory name away the whole time. Rigour along the axes already in mind is
+the cheap kind; the useful question was "what else varies that I have not
+varied", and the fuse fingerprints were already answering it, since each
+variant moves a different set of sampled weights.
+
+### The V2.0 engine, built and measured: $0.0531 a clip
+
+Lightning Seko-V2.0 fused into both experts, calibrated on the fused weights,
+exported, quantised, built, verified and timed. Every artifact variant-scoped
+by a `v20` tag.
+
+**Structurally identical to the base model, which is the point.** Lightning
+changes weight values, not architecture, so equality here is the evidence that
+the fuse landed in the weights and the adapters stayed out of the graph:
+
+| | base | V2.0 high | V2.0 low |
+|---|---|---|---|
+| graph | 28.7 GB | 28.7 GB | 28.7 GB |
+| keep-list share | 1.6288% | 1.6288%, drift 0 | same |
+| weight initializers | 407 | 407 | 407 |
+| GEMMs quantised | 400 / 7 held / 0 skipped | same | same |
+| plan | 14.54 GB | 14.54 GB | 14.54 GB |
+| ratio vs 0.5081 floor | +0.0000 | **+0.0002** | **+0.0002** |
+
+Five Wan plans have now landed within 0.0002 of a floor computed in Phase 0
+from a meta-device model, and these two carry *distilled* weights the floor
+never saw. Reasonable - the floor counts parameters, and distillation changes
+their values - but it is a genuine out-of-sample confirmation.
+
+**Measured, and both plans passed the health probe rather than being refused:**
+
+| plan | median ms | vs bf16 |
+|---|---|---|
+| bf16 high / low | 10731.6 / 10676.3 | - |
+| **FP8 v20 high / low** | **8974.1 / 8930.5** | **1.196x / 1.195x** |
+
+The two experts agree to 0.001x on speedup, measured against separate
+references.
+
+**Cost per clip at $4 an H200-hour.** Lightning is 4 steps without CFG, so a
+clip is 2 high-noise calls, 2 low-noise, and one VAE decode:
+
+| | per clip | GPU cost | against the $0.10 line |
+|---|---|---|---|
+| bf16 full-step reference, 40 steps | 875 s | $0.972 | **9.7x over** |
+| Lightning V2.0, PyTorch | 62.7 s | $0.0696 | under |
+| Lightning V2.0, TensorRT bf16 | 54.8 s | $0.0609 | under |
+| **Lightning V2.0, TensorRT FP8** | **47.8 s** | **$0.0531** | **1.88x under** |
+
+**18.3x cheaper than the full-step reference**, and the $0.053 this document
+has been projecting is now a measurement. The PyTorch figure also validates the
+earlier end-to-end render: 62.7 s here against 63 s measured with the text
+encoder included.
+
+**Keep the proportions honest.** The engine is a 24% cost reduction on a
+configuration that already cleared the line in PyTorch at $0.0696. What
+unblocked video was the *checkpoint* - Seko-V2.0 over V1.1, eighteen minutes of
+GPU, motion from -85% to -23%. The engine buys margin and satisfies the gate's
+requirement that cost per clip be measured rather than projected; it is not
+what decided whether Cinema can ship.
 
 ### Still owed regardless
 

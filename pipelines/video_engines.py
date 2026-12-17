@@ -3847,3 +3847,215 @@ def _engine_config(spec: VideoSpec, dims: dict):
         precision=dims.get("precision"),
         experts=tuple(dims.get("experts") or spec.experts),
     )
+
+
+# lightx2v's Wan2.2-Lightning, Apache-2.0, confirmed on the Hub by
+# find_lightning_loras. One 4-step LoRA per expert, which is why the fuse is two
+# targeted loads and not one: putting the high-noise LoRA on both experts would
+# render most of the trajectory with the wrong distillation and still produce a
+# plausible clip.
+LIGHTNING_REPO = "lightx2v/Wan2.2-Lightning"
+LIGHTNING_DIRS = {
+    "t2v": "Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V1.1",
+    "i2v": "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1",
+}
+
+
+#: Name fragments PEFT inserts around a wrapped layer. A fused LoRA leaves the
+#: module as a `lora.Linear`, so `blocks.0.attn1.to_q.weight` becomes
+#: `blocks.0.attn1.to_q.base_layer.weight`. Comparing raw names before and after
+#: therefore finds no overlap and reads a perfectly good fuse as a no-op - which
+#: is exactly what the first version of this guard did.
+_PEFT_NAME_NOISE = (".base_layer", ".default")
+_PEFT_OWN_PARAMS = ("lora_A", "lora_B", "lora_down", "lora_up",
+                    "lora_magnitude", "lora_embedding")
+
+
+def normalise_param_name(name: str) -> str:
+    """A parameter name with PEFT's wrapper decoration removed."""
+    for noise in _PEFT_NAME_NOISE:
+        name = name.replace(noise, "")
+    return name
+
+
+def weight_fingerprint(module, limit: int = 8, block: str = "blocks.0.") -> dict:
+    """A few weight checksums, for proving a fuse landed.
+
+    Deliberately a sum rather than a hash: a LoRA fuse is an additive update, so
+    a changed sum is positive evidence the weights moved, and an unchanged sum on
+    every sampled tensor is the signature of a no-op.
+
+    Names are normalised because PEFT renames what it wraps, and the adapter's
+    own tensors are skipped - they exist only after the load, so counting them
+    would make any load look effective whether or not it merged.
+    """
+    out = {}
+    for name, p in module.named_parameters():
+        if p.ndim < 2 or block not in name:
+            continue
+        if any(own in name for own in _PEFT_OWN_PARAMS):
+            continue
+        key = normalise_param_name(name)
+        if key in out:
+            continue
+        out[key] = float(p.detach().float().abs().sum())
+        if len(out) >= limit:
+            break
+    return out
+
+
+def fuse_lightning(pipe, task: str = "t2v", scale: float = 1.0,
+                   repo: str = LIGHTNING_REPO, subdir: str = "") -> dict:
+    """Fuse the per-expert Lightning LoRA into both Wan experts, and prove it.
+
+    `load_lora_into_transformer` takes the target transformer explicitly - read
+    off diffusers rather than assumed - so the high-noise LoRA goes to
+    `transformer` and the low-noise one to `transformer_2`.
+
+    Raises if a fuse did not change the sampled weights. A silently-failed LoRA
+    load is the dangerous case: the model still renders, correctly even, at 40
+    steps, and only falls apart at 4 - where the step count would take the
+    blame.
+    """
+    # `subdir` names the variant explicitly. The repo ships several 4-step T2V
+    # LoRAs (Seko-V1, V1.1, V2.0, 250928) and they do not behave alike - a
+    # negative result on one is not a negative result on the family, which this
+    # phase briefly asserted anyway.
+    subdir = subdir or LIGHTNING_DIRS[task]
+    report: dict = {"repo": repo, "subdir": subdir, "scale": scale,
+                    "experts": {}}
+
+    targets = [("high_noise", pipe.transformer), ("low_noise", pipe.transformer_2)]
+    before = {role: weight_fingerprint(tf) for role, tf in targets}
+
+    for role, tf in targets:
+        weight_name = f"{subdir}/{role}_model.safetensors"
+        state = type(pipe).lora_state_dict(repo, weight_name=weight_name)
+        if isinstance(state, tuple):          # (state_dict, metadata)
+            state = state[0]
+        # Lightning ships the original Wan naming
+        # (`diffusion_model.blocks.N.cross_attn.k.lora_down.weight`) while this
+        # checkpoint's modules are `blocks.N.attn2.to_k`. `lora_state_dict`
+        # applies `_convert_non_diffusers_wan_lora_to_diffusers` when it sees the
+        # `diffusion_model.` prefix; if that ever stops happening, every key
+        # misses silently, so it is checked rather than trusted.
+        raw = [k for k in state if k.startswith("diffusion_model.")]
+        if raw:
+            raise RuntimeError(
+                f"{role}: {len(raw)} of {len(state)} LoRA keys still carry the "
+                f"`diffusion_model.` prefix, so diffusers did not convert them "
+                f"to its own module naming. Loading them would match nothing "
+                f"and report success. First: {raw[0]}")
+        type(pipe).load_lora_into_transformer(
+            state, tf, adapter_name=f"lightning_{role}")
+        report["experts"][role] = {"weight_name": weight_name,
+                                   "keys": len(state)}
+        log.info("%s: loaded %d LoRA keys from %s", role, len(state),
+                 weight_name)
+
+    pipe.fuse_lora(components=["transformer", "transformer_2"],
+                   lora_scale=scale)
+
+    for role, tf in targets:
+        after = weight_fingerprint(tf)
+        moved = [k for k in before[role]
+                 if k in after and abs(after[k] - before[role][k]) > 1e-3]
+        entry = report["experts"][role]
+        entry["sampled"] = len(before[role])
+        entry["moved"] = len(moved)
+        if not moved:
+            raise RuntimeError(
+                f"{role}: fusing {entry['weight_name']} changed none of "
+                f"{len(before[role])} sampled weights. The LoRA did not land - "
+                f"most likely a key-format mismatch, which diffusers reports as "
+                f"a warning rather than an error. An unfused model still renders "
+                f"at 40 steps and only fails at 4, so this is checked here "
+                f"rather than discovered as bad quality.")
+        log.info("%s: %d of %d sampled weights moved", role, len(moved),
+                 len(before[role]))
+    return report
+
+
+def fuse_lightning_expert(transformer, role: str, subdir: str,
+                          scale: float = 1.0, repo: str = LIGHTNING_REPO,
+                          limit: int = 8) -> dict:
+    """Fuse one expert's Lightning LoRA into a bare transformer.
+
+    The export and calibration stages load a single expert
+    (`from_pretrained(subfolder="transformer"|"transformer_2")`) rather than a
+    pipeline, so the pipeline-level `fuse_lightning` does not apply. The model
+    class carries `load_lora_adapter` and `fuse_lora` from `PeftAdapterMixin` -
+    checked against diffusers, not assumed - so one expert can be fused without
+    materialising the other, which matters when the other is 28 GB.
+
+    Same two guards as the pipeline path, for the same reason: a key-format
+    mismatch is a warning in diffusers, and an unfused model exports and
+    quantises perfectly well while producing a clip that is wrong only in ways
+    a step count would be blamed for.
+    """
+    from diffusers import WanPipeline
+
+    if role not in ("high_noise", "low_noise"):
+        raise ValueError(f"role must be high_noise or low_noise, got {role!r}")
+
+    weight_name = f"{subdir}/{role}_model.safetensors"
+    state = WanPipeline.lora_state_dict(repo, weight_name=weight_name)
+    if isinstance(state, tuple):
+        state = state[0]
+    raw = [k for k in state if k.startswith("diffusion_model.")]
+    if raw:
+        raise RuntimeError(
+            f"{role}: {len(raw)} of {len(state)} LoRA keys still carry the "
+            f"`diffusion_model.` prefix, so diffusers did not convert them to "
+            f"its own module naming. Loading them would match nothing and "
+            f"report success. First: {raw[0]}")
+
+    params_before = sum(p.numel() for p in transformer.parameters())
+    before = weight_fingerprint(transformer, limit=limit)
+    transformer.load_lora_adapter(state, adapter_name=f"lightning_{role}")
+    transformer.fuse_lora(lora_scale=scale)
+
+    # Merge, then unload. `fuse_lora` folds the update into the base weights but
+    # leaves the adapter modules attached, which shows up two ways: the
+    # calibration enumerates 800 `lora_A`/`lora_B` modules that have no input
+    # range because nothing routes through them, and the parameter count comes
+    # back 14.60B against the base expert's 14.29B. `unload_lora` strips the
+    # wrappers and keeps the merged weights - the standard merge-and-unload
+    # idiom - so what gets exported and calibrated is a plain transformer whose
+    # weights happen to be distilled.
+    unloaded = False
+    if hasattr(transformer, "unload_lora"):
+        transformer.unload_lora()
+        unloaded = True
+    after = weight_fingerprint(transformer, limit=limit)
+    params_after = sum(p.numel() for p in transformer.parameters())
+
+    if unloaded and params_after != params_before:
+        raise RuntimeError(
+            f"{role}: after fuse and unload the parameter count is "
+            f"{params_after / 1e9:.2f}B against {params_before / 1e9:.2f}B "
+            f"before. Unloading should strip the adapter and leave the base "
+            f"weights merged, so a changed count means either the adapter is "
+            f"still attached or the merge was reverted with it.")
+    if unloaded and any("lora" in n for n, _ in transformer.named_modules()):
+        raise RuntimeError(
+            f"{role}: adapter modules remain after unload_lora. They would be "
+            f"carried into the export as dead weight and priced into the "
+            f"keep-list.")
+
+    moved = [k for k in before
+             if k in after and abs(after[k] - before[k]) > 1e-3]
+    report = {"repo": repo, "subdir": subdir, "role": role, "scale": scale,
+              "weight_name": weight_name, "keys": len(state),
+              "sampled": len(before), "moved": len(moved),
+              "unloaded": unloaded, "params": params_after}
+    if not moved:
+        raise RuntimeError(
+            f"{role}: fusing {weight_name} changed none of {len(before)} "
+            f"sampled weights. The LoRA did not land, and an unfused model "
+            f"exports and quantises without complaint - so this is checked "
+            f"here rather than discovered as a bad clip after several hours of "
+            f"pipeline.")
+    log.info("%s: fused %s, %d LoRA keys, %d of %d sampled weights moved",
+             role, subdir, len(state), len(moved), len(before))
+    return report
