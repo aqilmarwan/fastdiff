@@ -66,8 +66,10 @@ worktree.
 ### media (`docs/media/`, `web/scripts/media/`, `web/lib/media/`)
 - `pnpm test tests/media.test.ts tests/shots.test.ts tests/video-shots.test.ts`.
 - A review sheet for the batch exists in `docs/media/review/`.
-- Every new manifest entry's URL on `https://media.centshot.ai` answers 200 with
-  the recorded size, and its content hash matches the file name.
+- Every manifest file on `https://media.centshot.ai` answers 200 with the recorded
+  size, type, cache lifetime and CORS (`pnpm media:upload --verify-only`), and new
+  entries are content-addressed (`/m/<id>/<sha8>/`, guarded by
+  `tests/media.test.ts`): a changed file has a new path, never the old one.
 - No real living people: any person on screen is either fictional, and the prompt
   says so, or a cleared icon named from `web/scripts/media/icons.json` (section
   18.13), inside the guardrails of section 18.1. Every
