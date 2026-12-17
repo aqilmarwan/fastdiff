@@ -38,8 +38,8 @@
     "ask": [
       "Bash(gh api *-X*)",
       "Bash(gh api *--method*)",
-      "Bash(gh api *-f *)",
-      "Bash(gh api *-F *)",
+      "Bash(gh api *-f*)",
+      "Bash(gh api *-F*)",
       "Bash(gh api *--field*)",
       "Bash(gh api *--raw-field*)",
       "Bash(gh api *--input*)"
@@ -54,7 +54,15 @@
       "Bash(pnpm db:migrate*)",
       "Bash(git push --force*)",
       "Bash(git push -f*)",
+      "Bash(git push * +*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * --force*)",
       "Bash(rm -rf*)",
+      "Bash(rm -rF*)",
+      "Bash(rm -Rf*)",
+      "Bash(rm -f -r*)",
+      "Bash(rm -r -f*)",
+      "Bash(rm -fr*)",
       "Bash(vercel --prod*)",
       "Bash(vercel deploy --prod*)"
     ]
