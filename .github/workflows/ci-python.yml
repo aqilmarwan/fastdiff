@@ -48,9 +48,9 @@ jobs:
       - name: Ruff
         run: ruff check .
 
-  # serverless/tests only. pipelines/tests needs torch + diffusers (a multi-GB
-  # install for a handful of CPU assertions) and inference/ has its own workflow;
-  # these are stdlib-only and run in well under a second.
+  # serverless/tests only. pipelines/tests needs torch + diffusers and runs in
+  # ci-pipelines.yml; inference/ has its own workflow. These are stdlib-only and
+  # run in well under a second.
   test:
     runs-on: ubuntu-latest
     steps:

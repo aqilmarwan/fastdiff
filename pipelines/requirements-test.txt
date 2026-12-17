@@ -1,0 +1,15 @@
+# CPU test environment for pipelines/tests. Pinned to the FLUX.1 build image
+# (serverless/modal_flux_build.py), so the export tests exercise the exporter the
+# real build runs: a newer onnxscript against this torch fails to export FLUX.
+#
+# Install torch from the CPU index first, or pip pulls the multi-GB CUDA wheel:
+#   pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r pipelines/requirements-test.txt
+-r ../inference/requirements.txt   # the tests drive the serving backend's modules
+torch==2.5.1
+diffusers==0.35.2
+transformers==4.51.3
+onnx==1.18.0
+onnxscript==0.2.7
+onnxruntime==1.20.1
+pytest==9.2.0

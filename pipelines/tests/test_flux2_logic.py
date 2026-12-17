@@ -6,7 +6,7 @@ what the wrong version would look like, because "it ran and made a picture" is n
 evidence for any of them.
 
 Run:  python pipelines/tests/test_flux2_logic.py
-Needs torch (CPU). Excluded from CI with the other torch tests.
+Needs torch (CPU); runs in ci-pipelines.yml.
 """
 from __future__ import annotations
 

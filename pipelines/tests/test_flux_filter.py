@@ -13,7 +13,7 @@ both ways of getting it wrong are silent:
 Neither fails at build time. Both cost an hour on a 12B model to discover.
 
 Run:  python pipelines/tests/test_flux_filter.py
-Needs: torch + diffusers (CPU). Excluded from CI.
+Needs: torch + diffusers (CPU); runs in ci-pipelines.yml.
 """
 from __future__ import annotations
 

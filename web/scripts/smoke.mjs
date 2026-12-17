@@ -11,6 +11,11 @@
  *   node scripts/smoke.mjs                       # localhost:3000
  *   BASE=https://fastdiff.vercel.app node scripts/smoke.mjs
  *   SESSION=<authjs.session-token> node scripts/smoke.mjs   # include signed-in flows
+ *
+ * Vercel preview deployments sit behind Vercel's login. Set
+ * VERCEL_PROTECTION_BYPASS to the project's "Protection Bypass for Automation"
+ * secret and every request carries it, so a preview can be smoked like prod:
+ *   BASE=<preview url> VERCEL_PROTECTION_BYPASS=<secret> node scripts/smoke.mjs
  */
 
 import { readFileSync } from "node:fs";
@@ -24,6 +29,15 @@ const BRAND_NAME = readFileSync(new URL("../lib/brand.ts", import.meta.url), "ut
   .match(/name:\s*"([^"]+)"/)[1];
 const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SESSION = process.env.SESSION ?? "";
+const BYPASS = process.env.VERCEL_PROTECTION_BYPASS ?? "";
+
+/** Every request goes through here, so the preview bypass is never forgotten. */
+function request(path, { headers = {}, ...init } = {}) {
+  return fetch(BASE + path, {
+    ...init,
+    headers: { ...(BYPASS ? { "x-vercel-protection-bypass": BYPASS } : {}), ...headers },
+  });
+}
 
 let passed = 0;
 let failed = 0;
@@ -41,7 +55,7 @@ function check(name, ok, detail = "") {
 }
 
 async function get(path, { session = false, redirect = "manual" } = {}) {
-  const response = await fetch(BASE + path, {
+  const response = await request(path, {
     redirect,
     headers: session && SESSION ? { cookie: `authjs.session-token=${SESSION}` } : {},
   });
@@ -138,10 +152,12 @@ await section("models are public, and lead to the studio", async () => {
   check("no retired plate art", !/\/models\/[a-z0-9-]+\.png/.test(home.body));
   // The CC BY imagery is not served at all, so dropping its credit is honest.
   check("retired CC BY imagery is gone", (await get("/models/int8-base.png")).status === 404 && (await get("/wafer.png")).status === 404);
-  // Only quantised engines are advertised; the FP16/BF16 references are
-  // archived because they exist to be measured against, not to be sold.
-  check("advertises the quantised engines",
-        ["sdxl-base-int8", "sdxl-base-fp8", "schnell"].every((id) => body.includes(id)));
+  // The page lists what a mode sells (lib/models.ts): SDXL INT8 runs Draft and
+  // Fast, the FP16 reference runs Max, FLUX.1-schnell runs Sharp. An FP8 build
+  // that was never shipped is not shown as if it were.
+  check("lists the engines the modes sell",
+        ["sdxl-base-int8", "sdxl-base-fp16", "schnell"].every((id) => body.includes(id)));
+  check("does not list an engine nothing sells", !body.includes("sdxl-base-fp8"));
   check("archives the reference builds",
         !new RegExp(`${escapeRe(BRAND_NAME)}/(fp16|bf16)-`).test(body));
 });
@@ -227,7 +243,7 @@ await section("signed-out, the account pages are closed", async () => {
 
 await section("api rejects the unauthenticated", async () => {
   for (const path of ["/v1/generations", "/v1/keys", "/v1/usage", "/v1/variants"]) {
-    const r = await fetch(BASE + path);
+    const r = await request(path);
     const body = await r.json().catch(() => ({}));
     check(`${path} is 401`, r.status === 401, `status ${r.status}`);
     check(`${path} uses the error envelope`, body.error?.code === "unauthorized");

@@ -12,7 +12,7 @@ diffusers version is installed -- which is the point, since the failure only
 appears on 0.32+ while development happens against whatever is local.
 
 Run:  python pipelines/tests/test_flux_norms.py
-Needs: torch + diffusers (CPU). Excluded from CI.
+Needs: torch + diffusers (CPU); runs in ci-pipelines.yml.
 """
 from __future__ import annotations
 

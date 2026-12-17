@@ -15,7 +15,7 @@ What this pins:
     explicit-profile builder requires and would otherwise fail on at build time
 
 Run:  python pipelines/tests/test_flux_export.py
-Needs: torch + diffusers + onnx + onnxruntime (CPU). Excluded from CI.
+Needs: torch + diffusers + onnx + onnxruntime (CPU), as in ci-pipelines.yml.
 """
 from __future__ import annotations
 
