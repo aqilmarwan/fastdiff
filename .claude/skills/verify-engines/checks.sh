@@ -7,6 +7,7 @@ root=$(git rev-parse --show-toplevel) || exit 1
 logs=$(mktemp -d "${TMPDIR:-/tmp}/verify-engines.XXXXXX")
 rows=()
 failed=0
+notrun=0
 
 # The line of a log that shows the result: a test count, "verified", "All
 # checks passed", else the last non-blank line. Colour codes stripped.
@@ -27,7 +28,7 @@ run() {  # run <name> <command...>: at the repo root, log to a file, record the 
     failed=1
   fi
 }
-skip() { rows+=("$1|not run|-|$2"); }
+skip() { rows+=("$1|not run|-|$2"); notrun=1; }
 
 run ruff ruff check .
 run serverless pytest serverless/tests -q
@@ -47,4 +48,7 @@ printf '%-10s %-8s %-6s %s\n' check result time evidence
 printf '%-10s %-8s %-6s %s\n' ---------- -------- ------ --------
 for row in "${rows[@]}"; do IFS='|' read -r a b c d <<<"$row"; printf '%-10s %-8s %-6s %s\n' "$a" "$b" "$c" "$d"; done
 printf '\nlogs: %s\n' "$logs"
-exit $failed
+# 1: a check failed. 2: nothing failed, but a check did not run, which is not a pass.
+[ "$failed" -eq 1 ] && exit 1
+[ "$notrun" -eq 1 ] && exit 2
+exit 0

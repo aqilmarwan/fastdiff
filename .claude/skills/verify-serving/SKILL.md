@@ -17,7 +17,14 @@ The serving track's checks from `docs/agents/verifier.md`. Rules:
 Runs `ruff check .`, `STUDIO_DEMO=true pytest inference -q` (needs `ffmpeg`;
 three tests need torch, as in CI), and two invariant checks: the `_generating`
 lock is still declared and taken in `inference/main.py`, and
-`tensorrt==10.3.0` is still pinned. Prints a table, exits non-zero on any FAIL.
+`tensorrt==10.3.0` is still pinned. The lock check compares with `main`: every
+place `main` takes the lock must still take it. Exit 1 on any FAIL, 2 if a check
+did not run.
+
+Run it in CI's environment: `inference/requirements.txt`,
+`inference/requirements-video.txt`, pytest, httpx and CPU torch 2.5.1. A missing
+`c2pa` silently skips every clip-delivery test, so **a "skipped" in the pytest row
+is not a pass** until you have read why it skipped.
 
 ## 2. Judgment checks
 

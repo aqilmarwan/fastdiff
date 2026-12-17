@@ -19,7 +19,7 @@ author's):
 It runs install, lint, typecheck, test and build as CI does, then smoke against
 the Vercel preview of `HEAD` (found from GitHub's deployments, or `BASE=<url>`).
 Previews are behind Vercel's login: pass `VERCEL_PROTECTION_BYPASS=<secret>` or
-smoke is reported **not run**. It prints a table and exits non-zero on any FAIL.
+smoke is reported **not run**. It prints a table and exits 1 on any FAIL and 2 if a check did not run.
 Read the log of every FAIL before reporting it.
 
 ## 2. Judgment checks

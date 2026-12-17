@@ -21,7 +21,7 @@ way round.
 Runs `ruff check .`, `pytest serverless/tests -q`, and `pytest pipelines/tests -q`
 when CPU torch is installed (`pipelines/requirements-test.txt`; otherwise **not
 run**). If the branch changes an `inference/*.yaml` catalog it adds a row that
-needs gate output. Prints a table, exits non-zero on any FAIL.
+needs gate output. Prints a table, exits 1 on any FAIL and 2 if a check did not run.
 
 ## 2. Judgment checks
 
