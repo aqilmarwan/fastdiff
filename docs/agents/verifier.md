@@ -68,7 +68,9 @@ worktree.
 - A review sheet for the batch exists in `docs/media/review/`.
 - Every new manifest entry's URL on `https://media.centshot.ai` answers 200 with
   the recorded size, and its content hash matches the file name.
-- No real people: any person on screen is fictional and the prompt says so. Every
+- No real living people: any person on screen is either fictional, and the prompt
+  says so, or a cleared icon named from `web/scripts/media/icons.json` (section
+  18.13), inside the guardrails of section 18.1. Every
   item records how it was made and what it cost.
 
 ## Verdict

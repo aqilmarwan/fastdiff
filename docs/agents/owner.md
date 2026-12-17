@@ -39,6 +39,8 @@ estimate, and after approval the gate output (CLIP vs fp16, latency, NaN check).
 
 ### media (`docs/media/`, `web/scripts/media/`, `web/lib/media/`)
 Follow section 18 of `docs/frontend-rebuild-prompt.md` and the gate process in
-`docs/media/`. No real people. Every render batch needs an approved cost estimate.
+`docs/media/`. No real living people: a person on screen is fictional (and the
+prompt says so) or a cleared icon from `web/scripts/media/icons.json` (18.13).
+Every render batch needs an approved cost estimate.
 Proof: review sheet in `docs/media/review/`, `tests/media.test.ts`, `tests/shots.test.ts` and
 `tests/video-shots.test.ts` green, R2 files verified.
