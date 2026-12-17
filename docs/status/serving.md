@@ -11,7 +11,7 @@ Owner: serving track. Rewritten at the end of every owner session. Last: 2026-12
 - Upscale 2x: Real-ESRGAN x2plus, then optional tiled refine at default strength 0, SDXL only (`upscale.py`, `esrgan.py`, 8ec888e, 2026-10-17).
 - Video GPU-side delivery `video_delivery.py` (#45, 2026-10-20): 8-frame moderation, metadata + C2PA, presigned PUTs, HMAC callback, `prompt_too_long` refusal; `c2pa_cert.py`. No app calls it yet.
 - Video temporal harness `video_score.py` + `video_backends.py` (2026-10-19); `trt_runtime.py` shared scratch + `free_engines` for the two Wan experts (b57695a, 98aef65, 2026-10-26).
-- Health, origin/main 1d6735b, 2026-12-17: local `STUDIO_DEMO=true pytest inference -q` 119 passed, 1 skipped (no `c2pa`); `ruff check inference` clean.
+- Health, origin/main 1d6735b, 2026-12-17: `STUDIO_DEMO=true pytest inference -q` 130 passed with CI's dependencies plus CPU torch (CI itself lacks torch: 3 fail, fixed in PR #67); `ruff check inference` clean.
 - CI `ci-inference.yml` RED on main since 75d7ea7 (2026-10-27): 3 tests in `tests/test_trt_runtime.py` import torch, which CI does not install. Green locally only because torch is present.
 
 ## In progress
@@ -50,4 +50,7 @@ Owner: serving track. Rewritten at the end of every owner session. Last: 2026-12
 - frontend-rebuild-prompt.md:542 `/variants` reports available, sizes, features; code: sizes only (`inference/schemas.py:51`).
 - video-launch-prompt.md:20 Status "Not started"; code: `inference/video_delivery.py` merged (#45, 2026-10-20), Cinema T2V app in PR #58.
 - video-launch-prompt.md:64 every Modal app has a CPU catalog, scale-to-zero; code: FLUX.2 has no catalog and main keeps `min_containers=1` (`serverless/modal_flux2_app.py:82`).
-- 8 more in the bootstrap PR.
+- frontend-rebuild-prompt.md:26 says SDXL engines are fp16-base, int8-base; code: `/variants` serves 5 SDXL ids (also fp8-base, fp16-lora, fp8-lora) with no availability flag. video-launch-prompt.md:99 says "benchmark first, serve later"; PR #58 serves.
+- video-serving.md:97 states running/finished/failed/404, :139-146 four Modal secrets, :154 ffmpeg and `requirements-video.txt`; PR #58: succeeded/running/failed and never 404, only `huggingface-secret`, only imageio-ffmpeg.
+- video-launch-prompt.md:228,555 "C2PA unsigned at launch"; code signs with a self-made cert when `C2PA_SIGNING_*` is set (`inference/video_delivery.py:221-265`): wording, not behaviour.
+- PR #58 `inference/video.yaml` says serve with `STUDIO_CATALOGS=inference/video.yaml`, but `Registry` raises `KeyError: 'style'` on it (reproduced). Docstrings: `serverless/modal_app.py:4` says `min_containers=1`; `inference/main.py:3-11` "exactly the two endpoints", "Kubernetes".

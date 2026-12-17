@@ -52,4 +52,7 @@ Owner: engines track. Rewritten at the end of every owner session. Last: 2026-12
 - `README.md:364`, `pipelines/README.md:29` say `build_flow.py --sync` builds every variant; code: fp16 only (`pipelines/build_flow.py:102`). Main.
 - `README.md:555` says run `serverless/plot_bench.py`; code: deleted 2026-08-03 (460c288). Main.
 - `README.md:8,77` say SDXL only, FP16/INT8/FP8 x Base/LoRA; code: FLUX + video catalogs; `fp8-base`, `fp16-lora`, `fp8-lora` never built, 2026-07-13 placeholder metrics. Main.
-- 4 more in the bootstrap PR.
+- video-launch-prompt.md:980 cites the engine brief's "decision 8" for T2V first; it is decision 7 (E7 in `docs/decisions.md`).
+- video-launch-prompt.md:84 says engine work lives on `feat/video-phase0`; Phases 0-4 merged via #47, #54, #56, only #58 remains.
+- pipelines/README.md:3-7 the only place Hugging Face is used; code: FLUX and video build from HF in `serverless/modal_{flux,flux2,wan,hunyuan}_build.py`, and PR #58's video app runs diffusers at serve time.
+- video-phase4-exports.md:1441 "FP8 does not pay on either video model", against its own correction at line 6 (fixed on PR #58).

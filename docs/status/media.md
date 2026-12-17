@@ -5,7 +5,7 @@ Owner: media track. Rewritten at the end of every owner session. Last: 2026-12-1
 ## Shipped
 - The mix on the site (PR #57, merged 2026-10-27): `web/lib/media/manifest.json` holds 63 items, all dated 2026-10-27; no media commit since.
 - Items: 8 stage Resolves (A1-A4 wide and tall, wides Upscale 2x), 3 studio Resolves, 40 stills (B 6, C 8, D 4, E 22), 2 seed loops, 3 morphs, 7 social cuts.
-- Icon share: 14 of 56 site items (25%) carry `icon`; 44 shots in `web/scripts/media/shots.json` (icons 10, animals 12, products 11, miniatures 7, food 4).
+- Icon share: 15 of 56 site items (27%; social cuts excluded) carry `icon`; 44 shots in `web/scripts/media/shots.json` (icons 10, animals 12, products 11, miniatures 7, food 4).
 - R2: all 441 manifest renditions return 200 on media.centshot.ai (HEAD, 2026-12-17), `immutable` cache, CORS `*`; 19 depth maps (8 stage, 11 feed).
 - Pipeline: `web/scripts/media/` stills, resolve, loop, encode, social, shot-list, swatches, r2-setup, upload, remove; GPU side `serverless/modal_media.py`.
 - Guards: `web/tests/media.test.ts` (people, prices, budgets, content-addressed paths), `shots.test.ts`, `video-shots.test.ts`; CI web green at 7a5c78f.
