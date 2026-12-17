@@ -1,16 +1,84 @@
 {
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "allow": [
-      "Bash(ruff check)",
-      "Bash(ruff check pipelines serverless inference)",
+      "Bash(pytest *)",
+      "Bash(ruff check *)",
+      "Bash(ruff format *)",
       "Bash(pnpm lint)",
+      "Bash(pnpm test)",
+      "Bash(pnpm test *)",
+      "Bash(pnpm build)",
       "Bash(pnpm typecheck)",
-      "Bash(pnpm tsc --noEmit)",
-      "Bash(modal app list *)",
+      "Bash(node scripts/smoke.mjs*)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git blame*)",
+      "Bash(git ls-files*)",
+      "Bash(git rev-parse*)",
+      "Bash(git branch --show-current)",
+      "Bash(git worktree list*)",
+      "Bash(gh api *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr list*)",
+      "Bash(gh pr diff *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh run list*)",
+      "Bash(gh run view *)",
+      "Bash(gh issue list*)",
+      "Bash(gh issue view *)",
+      "Bash(modal app list*)",
       "Bash(modal app logs *)",
       "Bash(modal volume ls *)",
-      "Bash(modal container list *)",
+      "Bash(modal container list*)",
       "Bash(vercel logs *)"
+    ],
+    "ask": [
+      "Bash(gh api *-X*)",
+      "Bash(gh api *--method*)",
+      "Bash(gh api *-f*)",
+      "Bash(gh api *-F*)",
+      "Bash(gh api *--field*)",
+      "Bash(gh api *--raw-field*)",
+      "Bash(gh api *--input*)"
+    ],
+    "deny": [
+      "Bash(modal deploy*)",
+      "Bash(modal run*)",
+      "Bash(drizzle-kit push*)",
+      "Bash(npx drizzle-kit push*)",
+      "Bash(pnpm exec drizzle-kit push*)",
+      "Bash(pnpm db:push*)",
+      "Bash(pnpm db:migrate*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * +*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * --force*)",
+      "Bash(rm -rf*)",
+      "Bash(rm -rF*)",
+      "Bash(rm -Rf*)",
+      "Bash(rm -f -r*)",
+      "Bash(rm -r -f*)",
+      "Bash(rm -fr*)",
+      "Bash(vercel --prod*)",
+      "Bash(vercel deploy --prod*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/lint-changed.sh",
+            "timeout": 60
+          }
+        ]
+      }
     ]
   }
 }
