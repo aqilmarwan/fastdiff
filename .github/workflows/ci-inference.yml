@@ -12,11 +12,13 @@ on:
     branches: [main]
     paths:
       - "inference/**"
+      - "requirements-dev.txt"
       - ".github/workflows/ci-inference.yml"
   pull_request:
     branches: [main]
     paths:
       - "inference/**"
+      - "requirements-dev.txt"
       - ".github/workflows/ci-inference.yml"
 
 jobs:
@@ -32,8 +34,9 @@ jobs:
           cache-dependency-path: |
             inference/requirements.txt
             inference/requirements-video.txt
+            requirements-dev.txt
       - name: Install dependencies
-        run: pip install -r inference/requirements.txt -r inference/requirements-video.txt pytest httpx   # httpx: FastAPI TestClient
+        run: pip install -r inference/requirements.txt -r inference/requirements-video.txt -r requirements-dev.txt httpx   # httpx: FastAPI TestClient
       # Clip delivery (video_delivery.py) runs the real encoder and C2PA signer in its tests.
       - name: Install ffmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
