@@ -51,7 +51,7 @@ engines.
 - **V1** Scope: video in the studio and over `/v1`, priced per clip, saved to the library. [why][V]
 - **V2** Models at launch: Wan 2.2 A14B and Wan 2.2 TI2V-5B; HunyuanVideo 1.5 is a fast-follow through its own gate. [why](video-launch-prompt.md#13-what-a-clip-costs-and-what-the-market-charges)
 - **V3** Modes with the model named underneath: Quick (TI2V-5B) and Cinema (A14B, Lightning-distilled), each T2V and I2V. [why][V]
-- **V4** Distilled first, priced under market: no video mode launches above the cheapest comparable seller, verified. [why](video-launch-prompt.md#13-what-a-clip-costs-and-what-the-market-charges)
+- **V4** Distilled first, priced under market: no video mode launches at a price that is not below the cheapest comparable seller (same model family, resolution and length), verified; the engines are distilled before launch. [why](video-launch-prompt.md#13-what-a-clip-costs-and-what-the-market-charges)
 - **V5** Text-to-video and image-to-video at launch; "Animate this image" is a core loop. [why][V]
 - **V6** Formats: 16:9 and 9:16, 5 seconds; no 1:1, no 10 s at launch. [why][V]
 - **V7** Silent clips, and the site says "silent" where it matters. [why][V]
