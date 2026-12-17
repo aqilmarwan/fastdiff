@@ -32,6 +32,13 @@ jobs:
           cache-dependency-path: |
             inference/requirements.txt
             inference/requirements-video.txt
+      # trt_runtime imports torch lazily, for device buffers, and its tests drive
+      # those paths; without it they failed on every run from 2026-10-26, while
+      # passing on any machine that happened to have torch. CPU torch, at the
+      # serving image's version (serverless/modal_flux_app.py), from its own
+      # index so pip does not pull the multi-GB CUDA wheel.
+      - name: Install CPU torch
+        run: pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
       - name: Install dependencies
         run: pip install -r inference/requirements.txt -r inference/requirements-video.txt pytest httpx   # httpx: FastAPI TestClient
       # Clip delivery (video_delivery.py) runs the real encoder and C2PA signer in its tests.
