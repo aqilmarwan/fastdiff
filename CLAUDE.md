@@ -25,7 +25,8 @@ here changes what every reviewer checks.
 
 ## Tracks, and what counts as verified
 
-Tracks match the CI path filters. An owner touches only its track's paths.
+Tracks match the CI path filters (`docs/media/` is docs only and has none). An
+owner touches only its track's paths.
 
 | Track | Paths | CI | Verified means |
 |---|---|---|---|
@@ -48,8 +49,9 @@ Every check is listed per track in `docs/agents/verifier.md`, and the
   "not benchmarked yet". Every price is computed from `web/lib/pricing/config.ts`,
   every market price in `web/lib/pricing/market.ts` is sourced and dated.
 - **Every frame of media comes from a model we sell, through the serving engines**,
-  recorded with how it was made and what it cost. Any person on screen is
-  fictional, and the prompt says so.
+  recorded with how it was made and what it cost. No real living people: a
+  person on screen is fictional (and the prompt says so) or a cleared icon from
+  `web/scripts/media/icons.json` (`docs/frontend-rebuild-prompt.md` 18.13).
 - **No quantised engine reaches serving without passing its gate**
   (`serverless/modal_build.py::gate_variant`, `pipelines/adherence.py`), wide
   profiles and video engines included.

@@ -25,6 +25,7 @@ below read as bugs; **do not "fix" them.**
   of fp16 on held-out prompts, and faster than fp16); video through the temporal
   harness (`inference/video_score.py`) against measured bf16 reference runs.
 - Calibration prompts and scoring prompts must be **disjoint**, asserted by a test.
+  No such test exists yet: the next change to a calibration or scoring set adds it.
   Both FLUX catalogs overlapped them, which flatters FP8.
 - A metric that cannot be floored is reported as unfloored and **fails**, rather
   than passing by omission. `pixel_delta` is reported for video, never judged.

@@ -11,9 +11,11 @@ quantisation and gate rules are in `pipelines/CLAUDE.md`.
   `modal volume ls` and `modal container list` are fine.
 - Any GPU run needs the founder's approved budget in the brief, with a written
   estimate first, and the PR reports actual spend against it.
-- The SDXL app (`modal_app.py`) is always warm (`min_containers=1`) on an L40S:
-  every change to its scaling knobs changes the monthly bill. Video apps scale to
-  zero (decision V9).
+- The SDXL and FLUX.1 apps scale to zero (`min_containers=0`, ten idle minutes),
+  with a CPU `catalog` function so `/variants` and `/healthz` never wake a GPU;
+  video apps scale to zero too (decision V9). `min_containers` is a monthly bill:
+  one warm L40S is about $47 a day. FLUX.2 on `main` still sets
+  `min_containers=1` on an H200 (triage T5). Changing any of these is ask-first.
 - Secrets are named in `docs/RUNBOOK.md` and `docs/video-serving.md`; never print
   or commit a value.
 

@@ -72,7 +72,7 @@ jobs:
             echo 'This repo has deliberate decisions that read as bugs. The rules below'
             echo 'are its invariants, from every CLAUDE.md file. Do not flag what they'
             echo 'say is deliberate; do flag any change that breaks one of them.'
-            git ls-files '*CLAUDE.md' | sort | while read -r f; do
+            git ls-files -- CLAUDE.md '*/CLAUDE.md' | sort | while read -r f; do
               printf '\n===== %s\n' "$f"
               cat "$f"
             done
