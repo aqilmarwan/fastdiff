@@ -218,6 +218,27 @@ def write_metadata(src: Path, dest: Path, provenance: Provenance) -> None:
 # ------------------------------------------------------- content credentials
 
 
+# C2PA's ECDSA algorithms, by the curve they are defined on.
+_ALG_BY_CURVE = {"secp256r1": "ES256", "secp384r1": "ES384", "secp521r1": "ES512"}
+
+
+def signing_alg(key_pem: bytes) -> str:
+    """The C2PA algorithm a PEM private key signs with, read off its curve.
+
+    Hardcoding one meant a chain on another curve (ours moved from P-256 to
+    P-384, and a bought one may use either) failed at the first clip instead of
+    signing. Anything that is not an EC key on a C2PA curve is refused here.
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = serialization.load_pem_private_key(key_pem, password=None)
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or key.curve.name not in _ALG_BY_CURVE:
+        what = key.curve.name if isinstance(key, ec.EllipticCurvePrivateKey) else type(key).__name__
+        raise ValueError(f"C2PA signing needs an EC key on P-256, P-384 or P-521, not {what}")
+    return _ALG_BY_CURVE[key.curve.name]
+
+
 class ContentCredentials:
     """Signs C2PA manifests into MP4s with one certificate chain (PEM, leaf first) and its key."""
 
@@ -225,7 +246,8 @@ class ContentCredentials:
         import c2pa
 
         self._c2pa = c2pa
-        self._signer = c2pa.Signer.from_info(c2pa.C2paSignerInfo(c2pa.C2paSigningAlg.ES256, chain_pem, key_pem, None))
+        alg = getattr(c2pa.C2paSigningAlg, signing_alg(key_pem))
+        self._signer = c2pa.Signer.from_info(c2pa.C2paSignerInfo(alg, chain_pem, key_pem, None))
 
     @classmethod
     def from_env(cls) -> ContentCredentials:

@@ -6,9 +6,13 @@ from a C2PA trust-list CA is bought. Readers verify the manifest and show the
 signer as untrusted; the purchased chain replaces this one in the same secret,
 with no code change.
 
-The chain is an ES256 root and a signing certificate under it, shaped as C2PA's
-certificate profile requires (key usage, email-protection EKU, key
-identifiers): c2pa refuses to sign with anything less.
+The chain is an ES384 (P-384) root and a signing certificate under it, shaped as
+C2PA's certificate profile requires (key usage, email-protection EKU, key
+identifiers): c2pa refuses to sign with anything less. The signer reads the
+curve off the key (`video_delivery.signing_alg`), so a P-256 chain made before
+this, or a bought ECDSA chain on P-256, P-384 or P-521, signs with no code change.
+C2PA also allows Ed25519 and RSA-PSS; a chain on one of those is refused at start
+up until the signer learns it.
 
     python inference/c2pa_cert.py --org Centshot --out ./c2pa
     modal secret create c2pa-signing \\
@@ -48,10 +52,16 @@ def _usage(*, sign: bool, ca: bool) -> x509.KeyUsage:
     )
 
 
-def make_chain(org: str, *, days: int = 730, now: datetime.datetime | None = None) -> tuple[bytes, bytes]:
-    """(chain PEM, leaf first; leaf private key PEM). The root's key is discarded once it has signed."""
+def make_chain(
+    org: str, *, days: int = 730, now: datetime.datetime | None = None, curve: ec.EllipticCurve | None = None
+) -> tuple[bytes, bytes]:
+    """(chain PEM, leaf first; leaf private key PEM). The root's key is discarded once it has signed.
+
+    P-384 unless `curve` says otherwise; tests pass P-256 to prove older chains still sign.
+    """
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    root_key = ec.generate_private_key(ec.SECP256R1())
+    curve = curve or ec.SECP384R1()
+    root_key = ec.generate_private_key(curve)
     root = (
         x509.CertificateBuilder()
         .subject_name(_name(org, f"{org} Content Credentials Root"))
@@ -63,9 +73,9 @@ def make_chain(org: str, *, days: int = 730, now: datetime.datetime | None = Non
         .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
         .add_extension(_usage(sign=False, ca=True), critical=True)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(root_key.public_key()), critical=False)
-        .sign(root_key, hashes.SHA256())
+        .sign(root_key, hashes.SHA384())
     )
-    leaf_key = ec.generate_private_key(ec.SECP256R1())
+    leaf_key = ec.generate_private_key(curve)
     leaf = (
         x509.CertificateBuilder()
         .subject_name(_name(org, f"{org} Content Credentials"))
@@ -79,7 +89,7 @@ def make_chain(org: str, *, days: int = 730, now: datetime.datetime | None = Non
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.EMAIL_PROTECTION]), critical=False)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(root_key.public_key()), critical=False)
-        .sign(root_key, hashes.SHA256())
+        .sign(root_key, hashes.SHA384())
     )
     chain = leaf.public_bytes(serialization.Encoding.PEM) + root.public_bytes(serialization.Encoding.PEM)
     key = leaf_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
