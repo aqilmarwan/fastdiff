@@ -51,6 +51,33 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::ANTHROPIC_API_KEY is not set, so the review is skipped."
           fi
+      # The rules a reviewer checks live in the CLAUDE.md files (root and one per
+      # track), the one place every agent and bot reads them. They are loaded from
+      # the base branch, not the PR head, so a PR cannot rewrite the rules it is
+      # reviewed against; a change to a CLAUDE.md applies from the next PR.
+      - name: Fetch the rules
+        if: steps.key.outputs.present == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          sparse-checkout: "**/CLAUDE.md"
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Load the rules
+        if: steps.key.outputs.present == 'true'
+        id: rules
+        run: |
+          {
+            echo 'text<<CLAUDE_MD_EOF'
+            echo 'This repo has deliberate decisions that read as bugs. The rules below'
+            echo 'are its invariants, from every CLAUDE.md file. Do not flag what they'
+            echo 'say is deliberate; do flag any change that breaks one of them.'
+            git ls-files '*CLAUDE.md' | sort | while read -r f; do
+              printf '\n===== %s\n' "$f"
+              cat "$f"
+            done
+            echo 'CLAUDE_MD_EOF'
+          } >> "$GITHUB_OUTPUT"
       - name: Review
         if: steps.key.outputs.present == 'true'
         # A configured key can still be unusable: an empty Anthropic balance (the
@@ -70,15 +97,4 @@ jobs:
           GITHUB_ACTION_CONFIG.AUTO_REVIEW: "true"
           GITHUB_ACTION_CONFIG.AUTO_DESCRIBE: "true"
           GITHUB_ACTION_CONFIG.AUTO_IMPROVE: "false"
-          PR_REVIEWER.EXTRA_INSTRUCTIONS: >-
-            This repo has deliberate decisions that read as bugs. Do not flag
-            them: API keys are SHA-256 not argon2 (256-bit CSPRNG tokens have
-            nothing to brute force); other users' resources return 404 not 403
-            (a 403 confirms the row exists); allowDangerousEmailAccountLinking is
-            intentionally off; the 24 identical cron entries are a Vercel Hobby
-            workaround since a single cron may only run daily; Tailwind v4 is
-            configured CSS-first with no tailwind.config.ts; TensorRT .plan
-            engines are device- and version-pinned on purpose. Do concentrate on
-            whether lib/repo/* functions are scoped by actor.userId, whether new
-            API routes use the standard error envelope, and whether data views
-            have loading, empty and error states.
+          PR_REVIEWER.EXTRA_INSTRUCTIONS: ${{ steps.rules.outputs.text }}
