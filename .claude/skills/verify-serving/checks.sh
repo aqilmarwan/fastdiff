@@ -39,16 +39,24 @@ fi
 # The TRT execution context is single-threaded: generations go through the lock.
 # Every place main takes it must still take it: a count, not "appears once",
 # because removing it from one of several endpoints is exactly the bug.
-# shellcheck disable=SC2329  # called through run, below
-lock_check() {
-  local base head
-  base=$(git show "$(git merge-base origin/main HEAD)":inference/main.py 2>/dev/null | grep -c "async with _generating")
-  head=$(grep -c "async with _generating" inference/main.py)
-  grep -q "^_generating = asyncio.Lock()" inference/main.py || { echo "_generating is no longer declared"; return 1; }
-  [ "$head" -ge "${base:-0}" ] || { echo "_generating taken $head times, main takes it $base"; return 1; }
-  echo "_generating declared, taken $head times (main: $base)"
-}
-run lock lock_check
+# Compared with main's merge base. Without one (no origin remote, a shallow or
+# forked clone) there is nothing to compare against: that is "not run", never a
+# pass, because comparing the branch with itself proves nothing.
+base_ref=$(git -C "$root" merge-base origin/main HEAD 2>/dev/null) || base_ref=""
+if [ -z "$base_ref" ]; then
+  skip lock "no merge base with origin/main to compare the lock against (fetch origin)"
+else
+  # shellcheck disable=SC2329  # called through run, below
+  lock_check() {
+    local base head
+    base=$(git show "$base_ref:inference/main.py" | grep -c "async with _generating")
+    head=$(grep -c "async with _generating" inference/main.py)
+    grep -q "^_generating = asyncio.Lock()" inference/main.py || { echo "_generating is no longer declared"; return 1; }
+    [ "$head" -ge "$base" ] || { echo "_generating taken $head times, main takes it $base"; return 1; }
+    echo "_generating declared, taken $head times (main: $base)"
+  }
+  run lock lock_check
+fi
 # .plan engines are pinned to the TRT they were built with.
 run trt-pin bash -c 'grep -Eq "^tensorrt==10\.3\.0([[:space:]]|#|$)" inference/requirements-gpu.txt && echo "tensorrt==10.3.0"'
 

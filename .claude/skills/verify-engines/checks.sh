@@ -38,7 +38,12 @@ else
   skip pipelines "needs CPU torch: see pipelines/requirements-test.txt"
 fi
 # A promoted engine lands in a catalog; it has to have come through a gate.
-changed=$(git -C "$root" diff --name-only "$(git -C "$root" merge-base origin/main HEAD)" HEAD -- 'inference/*.yaml' 2>/dev/null)
+base_ref=$(git -C "$root" merge-base origin/main HEAD 2>/dev/null) || base_ref=""
+if [ -z "$base_ref" ]; then
+  skip catalog "no merge base with origin/main, so changed catalogs are unknown (fetch origin)"
+fi
+changed=""
+[ -n "$base_ref" ] && changed=$(git -C "$root" diff --name-only "$base_ref" HEAD -- 'inference/*.yaml')
 if [ -n "$changed" ]; then
   skip catalog "changed: $(echo "$changed" | tr "\n" " ")- needs gate output in the PR (SKILL.md)"
 fi
