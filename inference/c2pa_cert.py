@@ -10,7 +10,9 @@ The chain is an ES384 (P-384) root and a signing certificate under it, shaped as
 C2PA's certificate profile requires (key usage, email-protection EKU, key
 identifiers): c2pa refuses to sign with anything less. The signer reads the
 curve off the key (`video_delivery.signing_alg`), so a P-256 chain made before
-this, or a bought chain on any C2PA curve, signs with no code change.
+this, or a bought ECDSA chain on P-256, P-384 or P-521, signs with no code change.
+C2PA also allows Ed25519 and RSA-PSS; a chain on one of those is refused at start
+up until the signer learns it.
 
     python inference/c2pa_cert.py --org Centshot --out ./c2pa
     modal secret create c2pa-signing \\
