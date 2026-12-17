@@ -1,0 +1,6 @@
+# Lint and test tools for the Python trees, pinned. CI installs this file
+# (ci-python.yml, ci-inference.yml); install it locally to get the same results:
+#   pip install -r requirements-dev.txt
+# The ruff version must match `required-version` in pyproject.toml.
+ruff==0.9.6
+pytest==9.2.0
