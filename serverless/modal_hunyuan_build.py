@@ -3312,21 +3312,21 @@ def inspect_transformer_call_site(which: str = "both") -> dict:
     against them by a test rather than by reading this output once.
     """
     import ast
-    import importlib
     import inspect
 
     wanted = {
-        "hunyuan": ("diffusers", "HunyuanVideo15Pipeline"),
-        "wan": ("diffusers", "WanPipeline"),
+        "hunyuan": "HunyuanVideo15Pipeline",
+        "wan": "WanPipeline",
     }
     if which != "both":
         wanted = {k: v for k, v in wanted.items() if k == which}
 
     report: dict = {}
-    for label, (module_name, class_name) in wanted.items():
+    for label, class_name in wanted.items():
         try:
-            module = importlib.import_module(module_name)
-            cls = getattr(module, class_name)
+            import diffusers
+
+            cls = getattr(diffusers, class_name)
         except (ImportError, AttributeError) as exc:
             report[label] = {"error": f"{class_name} unavailable: {exc}"}
             print(f"[call] {label}: {class_name} unavailable: {exc}", flush=True)

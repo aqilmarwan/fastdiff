@@ -18,6 +18,8 @@ from pathlib import Path
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from PIL import Image
 
 pytest.importorskip("c2pa")
@@ -207,3 +209,31 @@ def test_refuses_to_run_without_its_certificate(monkeypatch):
     monkeypatch.delenv("C2PA_SIGNING_KEY", raising=False)
     with pytest.raises(RuntimeError, match="content credentials"):
         delivery.ContentCredentials.from_env()
+
+
+@pytest.mark.parametrize(
+    "curve, alg",
+    [(ec.SECP256R1(), "ES256"), (ec.SECP384R1(), "ES384"), (ec.SECP521R1(), "ES512")],
+    ids=["P-256", "P-384", "P-521"],
+)
+def test_signs_with_a_chain_on_any_c2pa_curve(clip, curve, alg):
+    # The algorithm was hardcoded to ES256, so any other chain (ours is P-384 now,
+    # and a bought one may be either) failed at the first clip.
+    chain, key = make_chain("Centshot", curve=curve)
+    assert delivery.signing_alg(key) == alg
+    network = Network()
+    outcome = courier(network, delivery.ContentCredentials(chain, key)).deliver(
+        delivery.Submission.from_json(SUBMISSION), clip, METRICS, f"call-{alg}"
+    )
+    assert outcome == "succeeded"
+    delivered = clip.parent / f"delivered-{alg}.mp4"
+    delivered.write_bytes(network.stored[SUBMISSION["outputs"]["clip"]][1])
+    assert delivery.read_credentials(delivered)["state"] == "Valid"
+
+
+def test_refuses_a_key_c2pa_cannot_sign_with():
+    rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    with pytest.raises(ValueError, match="EC key on P-256, P-384 or P-521, not RSAPrivateKey"):
+        delivery.signing_alg(rsa_key)
