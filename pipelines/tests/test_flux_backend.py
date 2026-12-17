@@ -12,7 +12,7 @@ finite, plausible image with nothing in the logs. Finding that on a 12B model is
 an hour-long build per attempt, which is exactly what the INT8 bring-up cost.
 
 Run:  python pipelines/tests/test_flux_backend.py
-Needs: torch (CPU). Excluded from CI with the other torch tests.
+Needs: torch (CPU); runs in ci-pipelines.yml.
 """
 from __future__ import annotations
 

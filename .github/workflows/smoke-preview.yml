@@ -1,0 +1,62 @@
+name: Smoke · preview
+
+# web/scripts/smoke.mjs against the Vercel preview of each commit on a PR that
+# touches web/. The unit tests cover route handlers in isolation; this walks the
+# assembled site the way a visitor does, on the exact build Vercel will promote.
+#
+# Triggered by Vercel's deployment_status, which carries the preview URL; there
+# is nothing to poll. A deployment_status event cannot be path-filtered, so the
+# job checks the commit's own diff against main and skips when web/ is untouched.
+#
+# Previews sit behind Vercel's login. The job needs the project's "Protection
+# Bypass for Automation" secret as the repo secret VERCEL_AUTOMATION_BYPASS_SECRET,
+# and skips itself (with a notice) when it is absent, so an unconfigured clone
+# does not fail. Production is smoked by the daily triage, not here.
+
+on:
+  deployment_status:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: >-
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment.environment == 'Preview'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Is a bypass secret configured?
+        id: bypass
+        env:
+          BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          if [ -n "$BYPASS" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::VERCEL_AUTOMATION_BYPASS_SECRET is not set, so the preview smoke is skipped."
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.bypass.outputs.present == 'true'
+        with:
+          ref: ${{ github.event.deployment.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Does this commit change web/?
+        if: steps.bypass.outputs.present == 'true'
+        id: scope
+        run: |
+          base="$(git merge-base origin/main HEAD)"
+          if git diff --quiet "$base" HEAD -- web/; then
+            echo "touches=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No change under web/ since main, so the preview smoke is skipped."
+          else
+            echo "touches=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Smoke the preview
+        if: steps.bypass.outputs.present == 'true' && steps.scope.outputs.touches == 'true'
+        env:
+          BASE: ${{ github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
+          VERCEL_PROTECTION_BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node web/scripts/smoke.mjs

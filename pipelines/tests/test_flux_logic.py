@@ -14,8 +14,7 @@ diffusers/pipelines/flux/pipeline_flux.py, inlined because FluxPipeline itself
 will not import under transformers 5.x.
 
 Run:  python pipelines/tests/test_flux_logic.py
-Needs: torch + diffusers (CPU). Excluded from CI for the same reason as
-test_quant_logic.py -- see the note in .github/workflows/ci-python.yml.
+Needs: torch + diffusers (CPU); runs in ci-pipelines.yml.
 """
 from __future__ import annotations
 
